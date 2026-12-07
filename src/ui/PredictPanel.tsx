@@ -22,7 +22,11 @@ import {
 import { resolveJupiterExecutionRoute } from "../background/hybridExecutionPolicy";
 import type { BackgroundResponse, UiToBackgroundMessage } from "../shared/extensionMessages";
 import { formatPrice } from "../shared/identicon";
-import { formatIntentAmount, sanitizeAmountInput } from "../shared/intentTradeMath";
+import {
+  formatIntentAmount,
+  hasInsufficientFunds,
+  sanitizeAmountInput,
+} from "../shared/intentTradeMath";
 import { normalizeBaseSymbol } from "../shared/roomReducer";
 import type { PipWalletStatusSnapshot } from "../shared/roomTypes";
 import {
@@ -41,12 +45,6 @@ import { SlideToConfirm } from "./SlideToConfirm";
 
 export type PredictViewMode = "5m" | JupiterEventCategory;
 
-export interface PredictSeed {
-  id: number;
-  symbol: string;
-  isUp: boolean;
-}
-
 interface PredictReceipt {
   status: "pending" | "success" | "failed";
   title: string;
@@ -63,9 +61,7 @@ interface PredictPanelProps {
   walletAddress: string;
   jupiterApiKey?: string;
   pipWallet: PipWalletStatusSnapshot;
-  predictSeed?: PredictSeed | null;
   defaultCategory?: PredictViewMode;
-  inRoom?: boolean;
   onSelectSymbol: (nextSymbol: string) => void;
   onRefreshRounds: () => void;
   onSendMessage: (
@@ -154,34 +150,70 @@ function categoryIcon(cat: string, size = 13): React.ReactNode {
   }
 }
 
+const loadedEventThumbUrls = new Set<string>();
+
 const EventThumb: React.FC<{
   imageUrl: string | null;
   category: string;
   size?: number;
-}> = ({ imageUrl, category, size = 28 }) => {
+  eager?: boolean;
+}> = ({ imageUrl, category, size = 28, eager = false }) => {
   const [failed, setFailed] = useState(false);
+  const [loaded, setLoaded] = useState<boolean>(() =>
+    Boolean(imageUrl && loadedEventThumbUrls.has(imageUrl)),
+  );
+  const imgRef = useRef<HTMLImageElement | null>(null);
 
   useEffect(() => {
     setFailed(false);
+    setLoaded(Boolean(imageUrl && loadedEventThumbUrls.has(imageUrl)));
   }, [imageUrl]);
+
+  useEffect(() => {
+    if (!imageUrl || loaded) return;
+    const el = imgRef.current;
+    if (el && el.complete && el.naturalWidth > 0) {
+      loadedEventThumbUrls.add(imageUrl);
+      setLoaded(true);
+    }
+  }, [imageUrl, loaded]);
 
   if (imageUrl && !failed) {
     return (
-      <img
-        src={imageUrl}
-        alt=""
-        loading="lazy"
-        onError={() => setFailed(true)}
+      <span
+        className={!loaded ? "cal-shimmer" : undefined}
         style={{
           width: size,
           height: size,
           borderRadius: 8,
-          objectFit: "cover",
+          overflow: "hidden",
           flexShrink: 0,
+          display: "inline-block",
           border: "1px solid rgba(255,255,255,0.12)",
-          background: "rgba(255,255,255,0.05)",
+          background: loaded ? "rgba(255,255,255,0.05)" : undefined,
         }}
-      />
+      >
+        <img
+          ref={imgRef}
+          src={imageUrl}
+          alt=""
+          loading={eager ? "eager" : "lazy"}
+          decoding="async"
+          onLoad={() => {
+            loadedEventThumbUrls.add(imageUrl);
+            setLoaded(true);
+          }}
+          onError={() => setFailed(true)}
+          style={{
+            width: "100%",
+            height: "100%",
+            objectFit: "cover",
+            display: "block",
+            opacity: loaded ? 1 : 0,
+            transition: "opacity 180ms ease",
+          }}
+        />
+      </span>
     );
   }
 
@@ -218,9 +250,7 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
   walletAddress,
   jupiterApiKey,
   pipWallet,
-  predictSeed,
   defaultCategory = "5m",
-  inRoom = false,
   onSelectSymbol,
   onRefreshRounds,
   onSendMessage,
@@ -236,12 +266,13 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
 
   // Real-world events state (News, World, Sports, Macro, Culture, Tech, Search)
   const [events, setEvents] = useState<JupiterPredictionEvent[]>([]);
-  const [loadingEvents, setLoadingEvents] = useState(false);
+  const [loadingEvents, setLoadingEvents] = useState(defaultCategory !== "5m");
   const [eventsError, setEventsError] = useState<string | null>(null);
   const [selectedEvent, setSelectedEvent] = useState<JupiterPredictionEvent | null>(null);
   const [selectedMarketId, setSelectedMarketId] = useState<string>("");
   const [eventIsYes, setEventIsYes] = useState(true);
   const eventsCacheRef = useRef<Map<string, JupiterPredictionEvent[]>>(new Map());
+  const eventsReqIdRef = useRef(0);
 
   // Shared stake / quote / execution state
   const [amountText, setAmountText] = useState(() => formatIntentAmount(readStoredStake()));
@@ -251,7 +282,7 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
   const [positions, setPositions] = useState<JupiterOpenPosition[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [receipt, setReceipt] = useState<PredictReceipt | null>(null);
-  const lastSeedRef = useRef<number | null>(null);
+  const [attemptedInsufficient, setAttemptedInsufficient] = useState(false);
 
   // 1-second countdown ticker (only needed for 5m)
   useEffect(() => {
@@ -259,22 +290,6 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
     const id = window.setInterval(() => setNowSec(Math.floor(Date.now() / 1000)), 1_000);
     return () => window.clearInterval(id);
   }, [category, searchOpen]);
-
-  // Hydrate from Room Social 5m (Tail / Fade / UP / DN) clicks — snaps cleanly to 5m mode
-  useEffect(() => {
-    if (!predictSeed || predictSeed.id === lastSeedRef.current) return;
-    lastSeedRef.current = predictSeed.id;
-    setReceipt(null);
-    setSearchOpen(false);
-    setSearchQuery("");
-    setSelectedEvent(null);
-    setCategory("5m");
-    setIsUp(predictSeed.isUp);
-    const clean = normalizeBaseSymbol(predictSeed.symbol);
-    if (clean && clean !== normalizeBaseSymbol(symbol)) {
-      onSelectSymbol(clean);
-    }
-  }, [predictSeed, symbol, onSelectSymbol]);
 
   const activeRound = useMemo(() => {
     const norm = normalizeBaseSymbol(symbol);
@@ -296,13 +311,17 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
     async (opts: { cat: JupiterEventCategory; query?: string; force?: boolean }) => {
       const cleanQ = opts.query?.trim() ?? "";
       const cacheKey = cleanQ ? `q:${cleanQ.toLowerCase()}` : `c:${opts.cat}`;
+      const reqId = ++eventsReqIdRef.current;
       if (!opts.force) {
         const cached = eventsCacheRef.current.get(cacheKey);
         if (cached) {
           setEvents(cached);
           setEventsError(null);
+          setLoadingEvents(false);
           return;
         }
+        // Clear previous category's list so exact-shape shimmers show immediately while loading
+        setEvents([]);
       }
       setLoadingEvents(true);
       setEventsError(null);
@@ -312,6 +331,7 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
           category: opts.cat,
           query: cleanQ || undefined,
         })) as BackgroundResponse | undefined;
+        if (eventsReqIdRef.current !== reqId) return;
 
         let list: JupiterPredictionEvent[] | null = null;
         if (res?.ok && res.jupiterEvents) {
@@ -322,6 +342,7 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
             query: cleanQ || undefined,
             apiKey: jupiterApiKey,
           });
+          if (eventsReqIdRef.current !== reqId) return;
         } else if (!res.ok) {
           setEventsError(res.error);
         }
@@ -332,9 +353,12 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
           setEventsError(null);
         }
       } catch (err) {
+        if (eventsReqIdRef.current !== reqId) return;
         setEventsError(err instanceof Error ? err.message : "Could not load Jupiter events.");
       } finally {
-        setLoadingEvents(false);
+        if (eventsReqIdRef.current === reqId) {
+          setLoadingEvents(false);
+        }
       }
     },
     [onSendMessage, jupiterApiKey],
@@ -476,6 +500,27 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
     setReceipt(null);
   };
 
+  const knownPredictBalance = useMemo(() => {
+    if (
+      pipWallet.configured &&
+      pipWallet.unlocked &&
+      !walletAddress.trim() &&
+      pipWallet.usdcBalance !== null
+    ) {
+      return pipWallet.usdcBalance;
+    }
+    return null;
+  }, [pipWallet.configured, pipWallet.unlocked, pipWallet.usdcBalance, walletAddress]);
+
+  const insufficientFunds = useMemo(
+    () => validAmount && hasInsufficientFunds(parsedAmount, knownPredictBalance),
+    [validAmount, parsedAmount, knownPredictBalance],
+  );
+
+  useEffect(() => {
+    setAttemptedInsufficient(false);
+  }, [amountText, activeMarketId, knownPredictBalance, insufficientFunds]);
+
   const validationError = useMemo(() => {
     if (isEventTicket) {
       if (!activeEventMarket) return "Select an outcome to trade.";
@@ -492,6 +537,10 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
 
   const executePrediction = async () => {
     if (submitting || validationError || !activeMarketId) return;
+    if (insufficientFunds) {
+      setAttemptedInsufficient(true);
+      return;
+    }
     setSubmitting(true);
 
     if (isEventTicket && selectedEvent && activeEventMarket) {
@@ -514,7 +563,6 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
           depositUsd: parsedAmount,
           jupiterUrl: selectedEvent.jupiterUrl,
           outcomeLabel: outcomeName.slice(0, 48),
-          broadcastToRoom: false,
         })) as BackgroundResponse | undefined;
 
         if (res?.ok && res.jupiterBet) {
@@ -571,7 +619,6 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
         isYes: true,
         depositUsd: parsedAmount,
         jupiterUrl: activeRound.jupiterUrl,
-        broadcastToRoom: true,
       })) as BackgroundResponse | undefined;
 
       if (res?.ok && res.jupiterBet) {
@@ -580,9 +627,7 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
           setReceipt({
             status: "success",
             title: `${isUp ? "UP" : "DOWN"} on ${activeRound.symbol} 5m placed`,
-            subtitle: `$${parsedAmount.toFixed(0)} stake · Est. payout ${formatPrice(jb.quote.payoutUsd)}${
-              inRoom ? " · Shared with room" : ""
-            }`,
+            subtitle: `$${parsedAmount.toFixed(0)} stake · Est. payout ${formatPrice(jb.quote.payoutUsd)}`,
             signature: jb.signature,
             routeLabel:
               jb.route === "option2_local" ? "⚡ Placed with 1-Click" : "Signed via Wallet",
@@ -695,7 +740,7 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
   }
 
   // Stake row renderer shared cleanly between 5m ticket and Event ticket
-  const renderStakeRow = (estPayout: number) => (
+  const renderStakeRow = (estPayout: number, loadingPayout = false) => (
     <div
       style={{
         display: "flex",
@@ -805,7 +850,13 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
           whiteSpace: "nowrap",
         }}
       >
-        {estPayout > 0 ? (
+        {loadingPayout ? (
+          <span
+            className="cal-shimmer cal-shimmer--soft"
+            aria-hidden="true"
+            style={{ width: 68, height: 12, borderRadius: 4, verticalAlign: "middle" }}
+          />
+        ) : estPayout > 0 ? (
           <>
             Win{" "}
             <strong style={{ color: "#C4F564" }}>
@@ -950,6 +1001,17 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
                   onClick={() => {
                     setSelectedEvent(null);
                     setQuote(null);
+                    if (cat.id !== "5m") {
+                      const cached = eventsCacheRef.current.get(`c:${cat.id}`);
+                      if (cached) {
+                        setEvents(cached);
+                        setLoadingEvents(false);
+                      } else {
+                        setEvents([]);
+                        setLoadingEvents(true);
+                      }
+                      setEventsError(null);
+                    }
                     setCategory(cat.id);
                   }}
                 >
@@ -990,7 +1052,9 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
       </div>
 
       {/* 2A. 5-MINUTE CRYPTO ROUNDS VIEW */}
-      {!isEventBrowseMode && !selectedEvent && (
+      {!isEventBrowseMode && !selectedEvent && (() => {
+        const is5mLoading = loadingRounds && !activeRound;
+        return (
         <>
           {/* Compact Asset Chips + Live Countdown */}
           <div
@@ -1037,38 +1101,77 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
                     </button>
                   );
                 })
+              ) : is5mLoading ? (
+                [26, 28, 26, 34].map((labelW, idx) => (
+                  <span
+                    key={idx}
+                    className="cal-lg-chip"
+                    aria-hidden="true"
+                    style={{
+                      height: 26,
+                      padding: "0 8px 0 6px",
+                      flexShrink: 0,
+                      pointerEvents: "none",
+                      gap: 5,
+                    }}
+                  >
+                    <span
+                      className="cal-shimmer"
+                      style={{ width: 14, height: 14, borderRadius: 999 }}
+                    />
+                    <span
+                      className="cal-shimmer cal-shimmer--soft"
+                      style={{ width: labelW, height: 10, borderRadius: 4 }}
+                    />
+                  </span>
+                ))
               ) : (
                 <span style={{ fontSize: 11, color: "#8B93A1" }}>
-                  {loadingRounds ? "Loading 5m markets…" : roundsError || "No live 5m rounds"}
+                  {roundsError || "No live 5m rounds"}
                 </span>
               )}
             </div>
 
-            <span
-              className={`cal-lg-chip cal-tabular ${urgent ? "" : "cal-lg-chip--cyan"}`}
-              style={{
-                height: 26,
-                padding: "0 9px",
-                fontSize: 11,
-                fontWeight: 700,
-                flexShrink: 0,
-                ...(urgent
-                  ? {
-                      color: "#FF766B",
-                      borderColor: "rgba(255,118,107,0.45)",
-                      background: "rgba(255,118,107,0.12)",
-                    }
-                  : {}),
-              }}
-            >
-              <Clock size={11} />
-              {activeRound ? formatCountdown(remainingSec) : "05:00"}
-            </span>
+            {is5mLoading ? (
+              <span
+                className="cal-shimmer cal-shimmer--cyan"
+                aria-hidden="true"
+                style={{
+                  width: 66,
+                  height: 26,
+                  borderRadius: 999,
+                  border: "1px solid rgba(100,217,231,0.22)",
+                  flexShrink: 0,
+                }}
+              />
+            ) : (
+              <span
+                className={`cal-lg-chip cal-tabular ${urgent ? "" : "cal-lg-chip--cyan"}`}
+                style={{
+                  height: 26,
+                  padding: "0 9px",
+                  fontSize: 11,
+                  fontWeight: 700,
+                  flexShrink: 0,
+                  ...(urgent
+                    ? {
+                        color: "#FF766B",
+                        borderColor: "rgba(255,118,107,0.45)",
+                        background: "rgba(255,118,107,0.12)",
+                      }
+                    : {}),
+                }}
+              >
+                <Clock size={11} />
+                {activeRound ? formatCountdown(remainingSec) : "05:00"}
+              </span>
+            )}
           </div>
 
           {/* Main 5m UP / DOWN Liquid Glass Card */}
           <div
             className="cal-lg-card"
+            aria-busy={is5mLoading || undefined}
             style={{
               padding: "13px 13px 12px",
               display: "flex",
@@ -1084,28 +1187,97 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
                 gap: 8,
               }}
             >
-              <div style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0 }}>
-                <AssetIcon symbol={activeRound?.symbol || symbol} size={18} />
-                <span
-                  style={{
-                    fontSize: 13.5,
-                    fontWeight: 700,
-                    color: "#F5F7FA",
-                    whiteSpace: "nowrap",
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                  }}
-                >
-                  {activeRound ? `${activeRound.symbol} 5m Up or Down` : `${symbol} 5m Round`}
-                </span>
-              </div>
-              {activeRound && activeRound.volumeUsd > 0 && (
-                <span className="cal-tabular" style={{ fontSize: 10.5, color: "#7C8594", flexShrink: 0 }}>
-                  Vol {formatCompactUsd(activeRound.volumeUsd)}
-                </span>
+              {is5mLoading ? (
+                <>
+                  <div style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0 }}>
+                    <span
+                      className="cal-shimmer"
+                      aria-hidden="true"
+                      style={{ width: 18, height: 18, borderRadius: 999, flexShrink: 0 }}
+                    />
+                    <span
+                      className="cal-shimmer"
+                      aria-hidden="true"
+                      style={{ width: 142, height: 14, borderRadius: 5 }}
+                    />
+                  </div>
+                  <span
+                    className="cal-shimmer cal-shimmer--soft"
+                    aria-hidden="true"
+                    style={{ width: 52, height: 10, borderRadius: 4, flexShrink: 0 }}
+                  />
+                </>
+              ) : (
+                <>
+                  <div style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0 }}>
+                    <AssetIcon symbol={activeRound?.symbol || symbol} size={18} />
+                    <span
+                      style={{
+                        fontSize: 13.5,
+                        fontWeight: 700,
+                        color: "#F5F7FA",
+                        whiteSpace: "nowrap",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                      }}
+                    >
+                      {activeRound ? `${activeRound.symbol} 5m Up or Down` : `${symbol} 5m Round`}
+                    </span>
+                  </div>
+                  {activeRound && activeRound.volumeUsd > 0 && (
+                    <span className="cal-tabular" style={{ fontSize: 10.5, color: "#7C8594", flexShrink: 0 }}>
+                      Vol {formatCompactUsd(activeRound.volumeUsd)}
+                    </span>
+                  )}
+                </>
               )}
             </div>
 
+            {is5mLoading ? (
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }} aria-hidden="true">
+                {[
+                  { tint: "cal-shimmer--lime", labelW: 36 },
+                  { tint: "cal-shimmer--coral", labelW: 50 },
+                ].map((side, idx) => (
+                  <div
+                    key={idx}
+                    className="cal-predict-side"
+                    style={{
+                      padding: "11px 11px 10px",
+                      borderRadius: 14,
+                      border: "1px solid rgba(255,255,255,0.08)",
+                      background: "rgba(255,255,255,0.03)",
+                      display: "flex",
+                      flexDirection: "column",
+                      alignItems: "flex-start",
+                      gap: 6,
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: "100%",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                      }}
+                    >
+                      <span
+                        className={`cal-shimmer ${side.tint}`}
+                        style={{ width: side.labelW, height: 13, borderRadius: 5 }}
+                      />
+                      <span
+                        className="cal-shimmer cal-shimmer--soft"
+                        style={{ width: 32, height: 11, borderRadius: 4 }}
+                      />
+                    </div>
+                    <span
+                      className="cal-shimmer"
+                      style={{ width: 46, height: 22, borderRadius: 6 }}
+                    />
+                  </div>
+                ))}
+              </div>
+            ) : (
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
               <button
                 type="button"
@@ -1231,49 +1403,59 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
                 </div>
               </button>
             </div>
+            )}
 
             {/* Dual-Tone Probability Split Bar */}
-            <div
-              style={{
-                height: 5,
-                borderRadius: 999,
-                overflow: "hidden",
-                background: "rgba(255,255,255,0.08)",
-                display: "flex",
-                gap: 2,
-              }}
-            >
+            {is5mLoading ? (
+              <div
+                className="cal-shimmer"
+                aria-hidden="true"
+                style={{ width: "100%", height: 5, borderRadius: 999 }}
+              />
+            ) : (
               <div
                 style={{
-                  width: `${upPct}%`,
-                  background: "linear-gradient(90deg, #9EE84B, #C4F564)",
-                  borderRadius: "999px 0 0 999px",
-                  transition: "width 240ms ease",
+                  height: 5,
+                  borderRadius: 999,
+                  overflow: "hidden",
+                  background: "rgba(255,255,255,0.08)",
+                  display: "flex",
+                  gap: 2,
                 }}
-              />
-              <div
-                style={{
-                  flex: 1,
-                  background: "linear-gradient(90deg, #FF766B, #F05252)",
-                  borderRadius: "0 999px 999px 0",
-                }}
-              />
-            </div>
+              >
+                <div
+                  style={{
+                    width: `${upPct}%`,
+                    background: "linear-gradient(90deg, #9EE84B, #C4F564)",
+                    borderRadius: "999px 0 0 999px",
+                    transition: "width 240ms ease",
+                  }}
+                />
+                <div
+                  style={{
+                    flex: 1,
+                    background: "linear-gradient(90deg, #FF766B, #F05252)",
+                    borderRadius: "0 999px 999px 0",
+                  }}
+                />
+              </div>
+            )}
 
-            {renderStakeRow(est5mPayout)}
+            {renderStakeRow(est5mPayout, is5mLoading)}
           </div>
 
-          {validationError && (
+          {((!is5mLoading && validationError) || (insufficientFunds && attemptedInsufficient)) && (
             <div
               style={{
                 fontSize: 11,
-                color: "#F5B942",
+                color: insufficientFunds && attemptedInsufficient ? "#FF766B" : "#F5B942",
                 textAlign: "center",
                 marginTop: -4,
                 marginBottom: -4,
               }}
             >
-              {validationError}
+              {(!is5mLoading && validationError) ||
+                `Insufficient funds ($${Math.max(0, knownPredictBalance ?? 0).toFixed(2)} USDC available).`}
             </div>
           )}
 
@@ -1283,17 +1465,26 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
             }`}
             tint={isUp ? "#C4F564" : "#FF766B"}
             onTint={isUp ? "#070A06" : "#FFFFFF"}
-            enabled={!validationError && !submitting}
+            enabled={!validationError && !insufficientFunds && !submitting}
             working={submitting}
             onConfirm={() => void executePrediction()}
+            onDisabledAttempt={() => {
+              if (insufficientFunds) setAttemptedInsufficient(true);
+            }}
           />
         </>
-      )}
+        );
+      })()}
 
       {/* 2B. REAL-WORLD EVENTS BROWSE FEED (News / World / Sports / Macro / Culture / Tech / Search) */}
-      {isEventBrowseMode && !selectedEvent && (
+      {isEventBrowseMode && !selectedEvent && (() => {
+        const showEventSkeletons = loadingEvents && events.length === 0;
+        const hasOverflowFade = showEventSkeletons || events.length > 2;
+        return (
         <div
           className="cal-scroll"
+          aria-busy={showEventSkeletons || undefined}
+          aria-label={showEventSkeletons ? "Loading prediction markets" : undefined}
           style={{
             display: "flex",
             flexDirection: "column",
@@ -1301,56 +1492,112 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
             maxHeight: 344,
             overflowY: "auto",
             paddingRight: 2,
-            paddingBottom: events.length > 2 ? 14 : 0,
-            WebkitMaskImage:
-              events.length > 2
-                ? "linear-gradient(to bottom, #000 0%, #000 calc(100% - 22px), transparent 100%)"
-                : undefined,
-            maskImage:
-              events.length > 2
-                ? "linear-gradient(to bottom, #000 0%, #000 calc(100% - 22px), transparent 100%)"
-                : undefined,
+            paddingBottom: hasOverflowFade ? 14 : 0,
+            WebkitMaskImage: hasOverflowFade
+              ? "linear-gradient(to bottom, #000 0%, #000 calc(100% - 22px), transparent 100%)"
+              : undefined,
+            maskImage: hasOverflowFade
+              ? "linear-gradient(to bottom, #000 0%, #000 calc(100% - 22px), transparent 100%)"
+              : undefined,
           }}
         >
-          {loadingEvents && events.length === 0 ? (
-            [0, 1, 2].map((idx) => (
+          {showEventSkeletons ? (
+            [
+              { titleW: "78%", metaW: [46, 30, 56], rows: ["36%", "28%"] },
+              { titleW: "84%", metaW: [40, 30, 52], rows: ["30%", "24%"] },
+              { titleW: "68%", metaW: [48, 34, 58], rows: ["44%", "34%"] },
+            ].map((skel, idx) => (
               <div
                 key={idx}
                 className="cal-lg-card"
+                aria-hidden="true"
                 style={{
-                  padding: "12px",
-                  height: 76,
-                  opacity: 0.55 - idx * 0.12,
+                  padding: "10px 11px",
+                  borderRadius: 15,
                   display: "flex",
                   flexDirection: "column",
-                  justifyContent: "space-between",
+                  gap: 8,
                 }}
               >
-                <div
-                  style={{
-                    width: "74%",
-                    height: 12,
-                    borderRadius: 6,
-                    background: "rgba(255,255,255,0.1)",
-                  }}
-                />
-                <div style={{ display: "flex", gap: 6 }}>
-                  <div
+                {/* Exact Event Header Shape: 28×28 rx-8 icon + title + compact metadata */}
+                <div style={{ display: "flex", alignItems: "flex-start", gap: 9, width: "100%" }}>
+                  <span
+                    className="cal-shimmer"
                     style={{
-                      flex: 1,
-                      height: 22,
-                      borderRadius: 999,
-                      background: "rgba(255,255,255,0.06)",
+                      width: 28,
+                      height: 28,
+                      borderRadius: 8,
+                      flexShrink: 0,
                     }}
                   />
                   <div
                     style={{
                       flex: 1,
-                      height: 22,
-                      borderRadius: 999,
-                      background: "rgba(255,255,255,0.06)",
+                      minWidth: 0,
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 5,
+                      paddingTop: 1,
                     }}
-                  />
+                  >
+                    <span
+                      className="cal-shimmer"
+                      style={{ width: skel.titleW, height: 13, borderRadius: 5 }}
+                    />
+                    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                      {skel.metaW.map((w, mIdx) => (
+                        <span
+                          key={mIdx}
+                          className="cal-shimmer cal-shimmer--soft"
+                          style={{ width: w, height: 9, borderRadius: 4 }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Exact Outcome Rows Shape: 2 pill rows with left label + right [¢] [No] buttons */}
+                <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                  {skel.rows.map((rowW, rIdx) => (
+                    <div
+                      key={rIdx}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 8,
+                        padding: "4px 6px 4px 8px",
+                        borderRadius: 10,
+                        background: "rgba(255,255,255,0.035)",
+                        border: "1px solid rgba(255,255,255,0.06)",
+                      }}
+                    >
+                      <span
+                        className="cal-shimmer"
+                        style={{ width: rowW, height: 12, borderRadius: 5 }}
+                      />
+                      <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
+                        <span
+                          className="cal-shimmer cal-shimmer--lime"
+                          style={{
+                            width: 40,
+                            height: 22,
+                            borderRadius: 7,
+                            border: "1px solid rgba(196,245,100,0.18)",
+                          }}
+                        />
+                        <span
+                          className="cal-shimmer cal-shimmer--coral"
+                          style={{
+                            width: 32,
+                            height: 22,
+                            borderRadius: 7,
+                            border: "1px solid rgba(255,118,107,0.16)",
+                          }}
+                        />
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
             ))
@@ -1393,7 +1640,7 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
                 : `No active ${activeCategoryLabel.toLowerCase()} markets right now.`}
             </div>
           ) : (
-            events.slice(0, 12).map((ev) => {
+            events.slice(0, 12).map((ev, evIdx) => {
               const closeLabel = formatShortDate(ev.closeTimeSec);
               const primaryMarket = ev.markets[0];
               return (
@@ -1424,7 +1671,12 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
                       cursor: "pointer",
                     }}
                   >
-                    <EventThumb imageUrl={ev.imageUrl} category={ev.category} size={28} />
+                    <EventThumb
+                      imageUrl={ev.imageUrl}
+                      category={ev.category}
+                      size={28}
+                      eager={evIdx < 5}
+                    />
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div
                         style={{
@@ -1595,7 +1847,8 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
             })
           )}
         </div>
-      )}
+        );
+      })()}
 
       {/* 2C. FOCUSED REAL-WORLD EVENT TRADE TICKET */}
       {selectedEvent && activeEventMarket && (
@@ -1645,6 +1898,7 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
                 imageUrl={selectedEvent.imageUrl}
                 category={selectedEvent.category}
                 size={28}
+                eager
               />
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div
@@ -1871,17 +2125,18 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
             {renderStakeRow(estEventPayout)}
           </div>
 
-          {validationError && (
+          {(validationError || (insufficientFunds && attemptedInsufficient)) && (
             <div
               style={{
                 fontSize: 11,
-                color: "#F5B942",
+                color: insufficientFunds && attemptedInsufficient ? "#FF766B" : "#F5B942",
                 textAlign: "center",
                 marginTop: -4,
                 marginBottom: -4,
               }}
             >
-              {validationError}
+              {validationError ??
+                `Insufficient funds ($${Math.max(0, knownPredictBalance ?? 0).toFixed(2)} USDC available).`}
             </div>
           )}
 
@@ -1891,9 +2146,12 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
             }`}
             tint={eventIsYes ? "#C4F564" : "#FF766B"}
             onTint={eventIsYes ? "#070A06" : "#FFFFFF"}
-            enabled={!validationError && !submitting}
+            enabled={!validationError && !insufficientFunds && !submitting}
             working={submitting}
             onConfirm={() => void executePrediction()}
+            onDisabledAttempt={() => {
+              if (insufficientFunds) setAttemptedInsufficient(true);
+            }}
           />
         </>
       )}
@@ -1966,11 +2224,7 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
           padding: "0 4px",
         }}
       >
-        <span>
-          {!isEventBrowseMode && !selectedEvent && inRoom
-            ? "5m picks share live with your room"
-            : "Powered by Jupiter"}
-        </span>
+        <span>Powered by Jupiter</span>
         <a
           href={footerLink}
           target="_blank"

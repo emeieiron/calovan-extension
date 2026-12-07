@@ -19,6 +19,7 @@ import {
   computeIntentBaseSize,
   estimateIntentLiquidationPrice,
   formatIntentAmount,
+  hasInsufficientFunds,
   intentLeverageStops,
   sanitizeAmountInput,
 } from "../shared/intentTradeMath";
@@ -86,6 +87,11 @@ function saveStoredUsd(key: string, value: number): void {
   } catch {}
 }
 
+function formatUsdBalance(usd: number): string {
+  if (!Number.isFinite(usd) || usd <= 0) return "$0.00";
+  return `$${usd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
 function formatCompactNotional(usd: number): string {
   if (!Number.isFinite(usd) || usd <= 0) return "";
   if (usd >= 1000) return `$${(usd / 1000).toFixed(usd >= 10_000 ? 0 : 1)}K`;
@@ -120,6 +126,7 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
 
   const [openMenu, setOpenMenu] = useState<"market" | "venue" | "leverage" | null>(null);
   const [freeCollateralUsd, setFreeCollateralUsd] = useState<number | null>(null);
+  const [attemptedInsufficient, setAttemptedInsufficient] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
   const [receipt, setReceipt] = useState<IntentOrderReceipt | null>(null);
@@ -265,15 +272,34 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
     }
   };
 
+  const knownFreeMargin = useMemo(() => {
+    if (freeCollateralUsd !== null) return freeCollateralUsd;
+    if (walletAddress.trim() && pipWallet.phoenixTraderExists === false) return 0;
+    return null;
+  }, [freeCollateralUsd, walletAddress, pipWallet.phoenixTraderExists]);
+
+  const insufficientFunds = useMemo(
+    () => validAmountUsd && hasInsufficientFunds(parsedAmountUsd, knownFreeMargin),
+    [validAmountUsd, parsedAmountUsd, knownFreeMargin],
+  );
+
+  useEffect(() => {
+    setAttemptedInsufficient(false);
+  }, [amountText, symbol, isLong, knownFreeMargin, insufficientFunds]);
+
   const validationError = useMemo(() => {
     if (!validAmountUsd) return "Enter a USD margin amount.";
-    if (markPrice <= 0) return "Waiting for live mark price…";
+    if (markPrice <= 0) return null;
     if (!computedSize) return "Below minimum lot size.";
     return null;
   }, [validAmountUsd, markPrice, computedSize]);
 
   const executePerpOrder = async () => {
     if (submitting || validationError || !computedSize) return;
+    if (insufficientFunds) {
+      setAttemptedInsufficient(true);
+      return;
+    }
     setOpenMenu(null);
     setSubmitting(true);
     setReceipt({
@@ -839,36 +865,46 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
                   </>
                 )}
               </>
+            ) : markPrice <= 0 && validAmountUsd ? (
+              <span
+                className="cal-shimmer cal-shimmer--soft"
+                aria-hidden="true"
+                style={{ width: 108, height: 12, borderRadius: 4, verticalAlign: "middle" }}
+              />
             ) : (
-              "Waiting for quote…"
+              "—"
             )}
           </div>
         </div>
       </div>
 
-      {/* Inline Validation Hint (only when invalid) */}
-      {validationError && (
+      {/* Inline Validation Hint (insufficient funds only shown when user tries to execute) */}
+      {(validationError || (insufficientFunds && attemptedInsufficient)) && (
         <div
           style={{
             fontSize: 11,
-            color: "#F5B942",
+            color: insufficientFunds && attemptedInsufficient ? "#FF766B" : "#F5B942",
             textAlign: "center",
             marginTop: -4,
             marginBottom: -4,
           }}
         >
-          {validationError}
+          {validationError ??
+            `Insufficient funds (${formatUsdBalance(knownFreeMargin ?? 0)} free margin on ${activeVenue.shortLabel}).`}
         </div>
       )}
 
-      {/* 2. Liquid Glass Slide-to-Confirm */}
+      {/* 2. Liquid Glass Slide-to-Confirm (disabled when funds are known to be insufficient) */}
       <SlideToConfirm
         label={slideLabel}
         tint={sideColor}
         onTint={isLong ? "#070A06" : "#FFFFFF"}
-        enabled={!validationError && !submitting}
+        enabled={!validationError && markPrice > 0 && Boolean(computedSize) && !insufficientFunds && !submitting}
         working={submitting}
         onConfirm={() => void executePerpOrder()}
+        onDisabledAttempt={() => {
+          if (insufficientFunds) setAttemptedInsufficient(true);
+        }}
       />
 
       {/* 3. Ultra-Minimal Perpetuals Footer (Zero Jupiter references) */}
@@ -883,8 +919,8 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
         }}
       >
         <span className="cal-tabular">
-          {freeCollateralUsd !== null
-            ? `Free margin ${formatPrice(freeCollateralUsd)}`
+          {knownFreeMargin !== null
+            ? `Free margin ${formatUsdBalance(knownFreeMargin)}`
             : `${activeVenue.fullLabel} · Market`}
         </span>
 

@@ -3,6 +3,7 @@ import {
   isMatchingGeneration,
   SerializedStateStore,
   shouldApplySnapshot,
+  shouldPersistErrorToRoomSession,
 } from "../src/background/stateStore";
 import {
   DEFAULT_PIP_WALLET_STATUS,
@@ -118,5 +119,17 @@ describe("stateHardening (leave/end race & multi-window ordering)", () => {
     // Even an older generation with a higher version cannot overwrite a newer leave generation
     expect(shouldApplySnapshot(left, staleHighVersionOldGen)).toBe(false);
     expect(shouldApplySnapshot(left, makeSnapshot(12, 2, false))).toBe(true);
+  });
+
+  it("isolates global room session errors strictly to room lifecycle messages", () => {
+    expect(shouldPersistErrorToRoomSession("START_ROOM")).toBe(true);
+    expect(shouldPersistErrorToRoomSession("JOIN_ROOM")).toBe(true);
+    expect(shouldPersistErrorToRoomSession("LEAVE_ROOM")).toBe(true);
+    expect(shouldPersistErrorToRoomSession("END_ROOM")).toBe(true);
+
+    expect(shouldPersistErrorToRoomSession("JUPITER_QUOTE_5M_ORDER")).toBe(false);
+    expect(shouldPersistErrorToRoomSession("JUPITER_PLACE_5M_BET")).toBe(false);
+    expect(shouldPersistErrorToRoomSession("PHOENIX_EXECUTE_PIP_ORDER")).toBe(false);
+    expect(shouldPersistErrorToRoomSession("PHOENIX_FETCH_COLLATERAL")).toBe(false);
   });
 });

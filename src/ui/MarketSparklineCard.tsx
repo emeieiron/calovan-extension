@@ -1,5 +1,5 @@
 import React, { useMemo } from "react";
-import { lookupAssetMetadata, useAssetCatalog } from "../shared/assetCatalog";
+import { lookupAssetMetadata, useAssetCatalogState } from "../shared/assetCatalog";
 import { formatPrice, formatSignedPercent } from "../shared/identicon";
 import type { PhoenixCandle } from "../shared/roomTypes";
 import { AssetIcon } from "./AssetIcon";
@@ -10,6 +10,7 @@ interface MarketSparklineCardProps {
   change24h: number | null;
   candles: PhoenixCandle[];
   connected: boolean;
+  loading?: boolean;
 }
 
 /**
@@ -21,8 +22,9 @@ export const MarketSparklineCard: React.FC<MarketSparklineCardProps> = ({
   change24h,
   candles,
   connected,
+  loading = false,
 }) => {
-  const catalog = useAssetCatalog();
+  const { assets: catalog, loading: catalogLoading } = useAssetCatalogState();
   const meta = lookupAssetMetadata(catalog, symbol);
   const subtitle =
     meta?.name && meta.name.toUpperCase() !== symbol.toUpperCase() ? meta.name : null;
@@ -95,7 +97,7 @@ export const MarketSparklineCard: React.FC<MarketSparklineCardProps> = ({
             <span style={{ fontSize: 14, fontWeight: 700, letterSpacing: "-0.01em" }}>
               {symbol}
             </span>
-            {subtitle && (
+            {subtitle ? (
               <span
                 style={{
                   fontSize: 11,
@@ -108,7 +110,13 @@ export const MarketSparklineCard: React.FC<MarketSparklineCardProps> = ({
               >
                 {subtitle}
               </span>
-            )}
+            ) : catalogLoading ? (
+              <span
+                className="cal-shimmer cal-shimmer--soft"
+                aria-hidden="true"
+                style={{ width: 44, height: 10, borderRadius: 4, flexShrink: 0 }}
+              />
+            ) : null}
             <span
               className={connected ? "cal-dot-live" : "cal-dot-offline"}
               style={{ width: 5, height: 5 }}
@@ -116,21 +124,50 @@ export const MarketSparklineCard: React.FC<MarketSparklineCardProps> = ({
           </div>
           <div
             className="cal-tabular"
-            style={{ display: "flex", alignItems: "baseline", gap: 7, marginTop: 1 }}
+            style={{
+              display: "flex",
+              alignItems: markPrice > 0 ? "baseline" : "center",
+              gap: 7,
+              marginTop: 1,
+              minHeight: 24,
+            }}
           >
-            <span style={{ fontSize: 19, fontWeight: 700, letterSpacing: "-0.02em" }}>
-              {markPrice > 0 ? formatPrice(markPrice) : "—"}
-            </span>
-            {change24h !== null && (
-              <span
-                style={{
-                  fontSize: 11,
-                  fontWeight: 700,
-                  color: strokeColor,
-                }}
-              >
-                {formatSignedPercent(change24h)}
-              </span>
+            {markPrice > 0 ? (
+              <>
+                <span style={{ fontSize: 19, fontWeight: 700, letterSpacing: "-0.02em" }}>
+                  {formatPrice(markPrice)}
+                </span>
+                {change24h !== null ? (
+                  <span
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 700,
+                      color: strokeColor,
+                    }}
+                  >
+                    {formatSignedPercent(change24h)}
+                  </span>
+                ) : loading ? (
+                  <span
+                    className="cal-shimmer cal-shimmer--soft"
+                    aria-hidden="true"
+                    style={{ width: 42, height: 11, borderRadius: 4 }}
+                  />
+                ) : null}
+              </>
+            ) : (
+              <>
+                <span
+                  className="cal-shimmer"
+                  aria-hidden="true"
+                  style={{ width: 76, height: 19, borderRadius: 6 }}
+                />
+                <span
+                  className="cal-shimmer cal-shimmer--soft"
+                  aria-hidden="true"
+                  style={{ width: 42, height: 11, borderRadius: 4 }}
+                />
+              </>
             )}
           </div>
         </div>
@@ -170,17 +207,46 @@ export const MarketSparklineCard: React.FC<MarketSparklineCardProps> = ({
             />
           </svg>
         ) : (
-          <svg width="112" height="40" viewBox="0 0 112 40" aria-hidden="true">
-            <line
-              x1="4"
-              y1="20"
-              x2="108"
-              y2="20"
-              stroke="rgba(255,255,255,0.14)"
-              strokeDasharray="3 4"
-              strokeWidth="1.5"
+          <div
+            aria-hidden="true"
+            style={{
+              position: "relative",
+              width: 112,
+              height: 40,
+              overflow: "hidden",
+              borderRadius: 6,
+            }}
+          >
+            <div
+              className="cal-shimmer"
+              style={{
+                position: "absolute",
+                inset: 0,
+                clipPath:
+                  "polygon(0% 70%, 12% 56%, 22% 64%, 35% 44%, 47% 52%, 60% 32%, 74% 46%, 86% 24%, 97% 30%, 100% 30%, 100% 100%, 0% 100%)",
+                WebkitMaskImage:
+                  "linear-gradient(to bottom, rgba(0,0,0,0.92) 0%, rgba(0,0,0,0.34) 70%, transparent 100%)",
+                maskImage:
+                  "linear-gradient(to bottom, rgba(0,0,0,0.92) 0%, rgba(0,0,0,0.34) 70%, transparent 100%)",
+              }}
             />
-          </svg>
+            <svg
+              width="112"
+              height="40"
+              viewBox="0 0 112 40"
+              style={{ position: "relative", display: "block" }}
+            >
+              <path
+                d="M2 28 L13 22.4 L25 25.6 L39 17.6 L53 20.8 L67 12.8 L83 18.4 L96 9.6 L108 12"
+                fill="none"
+                stroke="rgba(255,255,255,0.16)"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <circle cx="108" cy="12" r="2.75" fill="rgba(255,255,255,0.22)" />
+            </svg>
+          </div>
         )}
       </div>
     </div>

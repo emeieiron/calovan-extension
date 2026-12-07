@@ -137,3 +137,16 @@ export function rubberBand(distance: number, limit: number): number {
   if (distance <= 0 || limit <= 0) return 0;
   return (limit * distance) / (distance + limit);
 }
+
+/**
+ * Returns true when a requested USD margin/stake exceeds known available funds.
+ * Returns false when balance is unknown (`null`) so unconnected users can still trigger wallet connect.
+ */
+export function hasInsufficientFunds(
+  requiredUsd: number,
+  availableUsd: number | null,
+): boolean {
+  if (availableUsd === null || !Number.isFinite(availableUsd)) return false;
+  if (!Number.isFinite(requiredUsd) || requiredUsd <= 0) return false;
+  return requiredUsd > Math.max(0, availableUsd) + 1e-6;
+}

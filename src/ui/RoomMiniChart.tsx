@@ -609,20 +609,52 @@ export const RoomMiniChart: React.FC<RoomMiniChartProps> = ({
           gap: 6,
         }}
       >
-        <div className="cal-tabular" style={{ display: "flex", alignItems: "baseline", gap: 6, minWidth: 0 }}>
-          <span style={{ fontSize: 13.5, fontWeight: 700, color: "#F5F7FA" }}>
-            {markPrice > 0 ? formatPrice(markPrice) : "—"}
-          </span>
-          {change24h !== null && (
-            <span
-              style={{
-                fontSize: 10.5,
-                fontWeight: 700,
-                color: isPositive ? "#C4F564" : "#FF766B",
-              }}
-            >
-              {formatSignedPercent(change24h)}
-            </span>
+        <div
+          className="cal-tabular"
+          style={{
+            display: "flex",
+            alignItems: markPrice > 0 ? "baseline" : "center",
+            gap: 6,
+            minWidth: 0,
+            minHeight: 18,
+          }}
+        >
+          {markPrice > 0 ? (
+            <>
+              <span style={{ fontSize: 13.5, fontWeight: 700, color: "#F5F7FA" }}>
+                {formatPrice(markPrice)}
+              </span>
+              {change24h !== null ? (
+                <span
+                  style={{
+                    fontSize: 10.5,
+                    fontWeight: 700,
+                    color: isPositive ? "#C4F564" : "#FF766B",
+                  }}
+                >
+                  {formatSignedPercent(change24h)}
+                </span>
+              ) : loadingCandles ? (
+                <span
+                  className="cal-shimmer cal-shimmer--soft"
+                  aria-hidden="true"
+                  style={{ width: 38, height: 10, borderRadius: 4 }}
+                />
+              ) : null}
+            </>
+          ) : (
+            <>
+              <span
+                className="cal-shimmer"
+                aria-hidden="true"
+                style={{ width: 62, height: 14, borderRadius: 5 }}
+              />
+              <span
+                className="cal-shimmer cal-shimmer--soft"
+                aria-hidden="true"
+                style={{ width: 38, height: 10, borderRadius: 4 }}
+              />
+            </>
           )}
         </div>
 
@@ -667,16 +699,140 @@ export const RoomMiniChart: React.FC<RoomMiniChartProps> = ({
       >
         {!geom ? (
           <div
+            role="status"
+            aria-label={
+              loadingCandles ? `Loading ${room.marketSymbol} chart` : "Waiting for live candles"
+            }
             style={{
+              position: "relative",
+              width: "100%",
               height: "100%",
               display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              fontSize: 11,
-              color: "#7C8594",
             }}
           >
-            {loadingCandles ? `Loading ${room.marketSymbol} chart…` : "Waiting for live candles…"}
+            {/* Horizontal Price Grid matching the 4 real price ticks */}
+            {[14, 38, 62, 86].map((topPct) => (
+              <div
+                key={topPct}
+                aria-hidden="true"
+                style={{
+                  position: "absolute",
+                  left: 6,
+                  right: 56,
+                  top: `${topPct}%`,
+                  height: 1,
+                  background: "rgba(255,255,255,0.045)",
+                }}
+              />
+            ))}
+
+            {/* Exact-Shape OHLC Candlestick Shimmer Columns */}
+            <div
+              aria-hidden="true"
+              style={{
+                flex: 1,
+                position: "relative",
+                display: "flex",
+                alignItems: "stretch",
+                justifyContent: "space-between",
+                padding: "10px 8px 10px 8px",
+                gap: 4,
+              }}
+            >
+              {[
+                { wickTop: 52, wickH: 28, bodyTop: 58, bodyH: 15 },
+                { wickTop: 46, wickH: 30, bodyTop: 53, bodyH: 16 },
+                { wickTop: 50, wickH: 26, bodyTop: 56, bodyH: 14 },
+                { wickTop: 42, wickH: 32, bodyTop: 48, bodyH: 18 },
+                { wickTop: 38, wickH: 28, bodyTop: 44, bodyH: 14 },
+                { wickTop: 44, wickH: 26, bodyTop: 50, bodyH: 13 },
+                { wickTop: 48, wickH: 30, bodyTop: 54, bodyH: 17 },
+                { wickTop: 54, wickH: 24, bodyTop: 60, bodyH: 12 },
+                { wickTop: 44, wickH: 32, bodyTop: 50, bodyH: 19 },
+                { wickTop: 34, wickH: 30, bodyTop: 40, bodyH: 18 },
+                { wickTop: 28, wickH: 26, bodyTop: 34, bodyH: 14 },
+                { wickTop: 32, wickH: 28, bodyTop: 39, bodyH: 15 },
+                { wickTop: 38, wickH: 24, bodyTop: 43, bodyH: 13 },
+                { wickTop: 26, wickH: 30, bodyTop: 33, bodyH: 17 },
+                { wickTop: 20, wickH: 28, bodyTop: 26, bodyH: 16 },
+                { wickTop: 24, wickH: 26, bodyTop: 30, bodyH: 14 },
+                { wickTop: 30, wickH: 24, bodyTop: 36, bodyH: 13 },
+                { wickTop: 22, wickH: 30, bodyTop: 28, bodyH: 17 },
+                { wickTop: 18, wickH: 26, bodyTop: 24, bodyH: 15 },
+                { wickTop: 24, wickH: 24, bodyTop: 30, bodyH: 12 },
+              ].map((c, idx) => (
+                <div
+                  key={idx}
+                  style={{
+                    flex: 1,
+                    position: "relative",
+                    minWidth: 5,
+                  }}
+                >
+                  <span
+                    className="cal-shimmer cal-shimmer--soft"
+                    style={{
+                      position: "absolute",
+                      left: "50%",
+                      transform: "translateX(-50%)",
+                      top: `${c.wickTop}%`,
+                      width: 1.5,
+                      height: `${c.wickH}%`,
+                      borderRadius: 1,
+                    }}
+                  />
+                  <span
+                    className="cal-shimmer"
+                    style={{
+                      position: "absolute",
+                      left: "50%",
+                      transform: "translateX(-50%)",
+                      top: `${c.bodyTop}%`,
+                      width: 6,
+                      height: `${c.bodyH}%`,
+                      borderRadius: 1.5,
+                    }}
+                  />
+                </div>
+              ))}
+            </div>
+
+            {/* Right Price Axis Shimmer Ticks + Active Mark Pill */}
+            <div
+              aria-hidden="true"
+              style={{
+                width: 56,
+                position: "relative",
+                flexShrink: 0,
+                borderLeft: "1px solid rgba(255,255,255,0.04)",
+              }}
+            >
+              {[14, 38, 62, 86].map((topPct) => (
+                <span
+                  key={topPct}
+                  className="cal-shimmer cal-shimmer--soft"
+                  style={{
+                    position: "absolute",
+                    left: 6,
+                    top: `calc(${topPct}% - 4px)`,
+                    width: 38,
+                    height: 8,
+                    borderRadius: 3,
+                  }}
+                />
+              ))}
+              <span
+                className="cal-shimmer cal-shimmer--lime"
+                style={{
+                  position: "absolute",
+                  left: 3,
+                  top: "calc(27% - 7px)",
+                  width: 48,
+                  height: 14,
+                  borderRadius: 4,
+                }}
+              />
+            </div>
           </div>
         ) : (
           <svg

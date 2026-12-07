@@ -30,8 +30,8 @@ import { IntentTradePanel, type IntentMirrorSeed } from "./IntentTradePanel";
 import { CalovanLogo } from "./CalovanLogo";
 import { MarketSparklineCard } from "./MarketSparklineCard";
 import { PipMiniStrip } from "./PipMiniStrip";
-import { PredictPanel, type PredictSeed, type PredictViewMode } from "./PredictPanel";
-import { RoomPanel, type RoomMirrorRequest, type RoomPredictRequest } from "./RoomPanel";
+import { PredictPanel, type PredictViewMode } from "./PredictPanel";
+import { RoomPanel, type RoomMirrorRequest } from "./RoomPanel";
 import { SettingsSheet } from "./SettingsSheet";
 import { GlassSegmented, GlassSurface } from "./liquidGlass/components";
 
@@ -98,12 +98,11 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const [mirrorSeed, setMirrorSeed] = useState<IntentMirrorSeed | null>(null);
-  const [predictSeed, setPredictSeed] = useState<PredictSeed | null>(null);
   const seedCounterRef = useRef(0);
 
-  // Live Jupiter 5m rounds shared cleanly by both Predict tab and Room Social 5m strip
+  // Live Jupiter 5m rounds for the dedicated Predict tab only
   const [jupiterRounds, setJupiterRounds] = useState<Jupiter5mRound[]>([]);
-  const [loadingRounds, setLoadingRounds] = useState(false);
+  const [loadingRounds, setLoadingRounds] = useState(defaultTab === "predict");
   const [roundsError, setRoundsError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -182,8 +181,7 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
     }
   }, [onSendMessage, preferences.jupiterApiKey]);
 
-  const shouldPollRounds =
-    activeTab === "predict" || (activeTab === "room" && Boolean(room));
+  const shouldPollRounds = activeTab === "predict";
 
   useEffect(() => {
     if (!shouldPollRounds) return;
@@ -243,22 +241,6 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
     }
   };
 
-  const handleOpenPredict = (req: RoomPredictRequest) => {
-    const nextSym = normalizeBaseSymbol(req.symbol) || symbol;
-    setSymbol(nextSym);
-    setPredictSeed({
-      id: ++seedCounterRef.current,
-      symbol: nextSym,
-      isUp: req.isUp,
-    });
-    setSettingsOpen(false);
-    setActiveTab("predict");
-    if (surface === "pip" && pipMode === "mini") {
-      onRequestPipModeResize?.("full");
-      setPipMode("full");
-    }
-  };
-
   const handleOpenPhoenixPro = (sym: string) => {
     if (onFocusPhoenixTab) {
       onFocusPhoenixTab(sym);
@@ -284,7 +266,6 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
           setActiveTab("perps");
         }}
         onExpandAndMirror={handleMirrorIntent}
-        onExpandAndPredict={handleOpenPredict}
         onFocusPhoenixTab={handleOpenPhoenixPro}
         onPinOnTop={onPinOnTop}
         onClose={onClose}
@@ -446,6 +427,9 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
             value={activeTab}
             onChange={(next) => {
               setSettingsOpen(false);
+              if (next === "predict" && jupiterRounds.length === 0) {
+                setLoadingRounds(true);
+              }
               setActiveTab(next);
             }}
             options={tabOptions}
@@ -465,6 +449,9 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
             value={activeTab}
             onChange={(next) => {
               setSettingsOpen(false);
+              if (next === "predict" && jupiterRounds.length === 0) {
+                setLoadingRounds(true);
+              }
               setActiveTab(next);
             }}
             options={tabOptions}
@@ -489,6 +476,7 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
             change24h={change24h}
             candles={stream.candles}
             connected={stream.connected}
+            loading={stream.loadingCandles}
           />
           <IntentTradePanel
             symbol={symbol}
@@ -515,9 +503,7 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
           walletAddress={preferences.walletAddress}
           jupiterApiKey={preferences.jupiterApiKey}
           pipWallet={pipWallet}
-          predictSeed={predictSeed}
           defaultCategory={defaultPredictCategory}
-          inRoom={Boolean(room)}
           onSelectSymbol={(nextSym) => {
             const clean = normalizeBaseSymbol(nextSym);
             if (clean) setSymbol(clean);
@@ -529,7 +515,6 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
         <RoomPanel
           snapshot={snapshot}
           currentMarketSymbol={symbol}
-          jupiterRounds={jupiterRounds}
           candles={stream.candles}
           loadingCandles={stream.loadingCandles}
           markPrice={markPrice}
@@ -540,7 +525,6 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
             await onSendMessage(m);
           }}
           onMirrorIntent={handleMirrorIntent}
-          onOpenPredict={handleOpenPredict}
           onPinRoomFollow={onPinRoomFollow}
           pipOpen={pipOpen}
           onApplySetup={onApplySetup}

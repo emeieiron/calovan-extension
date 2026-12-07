@@ -237,6 +237,7 @@ export function getAssetFallbackColor(rawSymbol: string): string {
 let memoryCatalog: CachedAssetCatalog | null = null;
 let hydrateStarted = false;
 let refreshInFlight = false;
+let catalogSettled = false;
 const listeners = new Set<() => void>();
 
 function notifyCatalogListeners(): void {
@@ -249,11 +250,16 @@ function notifyCatalogListeners(): void {
 
 function setMemoryCatalog(next: CachedAssetCatalog | null): void {
   if (!next) return;
+  const becameSettled = !catalogSettled && Object.keys(next.assets).length > 0;
+  if (becameSettled) {
+    catalogSettled = true;
+  }
   if (
     memoryCatalog &&
     memoryCatalog.revision === next.revision &&
     memoryCatalog.fetchedAtMs === next.fetchedAtMs
   ) {
+    if (becameSettled) notifyCatalogListeners();
     return;
   }
   memoryCatalog = next;
@@ -272,7 +278,12 @@ function requestCatalogRefresh(): void {
 
   const finish = (catalog?: CachedAssetCatalog | null) => {
     refreshInFlight = false;
-    if (catalog) setMemoryCatalog(catalog);
+    catalogSettled = true;
+    if (catalog) {
+      setMemoryCatalog(catalog);
+    } else {
+      notifyCatalogListeners();
+    }
   };
 
   if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
@@ -350,26 +361,38 @@ function ensureCatalogHydrated(): void {
   requestCatalogRefresh();
 }
 
-export function useAssetCatalog(): Record<string, AssetCatalogEntry> {
-  const [assets, setAssets] = useState<Record<string, AssetCatalogEntry>>(
-    () => memoryCatalog?.assets ?? {},
-  );
+export function useAssetCatalogState(): {
+  assets: Record<string, AssetCatalogEntry>;
+  loading: boolean;
+} {
+  const [state, setState] = useState<{
+    assets: Record<string, AssetCatalogEntry>;
+    loading: boolean;
+  }>(() => ({
+    assets: memoryCatalog?.assets ?? {},
+    loading: !catalogSettled && !memoryCatalog,
+  }));
 
   useEffect(() => {
     const onUpdate = () => {
-      setAssets(memoryCatalog?.assets ?? {});
+      setState({
+        assets: memoryCatalog?.assets ?? {},
+        loading: !catalogSettled && !memoryCatalog,
+      });
     };
     listeners.add(onUpdate);
     ensureCatalogHydrated();
-    if (memoryCatalog?.assets) {
-      setAssets(memoryCatalog.assets);
-    }
+    onUpdate();
     return () => {
       listeners.delete(onUpdate);
     };
   }, []);
 
-  return assets;
+  return state;
+}
+
+export function useAssetCatalog(): Record<string, AssetCatalogEntry> {
+  return useAssetCatalogState().assets;
 }
 
 export function useAssetMetadata(symbol: string): AssetCatalogEntry | null {

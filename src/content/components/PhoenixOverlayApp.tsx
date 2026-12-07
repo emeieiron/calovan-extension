@@ -27,7 +27,6 @@ import {
   formatSignedPercent,
   roomParticipantDisplayLabel,
 } from "../../shared/identicon";
-import { parseRoom5mCallout } from "../../shared/room5mSocial";
 import { parseRoomInvite } from "../../shared/roomInvite";
 import { normalizeBaseSymbol } from "../../shared/roomReducer";
 import {
@@ -927,10 +926,9 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
           </GlassSurface>
         )}
 
-        {/* Floating Live Trade / 5m Prediction Callout Banner */}
+        {/* Floating Live Trade Callout Banner */}
         {room?.activeCalloutBanner && (() => {
           const callout = room.activeCalloutBanner;
-          const c5m = parseRoom5mCallout(callout);
           const who = roomParticipantDisplayLabel(
             room.participants.find((p) => p.id === callout.participantId),
             callout.participantId,
@@ -962,61 +960,35 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
                 <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 6, fontSize: 12 }}>
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                     <strong>{who}</strong>
-                    <span style={{ color: c5m ? "#64D9E7" : "#8B93A1", fontSize: 10 }}>
-                      {c5m ? "5m Prediction" : "Verified Callout"}
-                    </span>
+                    <span style={{ color: "#8B93A1", fontSize: 10 }}>Verified Callout</span>
                   </div>
-                  {c5m ? (
-                    <>
-                      <div className="cal-tabular" style={{ color: "#F5F7FA" }}>
-                        predicted{" "}
-                        <strong style={{ color: c5m.isUp ? "#C4F564" : "#FF766B" }}>
-                          {c5m.isUp ? "UP" : "DOWN"} {c5m.symbol} 5m
-                        </strong>
-                        {c5m.entryOddsUsd ? ` @ ${Math.round(c5m.entryOddsUsd * 100)}¢` : ""}
-                      </div>
-                      <div style={{ display: "flex", gap: 6 }}>
-                        <button
-                          type="button"
-                          className="cal-pill-btn cal-btn-primary"
-                          style={{ flex: 1, height: 28, fontSize: 11 }}
-                          onClick={() => setDrawerOpen(true)}
-                        >
-                          Open 5m Round
-                        </button>
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      <div className="cal-tabular" style={{ color: "#F5F7FA" }}>
-                        {callout.action}{" "}
-                        <strong style={{ color: callout.isLong ? "#C4F564" : "#FF766B" }}>
-                          {callout.isLong ? "LONG" : "SHORT"}{" "}
-                          {callout.marketSymbol || room.marketSymbol}
-                        </strong>{" "}
-                        @ {formatPrice(callout.price)}
-                        {callout.leverage ? ` · ${callout.leverage}x` : ""}
-                        {callout.pnlPercent !== undefined
-                          ? ` (${formatSignedPercent(callout.pnlPercent)})`
-                          : ""}
-                      </div>
-                      <button
-                        type="button"
-                        className="cal-pill-btn cal-btn-primary"
-                        style={{ height: 28, fontSize: 12 }}
-                        onClick={() =>
-                          void runPrefill({
-                            marketId: callout.marketSymbol || room.marketSymbol,
-                            isLong: callout.isLong,
-                            entryPrice: callout.price,
-                            leverage: callout.leverage,
-                          })
-                        }
-                      >
-                        Apply on Phoenix
-                      </button>
-                    </>
-                  )}
+                  <div className="cal-tabular" style={{ color: "#F5F7FA" }}>
+                    {callout.action}{" "}
+                    <strong style={{ color: callout.isLong ? "#C4F564" : "#FF766B" }}>
+                      {callout.isLong ? "LONG" : "SHORT"}{" "}
+                      {callout.marketSymbol || room.marketSymbol}
+                    </strong>{" "}
+                    @ {formatPrice(callout.price)}
+                    {callout.leverage ? ` · ${callout.leverage}x` : ""}
+                    {callout.pnlPercent !== undefined
+                      ? ` (${formatSignedPercent(callout.pnlPercent)})`
+                      : ""}
+                  </div>
+                  <button
+                    type="button"
+                    className="cal-pill-btn cal-btn-primary"
+                    style={{ height: 28, fontSize: 12 }}
+                    onClick={() =>
+                      void runPrefill({
+                        marketId: callout.marketSymbol || room.marketSymbol,
+                        isLong: callout.isLong,
+                        entryPrice: callout.price,
+                        leverage: callout.leverage,
+                      })
+                    }
+                  >
+                    Apply on Phoenix
+                  </button>
                 </div>
               </div>
             </GlassSurface>

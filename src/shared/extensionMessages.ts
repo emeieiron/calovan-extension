@@ -132,7 +132,6 @@ export type UiToBackgroundMessage =
       depositUsd: number;
       jupiterUrl?: string;
       outcomeLabel?: string;
-      broadcastToRoom?: boolean;
     }
   | { type: "JUPITER_FETCH_POSITIONS"; ownerPubkey?: string }
   | { type: "FETCH_CANDLES"; symbol: string; timeframe: ChartTimeframe }

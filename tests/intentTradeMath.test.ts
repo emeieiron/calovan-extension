@@ -4,6 +4,7 @@ import {
   computeIntentBaseSize,
   estimateIntentLiquidationPrice,
   formatIntentAmount,
+  hasInsufficientFunds,
   intentLeverageStops,
   rubberBand,
   sanitizeAmountInput,
@@ -110,5 +111,14 @@ describe("intentTradeMath (Calovan Intent Trading sizing, leverage stops, liquid
       },
     ]);
     expect(summary).toEqual({ freeCollateralUsd: 300.25, effectiveCollateralUsd: 420.5 });
+  });
+
+  it("flags insufficient funds only when balance is known and below required margin", () => {
+    expect(hasInsufficientFunds(50, null)).toBe(false);
+    expect(hasInsufficientFunds(50, 0)).toBe(true);
+    expect(hasInsufficientFunds(50, 49.99)).toBe(true);
+    expect(hasInsufficientFunds(50, 50)).toBe(false);
+    expect(hasInsufficientFunds(50, 120)).toBe(false);
+    expect(hasInsufficientFunds(0, 0)).toBe(false);
   });
 });

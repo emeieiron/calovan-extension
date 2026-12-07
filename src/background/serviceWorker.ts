@@ -89,7 +89,11 @@ import {
   leaveRoomApi,
   requestVoiceTokenApi,
 } from "./roomApi";
-import { isMatchingGeneration, SerializedStateStore } from "./stateStore";
+import {
+  isMatchingGeneration,
+  SerializedStateStore,
+  shouldPersistErrorToRoomSession,
+} from "./stateStore";
 
 const STORAGE_PREFS_KEY = "calovan_prefs_v1";
 const STORAGE_INSTALL_KEY = "calovan_install_id_v1";
@@ -1426,7 +1430,7 @@ async function fetchAssetIconAsDataUrl(url: string): Promise<string | null> {
 
 chrome.runtime.onInstalled.addListener(async () => {
   await getInstallId();
-  const state = await getSessionState();
+  const state = await updateSessionState((prev) => ({ ...prev, busy: false, error: null }));
   await updateActionBadge(state.room);
   await seedPhoenixTabTracker();
   await refreshPipWalletStatus(false);
@@ -2567,15 +2571,9 @@ chrome.runtime.onMessage.addListener(
 
           case "JUPITER_QUOTE_5M_ORDER": {
             const prefs = await getPreferences();
-            const pipStatus = (await getSessionState()).pipWallet;
-            const quoteOwner =
-              pipStatus.configured && pipStatus.unlocked && pipStatus.publicKey
-                ? pipStatus.publicKey
-                : isValidSolanaAddress(prefs.walletAddress)
-                  ? prefs.walletAddress
-                  : undefined;
+            // Always quote balance-agnostically (dummy pubkey) so live payout previews never throw "Insufficient funds"
             const built = await buildJupiterOrder({
-              ownerPubkey: quoteOwner,
+              ownerPubkey: undefined,
               marketId: msg.marketId,
               isYes: msg.isYes ?? true,
               depositUsd: msg.depositUsd,
@@ -2596,7 +2594,6 @@ chrome.runtime.onMessage.addListener(
             const pipStatus = shouldRefreshPip ? await refreshPipWalletStatus(true) : curStatus;
             const decision = resolveJupiterExecutionRoute(pipStatus, msg.depositUsd);
             const orderIsYes = msg.isYes ?? true;
-            const isFiveMinCallout = msg.broadcastToRoom !== false;
             const displayDirection = msg.outcomeLabel
               ? `${orderIsYes ? "YES" : "NO"} · ${msg.outcomeLabel}`
               : `${msg.isUp ? "UP" : "DOWN"} · ${msg.symbol}`;
@@ -2656,14 +2653,6 @@ chrome.runtime.onMessage.addListener(
                 );
               }
 
-              if (isFiveMinCallout) {
-                await broadcastTradeCalloutIfInRoom({
-                  action: "opened",
-                  isLong: msg.isUp,
-                  price: built.quote.avgPriceUsd,
-                  marketSymbol: `${msg.symbol} 5m`,
-                });
-              }
               void refreshPipWalletStatus(true);
 
               sendResponse({
@@ -2761,15 +2750,6 @@ chrome.runtime.onMessage.addListener(
               );
             }
 
-            if (isFiveMinCallout) {
-              await broadcastTradeCalloutIfInRoom({
-                action: "opened",
-                isLong: msg.isUp,
-                price: built.quote.avgPriceUsd,
-                marketSymbol: `${msg.symbol} 5m`,
-              });
-            }
-
             sendResponse({
               ok: true,
               jupiterBet: {
@@ -2845,11 +2825,15 @@ chrome.runtime.onMessage.addListener(
         }
       } catch (err) {
         const message = err instanceof Error ? err.message : "Unexpected extension error.";
-        const state = await updateSessionState(
-          (prev) => ({ ...prev, busy: false, error: message }),
-          { pushToTabs: true },
-        );
-        sendResponse({ ok: false, error: message, state } as BackgroundResponse);
+        if (shouldPersistErrorToRoomSession(msg.type)) {
+          const state = await updateSessionState(
+            (prev) => ({ ...prev, busy: false, error: message }),
+            { pushToTabs: true },
+          );
+          sendResponse({ ok: false, error: message, state } as BackgroundResponse);
+        } else {
+          sendResponse({ ok: false, error: message } as BackgroundResponse);
+        }
       }
     })();
 

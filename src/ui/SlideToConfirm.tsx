@@ -10,6 +10,7 @@ interface SlideToConfirmProps {
   enabled?: boolean;
   working?: boolean;
   onConfirm: () => void;
+  onDisabledAttempt?: () => void;
 }
 
 const TRACK_HEIGHT = 48;
@@ -37,6 +38,7 @@ export const SlideToConfirm: React.FC<SlideToConfirmProps> = ({
   enabled = true,
   working = false,
   onConfirm,
+  onDisabledAttempt,
 }) => {
   const trackRef = useRef<HTMLDivElement | null>(null);
   const springRef = useRef<SpringController | null>(null);
@@ -98,7 +100,12 @@ export const SlideToConfirm: React.FC<SlideToConfirmProps> = ({
   const fillWidth = Math.max(THUMB_SIZE + INSET * 2, THUMB_SIZE + INSET * 2 + offsetPx);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!enabled || working || e.button !== 0) return;
+    if (e.button !== 0) return;
+    if (!enabled) {
+      if (!working) onDisabledAttempt?.();
+      return;
+    }
+    if (working) return;
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
     springRef.current?.stop();
@@ -148,10 +155,19 @@ export const SlideToConfirm: React.FC<SlideToConfirmProps> = ({
       tabIndex={enabled && !working ? 0 : -1}
       aria-label={label}
       aria-disabled={!enabled || working}
+      onPointerDown={(e) => {
+        if (!enabled && !working && e.button === 0) {
+          onDisabledAttempt?.();
+        }
+      }}
       onKeyDown={(e) => {
-        if (!enabled || working) return;
+        if (working) return;
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
+          if (!enabled) {
+            onDisabledAttempt?.();
+            return;
+          }
           setConfirmed(true);
           springRef.current?.set(travelPx);
           onConfirm();
@@ -171,6 +187,7 @@ export const SlideToConfirm: React.FC<SlideToConfirmProps> = ({
         userSelect: "none",
         touchAction: "none",
         cursor: enabled && !working ? "grab" : "not-allowed",
+        opacity: enabled || working ? 1 : 0.62,
         outline: "none",
       }}
     >
