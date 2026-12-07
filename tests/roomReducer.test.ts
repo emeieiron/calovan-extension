@@ -4,6 +4,7 @@ import {
   computePositionRoePercent,
   createInitialRoomState,
   normalizeBaseSymbol,
+  shouldCloseRoomOnLeave,
 } from "../src/shared/roomReducer";
 import type { RoomJoinResponseDto, SyncedChartDrawing } from "../src/shared/roomTypes";
 
@@ -144,5 +145,20 @@ describe("roomReducer", () => {
       participants: [{ id: "alice:1", avatarSeed: 1, venue: "phoenix", role: "owner" }],
     });
     expect(state.editingLocks["setup-3"]).toBeUndefined();
+  });
+
+  it("defaults leave to closing the room only when 1 or fewer traders remain", () => {
+    const solo = createInitialRoomState(baseJoin);
+    expect(shouldCloseRoomOnLeave(solo)).toBe(true);
+
+    const multi = applyRoomSocketEvent(solo, {
+      type: "presence",
+      participants: [
+        { id: "alice:1", avatarSeed: 1, venue: "phoenix", role: "owner" },
+        { id: "bob:2", avatarSeed: 2, venue: "phoenix", role: "editor" },
+      ],
+    });
+    expect(shouldCloseRoomOnLeave(multi)).toBe(false);
+    expect(shouldCloseRoomOnLeave(null)).toBe(false);
   });
 });

@@ -9,7 +9,9 @@ import {
 } from "../background/autoPipPolicy";
 import { normalizeBaseSymbol } from "../shared/roomReducer";
 import { CalovanLogo } from "../ui/CalovanLogo";
+import type { CalovanMainTab } from "../ui/CalovanAppShell";
 import { PhoenixPipTerminal } from "../ui/PhoenixPipTerminal";
+import type { PredictViewMode } from "../ui/PredictPanel";
 import { useDocumentPip } from "../ui/useDocumentPip";
 import { useExtensionState } from "../ui/useExtensionState";
 import "../styles/calovan.css";
@@ -17,9 +19,11 @@ import "../styles/calovan.css";
 function StandalonePipApp() {
   const { snapshot, sendMessage } = useExtensionState("calovan-standalone-pip");
 
-  const { initialSymbol, initialMode } = useMemo(() => {
+  const { initialSymbol, initialMode, defaultTab, defaultPredictCategory } = useMemo(() => {
     let sym = snapshot.room?.marketSymbol || "SOL";
     let mode: "mini" | "full" = "full";
+    let tab: CalovanMainTab = "perps";
+    let cat: PredictViewMode | undefined;
     try {
       const params = new URLSearchParams(window.location.search);
       const fromUrl = params.get("symbol");
@@ -30,8 +34,23 @@ function StandalonePipApp() {
       if (params.get("mode") === "mini" || params.get("auto") === "1") {
         mode = "mini";
       }
+      const tabParam = params.get("tab");
+      if (tabParam === "predict" || tabParam === "room" || tabParam === "perps") {
+        tab = tabParam;
+      }
+      const catParam = params.get("cat") as PredictViewMode | null;
+      const validCats: PredictViewMode[] = [
+        "5m",
+        "trending",
+        "world",
+        "sports",
+        "macro",
+        "culture",
+        "tech",
+      ];
+      if (catParam && validCats.includes(catParam)) cat = catParam;
     } catch {}
-    return { initialSymbol: sym, initialMode: mode };
+    return { initialSymbol: sym, initialMode: mode, defaultTab: tab, defaultPredictCategory: cat };
   }, [snapshot.room?.marketSymbol]);
 
   const [pipMode, setPipMode] = useState<"mini" | "full">(initialMode);
@@ -89,7 +108,8 @@ function StandalonePipApp() {
     return (
       <>
         <div
-          className="cal-glass-stage"
+          className="cal-flat-stage"
+          data-calovan-theme="flat"
           style={{
             height: "100%",
             display: "flex",
@@ -120,6 +140,8 @@ function StandalonePipApp() {
             snapshot={snapshot}
             initialMarketSymbol={initialSymbol}
             initialMode={pipMode}
+            defaultTab={defaultTab}
+            defaultPredictCategory={defaultPredictCategory}
             onRequestModeResize={handleRequestModeResize}
             pipWindow={docPip.pipWindow}
             onSendMessage={sendMessage}
@@ -139,6 +161,8 @@ function StandalonePipApp() {
       snapshot={snapshot}
       initialMarketSymbol={initialSymbol}
       initialMode={pipMode}
+      defaultTab={defaultTab}
+      defaultPredictCategory={defaultPredictCategory}
       onRequestModeResize={handleRequestModeResize}
       pipWindow={window}
       onSendMessage={sendMessage}

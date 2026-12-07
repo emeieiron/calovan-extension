@@ -32,6 +32,7 @@ import {
 } from "../venues/perpsRegistry";
 import type { PhoenixMarketMeta } from "../venues/phoenix/phoenixApi";
 import { AssetIcon } from "./AssetIcon";
+import { PerpVenueIcon } from "./PerpVenueIcon";
 import { SlideToConfirm } from "./SlideToConfirm";
 
 export type IntentVenue = PerpVenueId;
@@ -567,6 +568,7 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
               className="cal-lg-token"
               style={{ fontSize: 17, fontWeight: 600 }}
             >
+              <PerpVenueIcon venueId={activeVenue.id} size={15} />
               <span>{activeVenue.shortLabel}</span>
               <ChevronDown size={13} color="#8B93A1" />
             </button>
@@ -608,7 +610,10 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
                       fontWeight: 600,
                     }}
                   >
-                    <span>{opt.fullLabel}</span>
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
+                      <PerpVenueIcon venueId={opt.id} size={13} />
+                      <span>{opt.fullLabel}</span>
+                    </span>
                     {venue === opt.id && <Check size={13} color="#C4F564" />}
                   </button>
                 ))}

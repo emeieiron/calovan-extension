@@ -939,11 +939,11 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
                 <button
                   key={cat.id}
                   type="button"
-                  className={`cal-lg-chip ${active ? "cal-lg-chip--cyan" : ""}`}
+                  className={`cal-lg-chip cal-predict-cat ${active ? "cal-lg-chip--cyan is-active" : ""}`}
                   style={{
                     height: 28,
-                    padding: cat.id === "5m" ? "0 9px 0 8px" : "0 10px",
-                    fontSize: 11,
+                    padding: cat.id === "5m" ? "0 10px 0 8px" : "0 11px",
+                    fontSize: 11.5,
                     flexShrink: 0,
                     gap: 4,
                   }}
@@ -1109,6 +1109,7 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
               <button
                 type="button"
+                className={`cal-predict-side ${isUp ? "cal-predict-side--up" : ""}`}
                 onClick={() => setIsUp(true)}
                 style={{
                   padding: "11px 11px 10px",
@@ -1170,6 +1171,7 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
 
               <button
                 type="button"
+                className={`cal-predict-side ${!isUp ? "cal-predict-side--down" : ""}`}
                 onClick={() => setIsUp(false)}
                 style={{
                   padding: "11px 11px 10px",
@@ -1717,6 +1719,7 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
               <button
                 type="button"
+                className={`cal-predict-side ${eventIsYes ? "cal-predict-side--up" : ""}`}
                 onClick={() => setEventIsYes(true)}
                 style={{
                   padding: "11px 11px 10px",
@@ -1777,6 +1780,7 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
 
               <button
                 type="button"
+                className={`cal-predict-side ${!eventIsYes ? "cal-predict-side--down" : ""}`}
                 onClick={() => setEventIsYes(false)}
                 style={{
                   padding: "11px 11px 10px",

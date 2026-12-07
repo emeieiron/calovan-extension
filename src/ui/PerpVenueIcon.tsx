@@ -1,0 +1,33 @@
+import React from "react";
+import type { PerpVenueId } from "../venues/perpsRegistry";
+
+interface PerpVenueIconProps {
+  venueId: PerpVenueId;
+  size?: number;
+}
+
+/**
+ * Crisp inline vector icon for perpetuals venues in the Intent Composer.
+ * Phoenix path matches the official mark from phoenix.trade (`#FFA548`).
+ */
+export const PerpVenueIcon: React.FC<PerpVenueIconProps> = ({ venueId, size = 15 }) => {
+  switch (venueId) {
+    case "phoenix":
+    default:
+      return (
+        <svg
+          width={size}
+          height={size}
+          viewBox="-1 -0.5 31 32"
+          fill="none"
+          aria-hidden="true"
+          style={{ display: "block", flexShrink: 0 }}
+        >
+          <path
+            d="M28.4683 29.7869L27.3013 30.9724C24.7029 29.0334 22.1331 26.8755 19.1694 25.4949C15.2925 23.6888 12.301 24.0201 8.59521 25.99C6.02749 27.355 3.73144 29.229 1.41846 30.9724L0.219238 29.7996L14.3403 16.7117L28.4683 29.7869ZM28.479 1.32009L14.3599 14.3836L0.233887 1.31033L1.3999 0.123804C3.71481 1.86677 5.97441 3.73354 8.5415 5.1072C12.631 7.29556 15.7857 7.36962 19.9175 5.21462C22.5571 3.83787 24.9232 1.9184 27.2827 0.123804L28.479 1.32009Z"
+            fill="#FFA548"
+          />
+        </svg>
+      );
+  }
+};

@@ -17,7 +17,7 @@ import type {
   UiToBackgroundMessage,
 } from "../shared/extensionMessages";
 import { normalizeBaseSymbol } from "../shared/roomReducer";
-import type { ExtensionStateSnapshot } from "../shared/roomTypes";
+import type { ChartTimeframe, ExtensionStateSnapshot } from "../shared/roomTypes";
 import {
   fetchJupiter5mRounds,
   type Jupiter5mRound,
@@ -27,6 +27,7 @@ import {
   type PhoenixStreamSnapshot,
 } from "../venues/phoenix/phoenixMarketStream";
 import { IntentTradePanel, type IntentMirrorSeed } from "./IntentTradePanel";
+import { CalovanLogo } from "./CalovanLogo";
 import { MarketSparklineCard } from "./MarketSparklineCard";
 import { PipMiniStrip } from "./PipMiniStrip";
 import { PredictPanel, type PredictSeed, type PredictViewMode } from "./PredictPanel";
@@ -112,15 +113,24 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
   const [symbol, setSymbol] = useState(
     () => normalizeBaseSymbol(room?.marketSymbol || currentMarketSymbol) || "SOL",
   );
+  const [chartTimeframe, setChartTimeframe] = useState<ChartTimeframe>(
+    () => room?.viewport.timeframe ?? "FIVE_MINUTES",
+  );
 
   useEffect(() => {
     const next = normalizeBaseSymbol(room?.marketSymbol || currentMarketSymbol);
     if (next) setSymbol(next);
   }, [room?.marketSymbol, currentMarketSymbol]);
 
+  useEffect(() => {
+    if (room?.viewport.timeframe) {
+      setChartTimeframe(room.viewport.timeframe);
+    }
+  }, [room?.viewport.timeframe]);
+
   const [stream, setStream] = useState<PhoenixStreamSnapshot>({
     symbol,
-    timeframe: "FIVE_MINUTES",
+    timeframe: chartTimeframe,
     connected: false,
     loadingCandles: true,
     markets: [],
@@ -133,7 +143,7 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
   const clientRef = useRef<PhoenixMarketStreamClient | null>(null);
 
   useEffect(() => {
-    const client = new PhoenixMarketStreamClient(symbol, "FIVE_MINUTES", (next) => {
+    const client = new PhoenixMarketStreamClient(symbol, chartTimeframe, (next) => {
       setStream(next);
     });
     clientRef.current = client;
@@ -145,8 +155,8 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
   }, []);
 
   useEffect(() => {
-    clientRef.current?.setMarket(symbol, "FIVE_MINUTES");
-  }, [symbol]);
+    clientRef.current?.setMarket(symbol, chartTimeframe);
+  }, [symbol, chartTimeframe]);
 
   const loadJupiterRounds = useCallback(async () => {
     setLoadingRounds(true);
@@ -283,139 +293,185 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
   }
 
   const isFloatingSurface = surface === "overlay";
-  const compactStatusPill = Boolean(onOpenSidePanel && onPopOutPip);
+  const isFlatSurface = !isFloatingSurface;
+  const compactStatusPill = !isFlatSurface && Boolean(onOpenSidePanel && onPopOutPip);
+
+  const tabOptions = [
+    { value: "perps" as const, label: "Perps", accent: "lime" as const },
+    { value: "predict" as const, label: "Predict", accent: "cyan" as const },
+    {
+      value: "room" as const,
+      label: (
+        <>
+          {room && (
+            <span
+              className={room.connected ? "cal-dot-live" : "cal-dot-offline"}
+              style={{ width: 5, height: 5 }}
+            />
+          )}
+          <span>{room ? `Room·${roomCount}` : "Room"}</span>
+        </>
+      ),
+      accent: "neutral" as const,
+    },
+  ];
+
+  const utilityControls = (
+    <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
+      {/* Compact 1-Click / Wallet Status Pill */}
+      <button
+        type="button"
+        className={`cal-lg-chip ${oneClickReady ? "cal-lg-chip--lime" : ""}`}
+        style={{
+          height: 28,
+          padding: compactStatusPill ? "0 7px" : "0 8px",
+          fontSize: 10.5,
+          gap: 4,
+        }}
+        title={
+          oneClickReady
+            ? "1-Click trading active — click to manage key"
+            : "Trades confirm in your browser wallet — click to enable 1-Click"
+        }
+        onClick={() => setSettingsOpen((v) => !v)}
+      >
+        {oneClickReady ? <Zap size={11} /> : <Wallet size={11} />}
+        {!compactStatusPill && <span>{oneClickReady ? "1-Click" : "Wallet"}</span>}
+      </button>
+
+      {surface === "pip" && (
+        <button
+          type="button"
+          className="cal-lg-icon-btn"
+          title="Collapse to compact mini-strip"
+          onClick={() => {
+            onRequestPipModeResize?.("mini");
+            setPipMode("mini");
+          }}
+        >
+          <Minimize2 size={12} />
+        </button>
+      )}
+
+      {onPinOnTop && (
+        <button
+          type="button"
+          className="cal-lg-icon-btn"
+          title="Pin Always-On-Top PiP"
+          style={{ color: "#64D9E7" }}
+          onClick={onPinOnTop}
+        >
+          <Pin size={13} />
+        </button>
+      )}
+
+      {onPopOutPip && (
+        <button
+          type="button"
+          className={`cal-lg-icon-btn ${pipOpen ? "cal-lg-icon-btn--active" : ""}`}
+          title={pipOpen ? "Close PiP window" : "Pop out PiP window"}
+          style={{ color: "#64D9E7" }}
+          onClick={onPopOutPip}
+        >
+          <PictureInPicture2 size={13} />
+        </button>
+      )}
+
+      {onOpenSidePanel && (
+        <button
+          type="button"
+          className="cal-lg-icon-btn"
+          title="Open Chrome Side Panel"
+          onClick={onOpenSidePanel}
+        >
+          <PanelRightOpen size={13} />
+        </button>
+      )}
+
+      <button
+        type="button"
+        className={`cal-lg-icon-btn ${settingsOpen ? "cal-lg-icon-btn--active" : ""}`}
+        title="Settings"
+        onClick={() => setSettingsOpen((v) => !v)}
+      >
+        <Settings size={13} />
+      </button>
+
+      {onClose && (
+        <button
+          type="button"
+          className="cal-lg-icon-btn"
+          title="Close"
+          onClick={onClose}
+        >
+          <X size={13} />
+        </button>
+      )}
+    </div>
+  );
 
   const body = (
-    <div style={{ display: "flex", flexDirection: "column", gap: 13 }}>
-      {/* Top Unified Header Bar (`Perps` | `Predict` | `Room`) */}
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 6,
-        }}
-      >
-        <GlassSegmented
-          ariaLabel="Calovan view"
-          value={activeTab}
-          onChange={(next) => {
-            setSettingsOpen(false);
-            setActiveTab(next);
-          }}
-          options={[
-            { value: "perps", label: "Perps", accent: "lime" },
-            { value: "predict", label: "Predict", accent: "cyan" },
-            {
-              value: "room",
-              label: (
-                <>
-                  {room && (
-                    <span
-                      className={room.connected ? "cal-dot-live" : "cal-dot-offline"}
-                      style={{ width: 5, height: 5 }}
-                    />
-                  )}
-                  <span>{room ? `Room·${roomCount}` : "Room"}</span>
-                </>
-              ),
-              accent: "neutral",
-            },
-          ]}
-        />
-
-        <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
-          {/* Compact 1-Click / Wallet Status Pill */}
-          <button
-            type="button"
-            className={`cal-lg-chip ${oneClickReady ? "cal-lg-chip--lime" : ""}`}
+    <div style={{ display: "flex", flexDirection: "column", gap: isFlatSurface ? 12 : 13 }}>
+      {/* Top Header Bar: Calovan Flat Brand + Full-Width Segmented Tabs for Popup/SidePanel/PiP; Compact Glass Row on phoenix.trade overlay */}
+      {isFlatSurface ? (
+        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          <div
             style={{
-              height: 28,
-              padding: compactStatusPill ? "0 7px" : "0 8px",
-              fontSize: 10.5,
-              gap: 4,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
             }}
-            title={
-              oneClickReady
-                ? "1-Click trading active — click to manage key"
-                : "Trades confirm in your browser wallet — click to enable 1-Click"
-            }
-            onClick={() => setSettingsOpen((v) => !v)}
           >
-            {oneClickReady ? <Zap size={11} /> : <Wallet size={11} />}
-            {!compactStatusPill && <span>{oneClickReady ? "1-Click" : "Wallet"}</span>}
-          </button>
+            <div style={{ display: "inline-flex", alignItems: "center", gap: 7, minWidth: 0 }}>
+              <CalovanLogo size={18} framed={false} />
+              <span
+                style={{
+                  fontSize: 15,
+                  fontWeight: 700,
+                  letterSpacing: "-0.02em",
+                  color: "#FFFFFF",
+                }}
+              >
+                Calovan
+              </span>
+            </div>
+            {utilityControls}
+          </div>
 
-          {surface === "pip" && (
-            <button
-              type="button"
-              className="cal-lg-icon-btn"
-              title="Collapse to compact mini-strip"
-              onClick={() => {
-                onRequestPipModeResize?.("mini");
-                setPipMode("mini");
-              }}
-            >
-              <Minimize2 size={12} />
-            </button>
-          )}
-
-          {onPinOnTop && (
-            <button
-              type="button"
-              className="cal-lg-icon-btn"
-              title="Pin Always-On-Top PiP"
-              style={{ color: "#64D9E7" }}
-              onClick={onPinOnTop}
-            >
-              <Pin size={13} />
-            </button>
-          )}
-
-          {onPopOutPip && (
-            <button
-              type="button"
-              className={`cal-lg-icon-btn ${pipOpen ? "cal-lg-icon-btn--active" : ""}`}
-              title={pipOpen ? "Close PiP window" : "Pop out PiP window"}
-              style={{ color: "#64D9E7" }}
-              onClick={onPopOutPip}
-            >
-              <PictureInPicture2 size={13} />
-            </button>
-          )}
-
-          {onOpenSidePanel && (
-            <button
-              type="button"
-              className="cal-lg-icon-btn"
-              title="Open Chrome Side Panel"
-              onClick={onOpenSidePanel}
-            >
-              <PanelRightOpen size={13} />
-            </button>
-          )}
-
-          <button
-            type="button"
-            className={`cal-lg-icon-btn ${settingsOpen ? "cal-lg-icon-btn--active" : ""}`}
-            title="Settings"
-            onClick={() => setSettingsOpen((v) => !v)}
-          >
-            <Settings size={13} />
-          </button>
-
-          {onClose && (
-            <button
-              type="button"
-              className="cal-lg-icon-btn"
-              title="Close"
-              onClick={onClose}
-            >
-              <X size={13} />
-            </button>
-          )}
+          <GlassSegmented
+            ariaLabel="Calovan view"
+            variant="flat"
+            fullWidth
+            value={activeTab}
+            onChange={(next) => {
+              setSettingsOpen(false);
+              setActiveTab(next);
+            }}
+            options={tabOptions}
+          />
         </div>
-      </div>
+      ) : (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 6,
+          }}
+        >
+          <GlassSegmented
+            ariaLabel="Calovan view"
+            value={activeTab}
+            onChange={(next) => {
+              setSettingsOpen(false);
+              setActiveTab(next);
+            }}
+            options={tabOptions}
+          />
+          {utilityControls}
+        </div>
+      )}
 
       {/* Main Content Body */}
       {settingsOpen ? (
@@ -474,6 +530,12 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
           snapshot={snapshot}
           currentMarketSymbol={symbol}
           jupiterRounds={jupiterRounds}
+          candles={stream.candles}
+          loadingCandles={stream.loadingCandles}
+          markPrice={markPrice}
+          change24h={change24h}
+          chartTimeframe={chartTimeframe}
+          onChangeTimeframe={setChartTimeframe}
           onSendMessage={async (m) => {
             await onSendMessage(m);
           }}
@@ -512,26 +574,17 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
 
   return (
     <div
-      className="cal-glass-stage cal-scroll"
+      className="cal-flat-stage cal-scroll"
+      data-calovan-theme="flat"
       style={{
         height: surface === "pip" ? "100%" : undefined,
-        minHeight: surface === "sidepanel" ? "100vh" : surface === "popup" ? undefined : "100%",
-        padding: 12,
+        minHeight: surface === "sidepanel" ? "100vh" : surface === "pip" ? "100%" : undefined,
+        padding: "12px 14px 14px",
         display: "flex",
         flexDirection: "column",
       }}
     >
-      <GlassSurface
-        radius={24}
-        refraction={18}
-        bezel={0.26}
-        blur={10}
-        specular={0.48}
-        tone={surfaceTone}
-        style={{ padding: 15, flex: surface === "pip" ? 1 : undefined }}
-      >
-        {body}
-      </GlassSurface>
+      {body}
     </div>
   );
 };

@@ -289,3 +289,14 @@ export function applyRoomSocketEvent(
     }
   }
 }
+
+/**
+ * When a lone trader leaves a room (`participants.length <= 1`), the default exit action
+ * closes/ends the room instead of stranding an empty room open during the grace window.
+ */
+export function shouldCloseRoomOnLeave(
+  room: Pick<ActiveRoomState, "participants"> | null | undefined,
+): boolean {
+  if (!room) return false;
+  return room.participants.length <= 1;
+}

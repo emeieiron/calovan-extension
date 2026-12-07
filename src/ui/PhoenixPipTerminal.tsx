@@ -6,12 +6,15 @@ import type {
   UiToBackgroundMessage,
 } from "../shared/extensionMessages";
 import type { ExtensionStateSnapshot } from "../shared/roomTypes";
-import { CalovanAppShell } from "./CalovanAppShell";
+import { CalovanAppShell, type CalovanMainTab } from "./CalovanAppShell";
+import type { PredictViewMode } from "./PredictPanel";
 
 interface PhoenixPipTerminalProps {
   snapshot: ExtensionStateSnapshot;
   initialMarketSymbol: string;
   initialMode?: "mini" | "full";
+  defaultTab?: CalovanMainTab;
+  defaultPredictCategory?: PredictViewMode;
   onRequestModeResize?: (mode: "mini" | "full") => void;
   pipWindow?: Window | null;
   onSendMessage: (
@@ -32,6 +35,8 @@ export const PhoenixPipTerminal: React.FC<PhoenixPipTerminalProps> = ({
   snapshot,
   initialMarketSymbol,
   initialMode = "full",
+  defaultTab = "perps",
+  defaultPredictCategory,
   onRequestModeResize,
   onSendMessage,
   onFocusPhoenixTab,
@@ -43,7 +48,8 @@ export const PhoenixPipTerminal: React.FC<PhoenixPipTerminalProps> = ({
       snapshot={snapshot}
       currentMarketSymbol={initialMarketSymbol}
       surface="pip"
-      defaultTab="perps"
+      defaultTab={defaultTab}
+      defaultPredictCategory={defaultPredictCategory}
       initialPipMode={initialMode}
       onRequestPipModeResize={onRequestModeResize}
       onSendMessage={onSendMessage}

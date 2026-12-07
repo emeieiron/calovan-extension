@@ -24,6 +24,7 @@ import {
   applyRoomSocketEvent,
   createInitialRoomState,
   normalizeBaseSymbol,
+  shouldCloseRoomOnLeave,
 } from "../shared/roomReducer";
 import {
   DEFAULT_PIP_WALLET_STATUS,
@@ -1942,11 +1943,26 @@ chrome.runtime.onMessage.addListener(
             const prefs = await getPreferences();
             const { snapshot, clearedRoom } = await teardownRoom(null);
             if (clearedRoom) {
-              void leaveRoomApi(
-                prefs.roomBaseUrl,
-                clearedRoom.roomId,
-                clearedRoom.participantToken,
-              ).catch(() => {});
+              const closeSoloRoom = shouldCloseRoomOnLeave(clearedRoom) && clearedRoom.isHost;
+              if (closeSoloRoom) {
+                void endRoomApi(
+                  prefs.roomBaseUrl,
+                  clearedRoom.roomId,
+                  clearedRoom.participantToken,
+                ).catch(() =>
+                  leaveRoomApi(
+                    prefs.roomBaseUrl,
+                    clearedRoom.roomId,
+                    clearedRoom.participantToken,
+                  ).catch(() => {}),
+                );
+              } else {
+                void leaveRoomApi(
+                  prefs.roomBaseUrl,
+                  clearedRoom.roomId,
+                  clearedRoom.participantToken,
+                ).catch(() => {});
+              }
             }
             sendResponse({ ok: true, state: snapshot });
             return;
@@ -1961,7 +1977,13 @@ chrome.runtime.onMessage.addListener(
                   prefs.roomBaseUrl,
                   clearedRoom.roomId,
                   clearedRoom.participantToken,
-                ).catch(() => {});
+                ).catch(() =>
+                  leaveRoomApi(
+                    prefs.roomBaseUrl,
+                    clearedRoom.roomId,
+                    clearedRoom.participantToken,
+                  ).catch(() => {}),
+                );
               } else {
                 void leaveRoomApi(
                   prefs.roomBaseUrl,

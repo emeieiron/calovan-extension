@@ -32,16 +32,23 @@ import {
 } from "../shared/identicon";
 import { buildRoom5mTally } from "../shared/room5mSocial";
 import { formatRoomInviteUrl, parseRoomInvite } from "../shared/roomInvite";
-import { computePositionRoePercent, normalizeBaseSymbol } from "../shared/roomReducer";
+import {
+  computePositionRoePercent,
+  normalizeBaseSymbol,
+  shouldCloseRoomOnLeave,
+} from "../shared/roomReducer";
 import {
   ROOM_REACTIONS,
+  type ChartTimeframe,
   type ExtensionStateSnapshot,
+  type PhoenixCandle,
   type SyncedChartDrawing,
 } from "../shared/roomTypes";
 import type { Jupiter5mRound } from "../venues/jupiter/jupiterPredictionApi";
 import { AssetIcon } from "./AssetIcon";
 import { GlassSwitch } from "./liquidGlass/components";
 import { RoomAvatar, RoomAvatarStack } from "./RoomAvatar";
+import { RoomMiniChart } from "./RoomMiniChart";
 
 export interface RoomMirrorRequest {
   symbol: string;
@@ -58,6 +65,12 @@ interface RoomPanelProps {
   snapshot: ExtensionStateSnapshot;
   currentMarketSymbol: string;
   jupiterRounds?: Jupiter5mRound[];
+  candles?: PhoenixCandle[];
+  loadingCandles?: boolean;
+  markPrice?: number;
+  change24h?: number | null;
+  chartTimeframe?: ChartTimeframe;
+  onChangeTimeframe?: (tf: ChartTimeframe) => void;
   onSendMessage: (msg: UiToBackgroundMessage) => Promise<void> | void;
   onMirrorIntent?: (req: RoomMirrorRequest) => void;
   onOpenPredict?: (req: RoomPredictRequest) => void;
@@ -80,6 +93,12 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
   snapshot,
   currentMarketSymbol,
   jupiterRounds = [],
+  candles = [],
+  loadingCandles = false,
+  markPrice = 0,
+  change24h = null,
+  chartTimeframe = "FIVE_MINUTES",
+  onChangeTimeframe,
   onSendMessage,
   onMirrorIntent,
   onOpenPredict,
@@ -274,10 +293,11 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
   // --- CONNECTED ROOM VIEW (ACTIONABLE MULTIPLAYER ONLY) ---
   const inviteUrl = formatRoomInviteUrl(room.roomId, preferences.roomBaseUrl, "phoenix");
   const count = Math.max(1, room.participants.length);
+  const soloTrader = shouldCloseRoomOnLeave(room);
   const isPresenter = room.presenterId === room.participantId;
   const presenter = room.participants.find((p) => p.id === room.presenterId);
   const activeSpeaker = room.participants.find((p) => p.id === voice.activeSpeakerId);
-  const currentMark = markPrices[room.marketSymbol.toUpperCase()] ?? 0;
+  const currentMark = markPrice || markPrices[room.marketSymbol.toUpperCase()] || 0;
   const onDifferentMarket =
     Boolean(currentMarketSymbol) &&
     currentMarketSymbol.toUpperCase() !== room.marketSymbol.toUpperCase();
@@ -423,6 +443,29 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
           <span>{room.marketSymbol} on Phoenix</span>
         </button>
       )}
+
+      {/* Compact Live Collaborative Chart (Synced Candles + Calovan Mobile Drawing Tools) */}
+      <RoomMiniChart
+        room={room}
+        candles={candles}
+        loadingCandles={loadingCandles}
+        markPrice={currentMark}
+        change24h={change24h}
+        timeframe={chartTimeframe}
+        onChangeTimeframe={(tf) => {
+          onChangeTimeframe?.(tf);
+          if (isPresenter) {
+            void onSendMessage({
+              type: "SEND_ROOM_COMMAND",
+              command: {
+                type: "sync_viewport",
+                viewport: { ...room.viewport, timeframe: tf, updatedAtMs: Date.now() },
+              },
+            });
+          }
+        }}
+        onSendMessage={onSendMessage}
+      />
 
       {/* Social 5-Minute Prediction Round (subtle, auto-hidden when asset has no 5m round) */}
       {activeRoom5mRound && onOpenPredict && (() => {
@@ -909,16 +952,34 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
             type="button"
             className="cal-lg-chip"
             disabled={closingMode !== null}
+            title={
+              soloTrader
+                ? "You're the only trader here — closes the room"
+                : "Leave this room"
+            }
             style={{ color: "#FF766B", borderColor: "rgba(255,118,107,0.34)", padding: "5px 12px" }}
             onClick={() => {
               if (closingMode !== null) return;
-              setClosingMode("leave");
-              void Promise.resolve(onSendMessage({ type: "LEAVE_ROOM" })).finally(() => {
-                setClosingMode(null);
-              });
+              if (soloTrader) {
+                setClosingMode("end");
+                void Promise.resolve(onSendMessage({ type: "END_ROOM" })).finally(() => {
+                  setClosingMode(null);
+                });
+              } else {
+                setClosingMode("leave");
+                void Promise.resolve(onSendMessage({ type: "LEAVE_ROOM" })).finally(() => {
+                  setClosingMode(null);
+                });
+              }
             }}
           >
-            {closingMode === "leave" ? "…" : "Leave"}
+            {closingMode === "end"
+              ? "Closing…"
+              : closingMode === "leave"
+                ? "…"
+                : soloTrader
+                  ? "Close room"
+                  : "Leave"}
           </button>
         </div>
 
@@ -1027,40 +1088,44 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
                     })
                   }
                 />
-                <div style={{ display: "flex", gap: 6 }}>
-                  {room.drawings.length > 0 && (
-                    <button
-                      type="button"
-                      className="cal-pill-btn cal-btn-outline"
-                      style={{ flex: 1, height: 32, fontSize: 11 }}
-                      onClick={() =>
-                        void onSendMessage({
-                          type: "SEND_ROOM_COMMAND",
-                          command: { type: "clear_drawings" },
-                        })
-                      }
-                    >
-                      <Trash2 size={12} />
-                      Clear chart
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="cal-pill-btn cal-btn-danger"
-                    style={{ flex: 1, height: 32, fontSize: 11 }}
-                    disabled={closingMode !== null}
-                    onClick={() => {
-                      if (closingMode !== null) return;
-                      setClosingMode("end");
-                      void Promise.resolve(onSendMessage({ type: "END_ROOM" })).finally(() => {
-                        setClosingMode(null);
-                      });
-                    }}
-                  >
-                    <Lock size={12} />
-                    {closingMode === "end" ? "Ending…" : "End room"}
-                  </button>
-                </div>
+                {(room.drawings.length > 0 || !soloTrader) && (
+                  <div style={{ display: "flex", gap: 6 }}>
+                    {room.drawings.length > 0 && (
+                      <button
+                        type="button"
+                        className="cal-pill-btn cal-btn-outline"
+                        style={{ flex: 1, height: 32, fontSize: 11 }}
+                        onClick={() =>
+                          void onSendMessage({
+                            type: "SEND_ROOM_COMMAND",
+                            command: { type: "clear_drawings" },
+                          })
+                        }
+                      >
+                        <Trash2 size={12} />
+                        Clear chart
+                      </button>
+                    )}
+                    {!soloTrader && (
+                      <button
+                        type="button"
+                        className="cal-pill-btn cal-btn-danger"
+                        style={{ flex: 1, height: 32, fontSize: 11 }}
+                        disabled={closingMode !== null}
+                        onClick={() => {
+                          if (closingMode !== null) return;
+                          setClosingMode("end");
+                          void Promise.resolve(onSendMessage({ type: "END_ROOM" })).finally(() => {
+                            setClosingMode(null);
+                          });
+                        }}
+                      >
+                        <Lock size={12} />
+                        {closingMode === "end" ? "Ending…" : "End room"}
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </div>

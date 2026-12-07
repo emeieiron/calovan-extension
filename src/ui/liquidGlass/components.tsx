@@ -122,17 +122,21 @@ interface GlassSegmentedProps<T extends string> {
   value: T;
   onChange: (next: T) => void;
   ariaLabel?: string;
+  variant?: "glass" | "flat";
+  fullWidth?: boolean;
 }
 
 /**
- * Spring-animated Liquid Glass segmented control powered by `liquidglass.dev`'s `createSpring`
- * with velocity-coupled droplet stretch across options.
+ * Spring-animated segmented control powered by `liquidglass.dev`'s `createSpring`.
+ * Supports both Liquid Glass (for overlays/popup) and flat OLED Calovan tabs (for always-on PiP).
  */
 export function GlassSegmented<T extends string>({
   options,
   value,
   onChange,
   ariaLabel = "View switcher",
+  variant = "glass",
+  fullWidth = false,
 }: GlassSegmentedProps<T>) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const btnRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -166,7 +170,7 @@ export function GlassSegmented<T extends string>({
       w = widths[i] + (widths[i + 1] - widths[i]) * f;
     }
 
-    const stretch = Math.min(11, Math.abs(velocity) * 0.018);
+    const stretch = variant === "flat" ? 0 : Math.min(11, Math.abs(velocity) * 0.018);
     const drawW = Math.max(24, w + stretch);
     const drawH = Math.max(22, first.offsetHeight - stretch * 0.16);
     const drawX = x - stretch / 2;
@@ -227,7 +231,9 @@ export function GlassSegmented<T extends string>({
       ref={containerRef}
       role="tablist"
       aria-label={ariaLabel}
-      className="cal-lg-seg"
+      className={`cal-lg-seg ${variant === "flat" ? "cal-lg-seg--flat" : ""} ${
+        fullWidth ? "cal-lg-seg--full" : ""
+      }`.trim()}
     >
       <span
         ref={thumbRef}

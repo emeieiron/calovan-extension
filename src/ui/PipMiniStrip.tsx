@@ -17,7 +17,6 @@ import { parseRoom5mCallout } from "../shared/room5mSocial";
 import { computePositionRoePercent } from "../shared/roomReducer";
 import type { ExtensionStateSnapshot, SyncedChartDrawing } from "../shared/roomTypes";
 import { AssetIcon } from "./AssetIcon";
-import { GlassSurface } from "./liquidGlass/components";
 import { RoomAvatarStack } from "./RoomAvatar";
 import type { RoomMirrorRequest, RoomPredictRequest } from "./RoomPanel";
 
@@ -76,25 +75,18 @@ export const PipMiniStrip: React.FC<PipMiniStripProps> = ({
 
   return (
     <div
-      className="cal-glass-stage"
+      className="cal-flat-stage"
+      data-calovan-theme="flat"
       style={{
         height: "100%",
         width: "100%",
-        padding: 8,
+        padding: "10px 12px",
         display: "flex",
         flexDirection: "column",
         justifyContent: "center",
       }}
     >
-      <GlassSurface
-        radius={22}
-        refraction={18}
-        bezel={0.34}
-        blur={8}
-        specular={0.54}
-        tone={callout ? (callout.isLong ? "lime" : "coral") : room?.connected ? "lime" : "obsidian"}
-        style={{ padding: "10px 11px" }}
-      >
+      <div style={{ width: "100%" }}>
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           {/* Row 1: Compact Ticker + Voice + Pin + Expand */}
           <div
@@ -501,7 +493,7 @@ export const PipMiniStrip: React.FC<PipMiniStripProps> = ({
             </div>
           )}
         </div>
-      </GlassSurface>
+      </div>
     </div>
   );
 };

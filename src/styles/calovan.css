@@ -667,3 +667,251 @@ button {
     background: #141922;
   }
 }
+
+/* ===== FLAT OLED BLACK CALOVAN THEME (Always-On PiP, matching Calovan Mobile) ===== */
+.cal-flat-stage {
+  position: relative;
+  min-height: 100%;
+  background: #000000;
+  color: #f5f7fa;
+}
+
+.cal-lg-seg--full {
+  display: flex;
+  width: 100%;
+}
+
+.cal-lg-seg--full .cal-lg-seg__btn {
+  flex: 1;
+}
+
+.cal-lg-seg--flat {
+  padding: 3px;
+  gap: 2px;
+  border-radius: 999px;
+  background: #121315;
+  border: none;
+  box-shadow: none;
+}
+
+.cal-lg-seg--flat .cal-lg-seg__thumb,
+.cal-lg-seg--flat .cal-lg-seg__thumb--lime,
+.cal-lg-seg--flat .cal-lg-seg__thumb--cyan {
+  background: #26282c;
+  border: none;
+  box-shadow: none;
+}
+
+.cal-lg-seg--flat .cal-lg-seg__btn {
+  height: 30px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #7c828d;
+}
+
+.cal-lg-seg--flat .cal-lg-seg__btn:hover:not(.is-active) {
+  color: #d0d5dd;
+}
+
+.cal-lg-seg--flat .cal-lg-seg__btn.is-active,
+.cal-lg-seg--flat .cal-lg-seg__btn.is-active.is-lime,
+.cal-lg-seg--flat .cal-lg-seg__btn.is-active.is-cyan {
+  color: #ffffff;
+}
+
+/* Flat OLED overrides scoped strictly to PiP container */
+[data-calovan-theme="flat"] .cal-card,
+[data-calovan-theme="flat"] .cal-lg-card {
+  background: #101113;
+  border: 1px solid #1e2024;
+  border-radius: 16px;
+  box-shadow: none;
+}
+
+[data-calovan-theme="flat"] .cal-lg-token {
+  background: #1a1c20;
+  border: 1px solid #2a2d33;
+  box-shadow: none;
+}
+
+[data-calovan-theme="flat"] .cal-lg-token:hover {
+  border-color: #3a3e46;
+}
+
+[data-calovan-theme="flat"] .cal-lg-token--lime {
+  background: #161f10;
+  border-color: rgba(196, 245, 100, 0.34);
+  color: var(--cal-accent);
+}
+
+[data-calovan-theme="flat"] .cal-lg-token--coral {
+  background: #231414;
+  border-color: rgba(255, 118, 107, 0.34);
+  color: var(--cal-negative);
+}
+
+[data-calovan-theme="flat"] .cal-lg-token--cyan {
+  background: #121f24;
+  border-color: rgba(100, 217, 231, 0.32);
+  color: var(--cal-indicator);
+}
+
+[data-calovan-theme="flat"] .cal-lg-chip {
+  background: #15171a;
+  border: 1px solid #25282e;
+  box-shadow: none;
+  color: #b7bdc7;
+}
+
+[data-calovan-theme="flat"] .cal-lg-chip:hover:not(:disabled) {
+  background: #1d2025;
+  border-color: #32363e;
+  color: #ffffff;
+}
+
+[data-calovan-theme="flat"] .cal-lg-chip--lime {
+  background: #161f10;
+  border-color: rgba(196, 245, 100, 0.34);
+  color: var(--cal-accent);
+}
+
+[data-calovan-theme="flat"] .cal-lg-chip--cyan {
+  background: #131f24;
+  border-color: rgba(100, 217, 231, 0.34);
+  color: var(--cal-indicator);
+}
+
+/* Secondary filter tabs matching Calovan Mobile (`All  Watchlist  [Crypto]  Equities`) */
+[data-calovan-theme="flat"] .cal-predict-cat {
+  background: transparent;
+  border: 1px solid transparent;
+  box-shadow: none;
+  color: #7c828d;
+  font-weight: 500;
+}
+
+[data-calovan-theme="flat"] .cal-predict-cat:hover:not(.is-active) {
+  background: transparent;
+  border-color: transparent;
+  color: #d0d5dd;
+}
+
+[data-calovan-theme="flat"] .cal-predict-cat.is-active {
+  background: transparent;
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+[data-calovan-theme="flat"] .cal-lg-icon-btn {
+  background: #15171a;
+  border: 1px solid #23262c;
+  box-shadow: none;
+  color: #b9bfc9;
+}
+
+[data-calovan-theme="flat"] .cal-lg-icon-btn:hover:not(:disabled) {
+  background: #1e2126;
+  border-color: #32363e;
+  color: #ffffff;
+}
+
+[data-calovan-theme="flat"] .cal-lg-icon-btn--active {
+  background: #1b2214;
+  border-color: rgba(196, 245, 100, 0.42);
+  color: var(--cal-accent);
+}
+
+[data-calovan-theme="flat"] .cal-lg-icon-btn--lime {
+  background: var(--cal-accent);
+  border-color: var(--cal-accent);
+  color: #070a06;
+  box-shadow: none;
+}
+
+[data-calovan-theme="flat"] .cal-lg-popover {
+  background: #14161a;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: 1px solid #282b32;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.85);
+}
+
+[data-calovan-theme="flat"] .cal-btn-primary {
+  background: var(--cal-accent);
+  border-color: var(--cal-accent);
+  box-shadow: none;
+}
+
+[data-calovan-theme="flat"] .cal-btn-outline {
+  background: #15171a;
+  border-color: #262930;
+  box-shadow: none;
+}
+
+[data-calovan-theme="flat"] .cal-btn-outline:hover:not(:disabled) {
+  background: #1e2126;
+  border-color: #353942;
+}
+
+[data-calovan-theme="flat"] .cal-btn-danger {
+  background: var(--cal-negative);
+  border-color: var(--cal-negative);
+  box-shadow: none;
+}
+
+[data-calovan-theme="flat"] .cal-input {
+  background: #0a0b0d;
+  border-color: #25282e;
+  box-shadow: none;
+}
+
+[data-calovan-theme="flat"] .cal-lg-switch {
+  background: #23262c;
+  border-color: #2e323a;
+  box-shadow: none;
+}
+
+[data-calovan-theme="flat"] .cal-lg-switch.is-checked {
+  background: var(--cal-accent);
+  border-color: var(--cal-accent);
+}
+
+[data-calovan-theme="flat"] .cal-lg-switch__thumb {
+  background: #ffffff;
+  box-shadow: none;
+}
+
+[data-calovan-theme="flat"] .cal-lg-switch.is-checked .cal-lg-switch__thumb {
+  background: #070a06;
+  box-shadow: none;
+}
+
+[data-calovan-theme="flat"] .cal-slide-track {
+  background: #121417 !important;
+  box-shadow: none !important;
+}
+
+[data-calovan-theme="flat"] .cal-slide-thumb {
+  border-color: transparent !important;
+  box-shadow: none !important;
+  background-image: none !important;
+}
+
+[data-calovan-theme="flat"] .cal-predict-side {
+  background: #16181c !important;
+  border-color: #24272e !important;
+  box-shadow: none !important;
+}
+
+[data-calovan-theme="flat"] .cal-predict-side--up {
+  background: #151e10 !important;
+  border-color: rgba(196, 245, 100, 0.45) !important;
+  box-shadow: none !important;
+}
+
+[data-calovan-theme="flat"] .cal-predict-side--down {
+  background: #221314 !important;
+  border-color: rgba(255, 118, 107, 0.45) !important;
+  box-shadow: none !important;
+}

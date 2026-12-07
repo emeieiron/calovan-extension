@@ -144,6 +144,7 @@ export const SlideToConfirm: React.FC<SlideToConfirmProps> = ({
     <div
       ref={trackRef}
       role="button"
+      className="cal-slide-track"
       tabIndex={enabled && !working ? 0 : -1}
       aria-label={label}
       aria-disabled={!enabled || working}
@@ -208,8 +209,9 @@ export const SlideToConfirm: React.FC<SlideToConfirmProps> = ({
         {label}
       </div>
 
-      {/* Glowing Liquid Glass circular thumb */}
+      {/* Glowing Liquid Glass circular thumb (flattens cleanly in PiP OLED theme) */}
       <div
+        className="cal-slide-thumb"
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={finishDrag}
