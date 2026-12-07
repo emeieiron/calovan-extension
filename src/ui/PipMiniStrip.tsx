@@ -13,12 +13,13 @@ import {
   formatSignedPercent,
   roomParticipantDisplayLabel,
 } from "../shared/identicon";
+import { parseRoom5mCallout } from "../shared/room5mSocial";
 import { computePositionRoePercent } from "../shared/roomReducer";
 import type { ExtensionStateSnapshot, SyncedChartDrawing } from "../shared/roomTypes";
 import { AssetIcon } from "./AssetIcon";
 import { GlassSurface } from "./liquidGlass/components";
 import { RoomAvatarStack } from "./RoomAvatar";
-import type { RoomMirrorRequest } from "./RoomPanel";
+import type { RoomMirrorRequest, RoomPredictRequest } from "./RoomPanel";
 
 interface PipMiniStripProps {
   snapshot: ExtensionStateSnapshot;
@@ -29,6 +30,7 @@ interface PipMiniStripProps {
   onSendMessage: (msg: UiToBackgroundMessage) => Promise<unknown> | void;
   onExpandToTrade: () => void;
   onExpandAndMirror: (req: RoomMirrorRequest) => void;
+  onExpandAndPredict: (req: RoomPredictRequest) => void;
   onFocusPhoenixTab?: (symbol: string) => void;
   onPinOnTop?: () => void;
   onClose?: () => void;
@@ -48,6 +50,7 @@ export const PipMiniStrip: React.FC<PipMiniStripProps> = ({
   onSendMessage,
   onExpandToTrade,
   onExpandAndMirror,
+  onExpandAndPredict,
   onFocusPhoenixTab,
   onPinOnTop,
   onClose,
@@ -69,6 +72,7 @@ export const PipMiniStrip: React.FC<PipMiniStripProps> = ({
 
   const activeSpeaker = room?.participants.find((p) => p.id === voice.activeSpeakerId);
   const callout = room?.activeCalloutBanner ?? null;
+  const callout5m = parseRoom5mCallout(callout);
 
   return (
     <div
@@ -161,11 +165,11 @@ export const PipMiniStrip: React.FC<PipMiniStripProps> = ({
               <button
                 type="button"
                 className="cal-lg-chip cal-lg-chip--lime"
-                title="Expand to full Trade composer"
+                title="Expand to full Perps composer"
                 style={{ height: 26, padding: "0 8px", fontSize: 11, gap: 4 }}
                 onClick={onExpandToTrade}
               >
-                <span>Trade</span>
+                <span>Perps</span>
                 <Maximize2 size={10} />
               </button>
 
@@ -183,8 +187,75 @@ export const PipMiniStrip: React.FC<PipMiniStripProps> = ({
             </div>
           </div>
 
-          {/* Row 2: Dynamic Context Strip (Callout -> Setup -> Position -> Room Presence) */}
-          {callout ? (
+          {/* Row 2: Dynamic Context Strip (5m Callout -> Perp Callout -> Setup -> Position -> Room Presence) */}
+          {callout5m ? (
+            <div
+              className="cal-lg-card"
+              style={{
+                padding: "7px 9px 7px 8px",
+                borderRadius: 13,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 8,
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                <span
+                  style={{
+                    width: 3,
+                    height: 24,
+                    borderRadius: 999,
+                    background: callout5m.isUp ? "#C4F564" : "#FF766B",
+                    boxShadow: callout5m.isUp
+                      ? "0 0 10px rgba(196,245,100,0.75)"
+                      : "0 0 10px rgba(255,118,107,0.75)",
+                    flexShrink: 0,
+                  }}
+                />
+                <div style={{ minWidth: 0, fontSize: 11, lineHeight: 1.3 }}>
+                  <div style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                    <strong>
+                      {roomParticipantDisplayLabel(
+                        room?.participants.find((p) => p.id === callout5m.participantId),
+                        callout5m.participantId,
+                      )}
+                    </strong>{" "}
+                    <strong style={{ color: callout5m.isUp ? "#C4F564" : "#FF766B" }}>
+                      5m {callout5m.isUp ? "UP" : "DOWN"} · {callout5m.symbol}
+                    </strong>
+                  </div>
+                  <div className="cal-tabular" style={{ fontSize: 10, color: "#8B93A1" }}>
+                    {callout5m.entryOddsUsd
+                      ? `Entry ${Math.round(callout5m.entryOddsUsd * 100)}¢ · Jupiter 5m`
+                      : "Jupiter 5m round"}
+                  </div>
+                </div>
+              </div>
+              <div style={{ display: "flex", gap: 4, flexShrink: 0 }}>
+                <button
+                  type="button"
+                  className="cal-pill-btn cal-btn-primary"
+                  style={{ height: 25, padding: "0 9px", fontSize: 10 }}
+                  onClick={() =>
+                    onExpandAndPredict({ symbol: callout5m.symbol, isUp: callout5m.isUp })
+                  }
+                >
+                  Tail
+                </button>
+                <button
+                  type="button"
+                  className="cal-lg-chip"
+                  style={{ height: 25, padding: "0 8px", fontSize: 10 }}
+                  onClick={() =>
+                    onExpandAndPredict({ symbol: callout5m.symbol, isUp: !callout5m.isUp })
+                  }
+                >
+                  Fade
+                </button>
+              </div>
+            </div>
+          ) : callout ? (
             <div
               className="cal-lg-card"
               style={{

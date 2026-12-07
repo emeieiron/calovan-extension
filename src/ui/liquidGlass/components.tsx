@@ -114,7 +114,7 @@ export const GlassSurface = React.forwardRef<HTMLDivElement, GlassSurfaceProps>(
 export interface GlassSegmentedOption<T extends string> {
   value: T;
   label: React.ReactNode;
-  accent?: "lime" | "neutral";
+  accent?: "lime" | "cyan" | "neutral";
 }
 
 interface GlassSegmentedProps<T extends string> {
@@ -145,7 +145,7 @@ export function GlassSegmented<T extends string>({
     options.findIndex((o) => o.value === value),
   );
   const activeOption = options[activeIndex];
-  const isLimeActive = activeOption?.accent === "lime";
+  const activeAccent = activeOption?.accent ?? "neutral";
 
   const applyThumbGeometry = (x: number, velocity: number) => {
     const thumb = thumbRef.current;
@@ -232,7 +232,13 @@ export function GlassSegmented<T extends string>({
       <span
         ref={thumbRef}
         aria-hidden="true"
-        className={`cal-lg-seg__thumb ${isLimeActive ? "cal-lg-seg__thumb--lime" : ""}`}
+        className={`cal-lg-seg__thumb ${
+          activeAccent === "lime"
+            ? "cal-lg-seg__thumb--lime"
+            : activeAccent === "cyan"
+              ? "cal-lg-seg__thumb--cyan"
+              : ""
+        }`}
         style={{ opacity: 0 }}
       />
       {options.map((opt, idx) => {
@@ -246,7 +252,13 @@ export function GlassSegmented<T extends string>({
             type="button"
             role="tab"
             aria-selected={selected}
-            className={`cal-lg-seg__btn ${selected ? "is-active" : ""} ${selected && opt.accent === "lime" ? "is-lime" : ""}`}
+            className={`cal-lg-seg__btn ${selected ? "is-active" : ""} ${
+              selected && opt.accent === "lime"
+                ? "is-lime"
+                : selected && opt.accent === "cyan"
+                  ? "is-cyan"
+                  : ""
+            }`}
             onClick={() => onChange(opt.value)}
           >
             {opt.label}

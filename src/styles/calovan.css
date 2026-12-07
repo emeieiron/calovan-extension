@@ -233,21 +233,33 @@ button {
     0 3px 12px rgba(196, 245, 100, 0.16);
 }
 
+.cal-lg-seg__thumb--cyan {
+  background: linear-gradient(
+    170deg var(--in-oklab),
+    rgba(100, 217, 231, 0.24) 0%,
+    rgba(100, 217, 231, 0.09) 100%
+  );
+  border-color: rgba(100, 217, 231, 0.4);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 3px 12px rgba(100, 217, 231, 0.16);
+}
+
 .cal-lg-seg__btn {
   position: relative;
   z-index: 1;
   height: 28px;
-  padding: 0 12px;
+  padding: 0 9px;
   border-radius: 999px;
   border: none;
   background: transparent;
   color: var(--cal-text-secondary);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 4px;
   white-space: nowrap;
   transition: color 160ms var(--cal-ease);
 }
@@ -262,6 +274,10 @@ button {
 
 .cal-lg-seg__btn.is-active.is-lime {
   color: var(--cal-accent);
+}
+
+.cal-lg-seg__btn.is-active.is-cyan {
+  color: var(--cal-indicator);
 }
 
 /* Tactile Glass Chips, Tokens & Icon Buttons */

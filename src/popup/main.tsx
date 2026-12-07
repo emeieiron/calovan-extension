@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { UiToBackgroundMessage } from "../shared/extensionMessages";
-import { CalovanAppShell } from "../ui/CalovanAppShell";
+import { CalovanAppShell, type CalovanMainTab } from "../ui/CalovanAppShell";
+import type { PredictViewMode } from "../ui/PredictPanel";
 import { useExtensionState } from "../ui/useExtensionState";
 import { phoenixSiteAdapter } from "../venues/phoenix/phoenixAdapter";
 import "../styles/calovan.css";
@@ -33,12 +34,38 @@ function PopupApp() {
     return sendRawMessage(msg);
   };
 
+  const { defaultTab, defaultPredictCategory } = ((): {
+    defaultTab: CalovanMainTab;
+    defaultPredictCategory?: PredictViewMode;
+  } => {
+    try {
+      const qs = new URLSearchParams(window.location.search);
+      const tab = qs.get("tab");
+      const cat = qs.get("cat") as PredictViewMode | null;
+      const validCats: PredictViewMode[] = [
+        "5m",
+        "trending",
+        "world",
+        "sports",
+        "macro",
+        "culture",
+        "tech",
+      ];
+      const parsedCat = cat && validCats.includes(cat) ? cat : undefined;
+      if (tab === "predict" || tab === "room") {
+        return { defaultTab: tab, defaultPredictCategory: parsedCat };
+      }
+    } catch {}
+    return { defaultTab: "perps", defaultPredictCategory: undefined };
+  })();
+
   return (
     <CalovanAppShell
       snapshot={snapshot}
       currentMarketSymbol={activeMarket}
       surface="popup"
-      defaultTab="trade"
+      defaultTab={defaultTab}
+      defaultPredictCategory={defaultPredictCategory}
       onSendMessage={sendMessage}
       onOpenSidePanel={() => void sendMessage({ type: "OPEN_SIDE_PANEL" })}
       onPopOutPip={() => {

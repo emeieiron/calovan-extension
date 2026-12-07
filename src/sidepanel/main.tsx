@@ -87,7 +87,7 @@ function SidePanelApp() {
         snapshot={snapshot}
         currentMarketSymbol={activeMarket}
         surface="sidepanel"
-        defaultTab="trade"
+        defaultTab="perps"
         onSendMessage={sendMessage}
         onPopOutPip={pip.supported ? handleToggleFullPip : undefined}
         onPinRoomFollow={pip.supported ? handlePinRoomFollow : undefined}

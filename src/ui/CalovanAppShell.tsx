@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Minimize2,
   PanelRightOpen,
@@ -19,23 +19,31 @@ import type {
 import { normalizeBaseSymbol } from "../shared/roomReducer";
 import type { ExtensionStateSnapshot } from "../shared/roomTypes";
 import {
+  fetchJupiter5mRounds,
+  type Jupiter5mRound,
+} from "../venues/jupiter/jupiterPredictionApi";
+import {
   PhoenixMarketStreamClient,
   type PhoenixStreamSnapshot,
 } from "../venues/phoenix/phoenixMarketStream";
 import { IntentTradePanel, type IntentMirrorSeed } from "./IntentTradePanel";
 import { MarketSparklineCard } from "./MarketSparklineCard";
 import { PipMiniStrip } from "./PipMiniStrip";
-import { RoomPanel, type RoomMirrorRequest } from "./RoomPanel";
+import { PredictPanel, type PredictSeed, type PredictViewMode } from "./PredictPanel";
+import { RoomPanel, type RoomMirrorRequest, type RoomPredictRequest } from "./RoomPanel";
 import { SettingsSheet } from "./SettingsSheet";
 import { GlassSegmented, GlassSurface } from "./liquidGlass/components";
 
 const FALLBACK_MARKETS = ["SOL", "BTC", "ETH", "HYPE", "DOGE", "AVAX", "BNB", "MSTR", "LTC"];
 
+export type CalovanMainTab = "perps" | "predict" | "room";
+
 export interface CalovanAppShellProps {
   snapshot: ExtensionStateSnapshot;
   currentMarketSymbol: string;
   surface: "popup" | "sidepanel" | "pip" | "overlay";
-  defaultTab?: "trade" | "room";
+  defaultTab?: CalovanMainTab;
+  defaultPredictCategory?: PredictViewMode;
   initialPipMode?: "mini" | "full";
   onRequestPipModeResize?: (mode: "mini" | "full") => void;
   onSendMessage: (
@@ -57,15 +65,15 @@ export interface CalovanAppShellProps {
 }
 
 /**
- * Idea 1 ("Calovan Mobile 1:1") Unified Dark Liquid Glass Shell.
- * Shared across Popup, Side Panel, PiP, and compact Phoenix popover so every
- * extension surface feels like one cohesive execution-first Calovan app.
+ * Calovan Mobile 1:1 Unified Dark Liquid Glass Shell (`Perps` | `Predict` | `Room` | `⚙`).
+ * Shared across Popup, Side Panel, PiP (Full + Compact Mini-Strip), and Phoenix overlay.
  */
 export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
   snapshot,
   currentMarketSymbol,
   surface,
-  defaultTab = "trade",
+  defaultTab = "perps",
+  defaultPredictCategory,
   initialPipMode = "full",
   onRequestPipModeResize,
   onSendMessage,
@@ -84,11 +92,18 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
   onClose,
 }) => {
   const { room, pipWallet, preferences } = snapshot;
-  const [activeTab, setActiveTab] = useState<"trade" | "room">(defaultTab);
+  const [activeTab, setActiveTab] = useState<CalovanMainTab>(defaultTab);
   const [pipMode, setPipMode] = useState<"mini" | "full">(initialPipMode);
   const [settingsOpen, setSettingsOpen] = useState(false);
+
   const [mirrorSeed, setMirrorSeed] = useState<IntentMirrorSeed | null>(null);
-  const mirrorCounterRef = useRef(0);
+  const [predictSeed, setPredictSeed] = useState<PredictSeed | null>(null);
+  const seedCounterRef = useRef(0);
+
+  // Live Jupiter 5m rounds shared cleanly by both Predict tab and Room Social 5m strip
+  const [jupiterRounds, setJupiterRounds] = useState<Jupiter5mRound[]>([]);
+  const [loadingRounds, setLoadingRounds] = useState(false);
+  const [roundsError, setRoundsError] = useState<string | null>(null);
 
   useEffect(() => {
     setPipMode(initialPipMode);
@@ -98,13 +113,11 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
     () => normalizeBaseSymbol(room?.marketSymbol || currentMarketSymbol) || "SOL",
   );
 
-  // Sync active symbol when room market or active Phoenix tab changes
   useEffect(() => {
     const next = normalizeBaseSymbol(room?.marketSymbol || currentMarketSymbol);
     if (next) setSymbol(next);
   }, [room?.marketSymbol, currentMarketSymbol]);
 
-  // Live Phoenix market stream for price + sparkline + markets dropdown
   const [stream, setStream] = useState<PhoenixStreamSnapshot>({
     symbol,
     timeframe: "FIVE_MINUTES",
@@ -134,6 +147,40 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
   useEffect(() => {
     clientRef.current?.setMarket(symbol, "FIVE_MINUTES");
   }, [symbol]);
+
+  const loadJupiterRounds = useCallback(async () => {
+    setLoadingRounds(true);
+    try {
+      const res = (await onSendMessage({
+        type: "JUPITER_FETCH_5M_ROUNDS",
+      })) as BackgroundResponse | undefined;
+      if (res?.ok && res.jupiterRounds) {
+        setJupiterRounds(res.jupiterRounds);
+        setRoundsError(null);
+      } else if (!res) {
+        // Direct fallback when rendered outside extension background (e.g. preview)
+        const direct = await fetchJupiter5mRounds(preferences.jupiterApiKey);
+        setJupiterRounds(direct);
+        setRoundsError(null);
+      } else if (!res.ok) {
+        setRoundsError(res.error);
+      }
+    } catch (err) {
+      setRoundsError(err instanceof Error ? err.message : "Could not load 5m rounds.");
+    } finally {
+      setLoadingRounds(false);
+    }
+  }, [onSendMessage, preferences.jupiterApiKey]);
+
+  const shouldPollRounds =
+    activeTab === "predict" || (activeTab === "room" && Boolean(room));
+
+  useEffect(() => {
+    if (!shouldPollRounds) return;
+    void loadJupiterRounds();
+    const timer = window.setInterval(() => void loadJupiterRounds(), 6_000);
+    return () => window.clearInterval(timer);
+  }, [shouldPollRounds, loadJupiterRounds]);
 
   const markPrice =
     stream.stats?.markPrice ||
@@ -172,14 +219,30 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
     const nextSym = normalizeBaseSymbol(req.symbol) || symbol;
     setSymbol(nextSym);
     setMirrorSeed({
-      id: ++mirrorCounterRef.current,
+      id: ++seedCounterRef.current,
       symbol: nextSym,
       isLong: req.isLong,
       leverage: req.leverage,
       venue: "phoenix",
     });
     setSettingsOpen(false);
-    setActiveTab("trade");
+    setActiveTab("perps");
+    if (surface === "pip" && pipMode === "mini") {
+      onRequestPipModeResize?.("full");
+      setPipMode("full");
+    }
+  };
+
+  const handleOpenPredict = (req: RoomPredictRequest) => {
+    const nextSym = normalizeBaseSymbol(req.symbol) || symbol;
+    setSymbol(nextSym);
+    setPredictSeed({
+      id: ++seedCounterRef.current,
+      symbol: nextSym,
+      isUp: req.isUp,
+    });
+    setSettingsOpen(false);
+    setActiveTab("predict");
     if (surface === "pip" && pipMode === "mini") {
       onRequestPipModeResize?.("full");
       setPipMode("full");
@@ -208,9 +271,10 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
           onRequestPipModeResize?.("full");
           setPipMode("full");
           setSettingsOpen(false);
-          setActiveTab("trade");
+          setActiveTab("perps");
         }}
         onExpandAndMirror={handleMirrorIntent}
+        onExpandAndPredict={handleOpenPredict}
         onFocusPhoenixTab={handleOpenPhoenixPro}
         onPinOnTop={onPinOnTop}
         onClose={onClose}
@@ -219,15 +283,17 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
   }
 
   const isFloatingSurface = surface === "overlay";
+  const compactStatusPill = Boolean(onOpenSidePanel && onPopOutPip);
+
   const body = (
     <div style={{ display: "flex", flexDirection: "column", gap: 13 }}>
-      {/* Top Unified Header Bar */}
+      {/* Top Unified Header Bar (`Perps` | `Predict` | `Room`) */}
       <div
         style={{
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          gap: 8,
+          gap: 6,
         }}
       >
         <GlassSegmented
@@ -238,7 +304,8 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
             setActiveTab(next);
           }}
           options={[
-            { value: "trade", label: "Trade", accent: "lime" },
+            { value: "perps", label: "Perps", accent: "lime" },
+            { value: "predict", label: "Predict", accent: "cyan" },
             {
               value: "room",
               label: (
@@ -246,10 +313,10 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
                   {room && (
                     <span
                       className={room.connected ? "cal-dot-live" : "cal-dot-offline"}
-                      style={{ width: 6, height: 6 }}
+                      style={{ width: 5, height: 5 }}
                     />
                   )}
-                  <span>{room ? `Room · ${roomCount}` : "Room"}</span>
+                  <span>{room ? `Room·${roomCount}` : "Room"}</span>
                 </>
               ),
               accent: "neutral",
@@ -257,12 +324,17 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
           ]}
         />
 
-        <div style={{ display: "flex", alignItems: "center", gap: 5, flexShrink: 0 }}>
-          {/* Clean 1-Click / Wallet Status Pill (zero "Option 1 / Option 2" jargon) */}
+        <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
+          {/* Compact 1-Click / Wallet Status Pill */}
           <button
             type="button"
             className={`cal-lg-chip ${oneClickReady ? "cal-lg-chip--lime" : ""}`}
-            style={{ height: 28, padding: "0 9px", fontSize: 11 }}
+            style={{
+              height: 28,
+              padding: compactStatusPill ? "0 7px" : "0 8px",
+              fontSize: 10.5,
+              gap: 4,
+            }}
             title={
               oneClickReady
                 ? "1-Click trading active — click to manage key"
@@ -271,7 +343,7 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
             onClick={() => setSettingsOpen((v) => !v)}
           >
             {oneClickReady ? <Zap size={11} /> : <Wallet size={11} />}
-            <span>{oneClickReady ? "1-Click" : "Wallet"}</span>
+            {!compactStatusPill && <span>{oneClickReady ? "1-Click" : "Wallet"}</span>}
           </button>
 
           {surface === "pip" && (
@@ -353,7 +425,7 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
           onDetectWallet={onDetectWallet}
           onClose={() => setSettingsOpen(false)}
         />
-      ) : activeTab === "trade" ? (
+      ) : activeTab === "perps" ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           <MarketSparklineCard
             symbol={symbol}
@@ -378,14 +450,35 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
             onSendMessage={onSendMessage}
           />
         </div>
+      ) : activeTab === "predict" ? (
+        <PredictPanel
+          symbol={symbol}
+          rounds={jupiterRounds}
+          loadingRounds={loadingRounds}
+          roundsError={roundsError}
+          walletAddress={preferences.walletAddress}
+          jupiterApiKey={preferences.jupiterApiKey}
+          pipWallet={pipWallet}
+          predictSeed={predictSeed}
+          defaultCategory={defaultPredictCategory}
+          inRoom={Boolean(room)}
+          onSelectSymbol={(nextSym) => {
+            const clean = normalizeBaseSymbol(nextSym);
+            if (clean) setSymbol(clean);
+          }}
+          onRefreshRounds={() => void loadJupiterRounds()}
+          onSendMessage={onSendMessage}
+        />
       ) : (
         <RoomPanel
           snapshot={snapshot}
           currentMarketSymbol={symbol}
+          jupiterRounds={jupiterRounds}
           onSendMessage={async (m) => {
             await onSendMessage(m);
           }}
           onMirrorIntent={handleMirrorIntent}
+          onOpenPredict={handleOpenPredict}
           onPinRoomFollow={onPinRoomFollow}
           pipOpen={pipOpen}
           onApplySetup={onApplySetup}
@@ -398,7 +491,9 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
     </div>
   );
 
-  // On Phoenix overlay popover, wrap in a genuine liquidglass.dev optical surface refracting the chart!
+  const surfaceTone =
+    activeTab === "predict" || activeTab === "room" ? "cyan" : "obsidian";
+
   if (isFloatingSurface) {
     return (
       <GlassSurface
@@ -407,7 +502,7 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
         bezel={0.28}
         blur={8}
         specular={0.5}
-        tone={activeTab === "room" ? "cyan" : "obsidian"}
+        tone={surfaceTone}
         style={{ padding: 15 }}
       >
         {body}
@@ -415,7 +510,6 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
     );
   }
 
-  // Popup, Side Panel, and PiP sit on the subtle ambient obsidian stage with a Liquid Glass frame
   return (
     <div
       className="cal-glass-stage cal-scroll"
@@ -433,7 +527,7 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
         bezel={0.26}
         blur={10}
         specular={0.48}
-        tone={activeTab === "room" ? "cyan" : "obsidian"}
+        tone={surfaceTone}
         style={{ padding: 15, flex: surface === "pip" ? 1 : undefined }}
       >
         {body}

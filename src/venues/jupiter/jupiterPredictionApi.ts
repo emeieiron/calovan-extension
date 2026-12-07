@@ -5,6 +5,23 @@ export const SOLANA_USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 export const JUPITER_MIN_DEPOSIT_USD = 5;
 const QUOTE_DUMMY_PUBKEY = "11111111111111111111111111111111";
 
+export type JupiterEventCategory =
+  | "trending"
+  | "world"
+  | "sports"
+  | "macro"
+  | "culture"
+  | "tech";
+
+export const JUPITER_EVENT_CATEGORY_API_MAP: Record<JupiterEventCategory, string> = {
+  trending: "all",
+  world: "politics",
+  sports: "sports",
+  macro: "economics",
+  culture: "culture",
+  tech: "tech",
+};
+
 export interface Jupiter5mRound {
   eventId: string;
   symbol: string;
@@ -20,6 +37,32 @@ export interface Jupiter5mRound {
   downMarketId: string;
   downPriceUsd: number;
   downMultiplier: number | null;
+  jupiterUrl: string;
+}
+
+export interface JupiterEventMarket {
+  marketId: string;
+  title: string;
+  yesPriceUsd: number;
+  noPriceUsd: number;
+  yesMultiplier: number | null;
+  noMultiplier: number | null;
+  volumeUsd: number;
+  closeTimeSec: number | null;
+}
+
+export interface JupiterPredictionEvent {
+  eventId: string;
+  category: string;
+  subcategory: string;
+  title: string;
+  slug: string;
+  imageUrl: string | null;
+  volumeUsd: number;
+  closeTimeSec: number | null;
+  isBinary: boolean;
+  markets: JupiterEventMarket[];
+  totalOpenMarkets: number;
   jupiterUrl: string;
 }
 
@@ -70,19 +113,25 @@ export interface RawJupiterEvent {
   metadata?: {
     slug?: string;
     title?: string;
-    closeTime?: string;
+    imageUrl?: string;
+    closeTime?: string | number;
   };
   markets?: Array<{
     provider?: string;
     marketId?: string;
     status?: string;
     title?: string;
+    metadata?: {
+      title?: string;
+      closeTime?: number | string;
+    };
     openTime?: number;
     closeTime?: number;
     pricing?: {
       buyYesPriceUsd?: number | string | null;
       sellYesPriceUsd?: number | string | null;
       buyNoPriceUsd?: number | string | null;
+      sellNoPriceUsd?: number | string | null;
       volume?: number | string | null;
     } | null;
   }>;
@@ -104,6 +153,20 @@ export function normalizeJupiterAmountMicroUsd(raw: number | string | null | und
   return num / 1_000_000;
 }
 
+function parseTimestampSec(raw: string | number | null | undefined): number | null {
+  if (raw === null || raw === undefined || raw === "") return null;
+  if (typeof raw === "number") {
+    if (!Number.isFinite(raw) || raw <= 0) return null;
+    return raw > 1e12 ? Math.floor(raw / 1000) : Math.floor(raw);
+  }
+  const asNum = Number(raw);
+  if (Number.isFinite(asNum) && asNum > 0) {
+    return asNum > 1e12 ? Math.floor(asNum / 1000) : Math.floor(asNum);
+  }
+  const ms = Date.parse(raw);
+  return Number.isFinite(ms) && ms > 0 ? Math.floor(ms / 1000) : null;
+}
+
 function inferRoundSymbol(ev: RawJupiterEvent): string {
   const sub = ev.subcategory?.trim();
   if (sub && sub.length <= 12) {
@@ -123,6 +186,14 @@ function inferRoundSymbol(ev: RawJupiterEvent): string {
   if (title.includes("bnb")) return "BNB";
   if (title.includes("xrp")) return "XRP";
   return "CRYPTO";
+}
+
+function isShortCryptoUpDownEvent(ev: RawJupiterEvent): boolean {
+  const tags = (ev.tags ?? []).map((t) => t.toLowerCase());
+  if (tags.includes("5m") || tags.includes("15m")) return true;
+  const slug = (ev.metadata?.slug ?? "").toLowerCase();
+  if (slug.includes("-updown-5m-") || slug.includes("-updown-15m-")) return true;
+  return false;
 }
 
 function isFiveMinuteEvent(ev: RawJupiterEvent, beginAtSec: number, closeTimeSec: number): boolean {
@@ -208,6 +279,107 @@ export function parseJupiter5mRounds(
   });
 }
 
+/**
+ * Parses raw Jupiter `GET /prediction/v1/events` or `/events/search` records into
+ * clean real-world prediction events (News, World, Sports, Macro, Culture, Tech).
+ * Sorts open markets by liquidity/volume descending so main moneylines & top outcomes surface first.
+ */
+export function parseJupiterEvents(
+  rawEvents: RawJupiterEvent[],
+  nowSec: number = Math.floor(Date.now() / 1000),
+): JupiterPredictionEvent[] {
+  const out: JupiterPredictionEvent[] = [];
+
+  for (const ev of rawEvents) {
+    if (!ev.eventId || !Array.isArray(ev.markets) || ev.markets.length === 0) continue;
+    if (isShortCryptoUpDownEvent(ev)) continue;
+
+    const title = (ev.metadata?.title ?? "").trim();
+    if (!title) continue;
+
+    const openMarkets: JupiterEventMarket[] = [];
+    for (const m of ev.markets) {
+      if (!m.marketId) continue;
+      if (m.status && m.status !== "open") continue;
+
+      const mClose = parseTimestampSec(m.closeTime ?? m.metadata?.closeTime);
+      if (mClose !== null && mClose <= nowSec) continue;
+
+      const rawYes = normalizeJupiterMicroUsd(m.pricing?.buyYesPriceUsd);
+      const rawNo = normalizeJupiterMicroUsd(m.pricing?.buyNoPriceUsd);
+      const yesPriceUsd =
+        rawYes > 0 ? Math.min(0.999, rawYes) : rawNo > 0 ? Math.max(0.001, 1 - rawNo) : 0;
+      const noPriceUsd =
+        rawNo > 0 ? Math.min(0.999, rawNo) : yesPriceUsd > 0 ? Math.max(0.001, 1 - yesPriceUsd) : 0;
+
+      if (yesPriceUsd <= 0 && noPriceUsd <= 0) continue;
+
+      // Pricing volume in Jupiter's event markets is reported in USD (not micro-USD).
+      const marketVol = Number(m.pricing?.volume ?? 0);
+      const volumeUsd = Number.isFinite(marketVol) && marketVol > 0 ? marketVol : 0;
+      const mTitle = (m.title ?? m.metadata?.title ?? "").trim() || title;
+
+      openMarkets.push({
+        marketId: m.marketId,
+        title: mTitle,
+        yesPriceUsd,
+        noPriceUsd,
+        yesMultiplier: yesPriceUsd > 0.005 ? 1 / yesPriceUsd : null,
+        noMultiplier: noPriceUsd > 0.005 ? 1 / noPriceUsd : null,
+        volumeUsd,
+        closeTimeSec: mClose,
+      });
+    }
+
+    if (openMarkets.length === 0) continue;
+
+    // Prioritize liquid, two-sided markets over illiquid 99c/0-vol prop stubs
+    const scoreMarket = (m: JupiterEventMarket): number => {
+      const twoSided = m.yesPriceUsd > 0.005 && m.yesPriceUsd < 0.985 && m.noPriceUsd > 0.005 && m.noPriceUsd < 0.995;
+      return (twoSided ? 1e12 : 0) + m.volumeUsd;
+    };
+    openMarkets.sort((a, b) => scoreMarket(b) - scoreMarket(a));
+
+    // Deduplicate identical outcome titles (e.g. sports main line vs sub-prop with same team name)
+    const deduped: JupiterEventMarket[] = [];
+    const seenTitles = new Set<string>();
+    for (const m of openMarkets) {
+      const key = m.title.toLowerCase();
+      if (seenTitles.has(key)) continue;
+      seenTitles.add(key);
+      deduped.push(m);
+    }
+
+    const totalOpenMarkets = deduped.length;
+    const cappedMarkets = deduped.slice(0, 12);
+    const slug = ev.metadata?.slug ?? "";
+    const eventClose = parseTimestampSec(ev.metadata?.closeTime) ?? cappedMarkets[0]?.closeTimeSec ?? null;
+    const imageUrl =
+      typeof ev.metadata?.imageUrl === "string" && ev.metadata.imageUrl.startsWith("https://")
+        ? ev.metadata.imageUrl
+        : null;
+
+    out.push({
+      eventId: ev.eventId,
+      category: (ev.category ?? "all").toLowerCase(),
+      subcategory: (ev.subcategory ?? "").toLowerCase(),
+      title,
+      slug,
+      imageUrl,
+      volumeUsd: normalizeJupiterAmountMicroUsd(ev.volumeUsd),
+      closeTimeSec: eventClose,
+      isBinary: totalOpenMarkets === 1,
+      markets: cappedMarkets,
+      totalOpenMarkets,
+      jupiterUrl: slug
+        ? `https://jup.ag/prediction/${encodeURIComponent(slug)}`
+        : "https://jup.ag/prediction",
+    });
+  }
+
+  return out;
+}
+
 function buildHeaders(apiKey?: string, json = false): Record<string, string> {
   const headers: Record<string, string> = { Accept: "application/json" };
   if (json) headers["Content-Type"] = "application/json";
@@ -226,15 +398,39 @@ export async function fetchJupiter5mRounds(apiKey?: string): Promise<Jupiter5mRo
   return parseJupiter5mRounds(data.data ?? []);
 }
 
-export async function buildJupiter5mOrder(params: {
+export async function fetchJupiterEvents(params: {
+  category: JupiterEventCategory;
+  query?: string;
+  apiKey?: string;
+  limit?: number;
+}): Promise<JupiterPredictionEvent[]> {
+  const q = params.query?.trim();
+  const limit = params.limit ?? (params.category === "sports" ? 10 : 12);
+  const url = q
+    ? `${JUPITER_PREDICTION_API_BASE}/events/search?query=${encodeURIComponent(q)}&includeMarkets=true&limit=${limit}`
+    : `${JUPITER_PREDICTION_API_BASE}/events?category=${encodeURIComponent(
+        JUPITER_EVENT_CATEGORY_API_MAP[params.category] ?? "all",
+      )}&filter=trending&includeMarkets=true&limit=${limit}`;
+
+  const res = await fetch(url, { headers: buildHeaders(params.apiKey) });
+  if (!res.ok) {
+    throw new Error(`Jupiter Prediction API error (${res.status})`);
+  }
+  const data = (await res.json()) as { data?: RawJupiterEvent[] };
+  return parseJupiterEvents(data.data ?? []);
+}
+
+export async function buildJupiterOrder(params: {
   ownerPubkey?: string;
   marketId: string;
+  isYes?: boolean;
   depositUsd: number;
   apiKey?: string;
 }): Promise<JupiterOrderBuildResult> {
   const amountUsd = Math.max(JUPITER_MIN_DEPOSIT_USD, params.depositUsd);
   const depositAmount = String(Math.round(amountUsd * 1_000_000));
   const ownerPubkey = params.ownerPubkey?.trim() || QUOTE_DUMMY_PUBKEY;
+  const isYes = params.isYes ?? true;
 
   const res = await fetch(`${JUPITER_PREDICTION_API_BASE}/orders`, {
     method: "POST",
@@ -242,7 +438,7 @@ export async function buildJupiter5mOrder(params: {
     body: JSON.stringify({
       ownerPubkey,
       marketId: params.marketId,
-      isYes: true,
+      isYes,
       isBuy: true,
       depositAmount,
       depositMint: SOLANA_USDC_MINT,
@@ -289,13 +485,17 @@ export async function buildJupiter5mOrder(params: {
       feeUsd,
       multiplier: costUsd > 0 && payoutUsd > 0 ? payoutUsd / costUsd : null,
     },
-    transactionBase64: typeof payload.transaction === "string" && payload.transaction.length > 0
-      ? payload.transaction
-      : null,
+    transactionBase64:
+      typeof payload.transaction === "string" && payload.transaction.length > 0
+        ? payload.transaction
+        : null,
     executionContext: payload.execution?.context ?? null,
     externalOrderId: payload.externalOrderId ?? null,
   };
 }
+
+/** Backward-compatible alias for 5-minute Up/Down orders (each side has its own marketId with isYes=true). */
+export const buildJupiter5mOrder = buildJupiterOrder;
 
 export async function executeJupiterSignedOrder(params: {
   signedTransactionBase64: string;
@@ -364,8 +564,8 @@ export async function fetchJupiterPositions(
       return {
         id: p.pubkey || `${p.marketId || "pos"}-${i}`,
         marketId: p.marketId || "",
-        eventTitle: p.eventMetadata?.title || p.marketMetadata?.title || "Jupiter 5m",
-        outcomeLabel: p.marketMetadata?.title || (p.isYes === false ? "Down" : "Up"),
+        eventTitle: p.eventMetadata?.title || p.marketMetadata?.title || "Jupiter Prediction",
+        outcomeLabel: p.marketMetadata?.title || (p.isYes === false ? "No" : "Yes"),
         contracts: Number(p.contractsDecimal ?? p.contracts ?? 0),
         costUsd,
         currentValueUsd,

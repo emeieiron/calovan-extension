@@ -4,14 +4,10 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronsUpDown,
-  Clock,
   ExternalLink,
   XCircle,
 } from "lucide-react";
-import {
-  resolveJupiterExecutionRoute,
-  resolvePhoenixExecutionRoute,
-} from "../background/hybridExecutionPolicy";
+import { resolvePhoenixExecutionRoute } from "../background/hybridExecutionPolicy";
 import { lookupAssetMetadata, useAssetCatalog } from "../shared/assetCatalog";
 import type {
   BackgroundResponse,
@@ -29,22 +25,23 @@ import {
 import { normalizeBaseSymbol } from "../shared/roomReducer";
 import type { PipWalletStatusSnapshot } from "../shared/roomTypes";
 import {
-  JUPITER_MIN_DEPOSIT_USD,
-  type Jupiter5mRound,
-  type JupiterOrderQuote,
-} from "../venues/jupiter/jupiterPredictionApi";
+  DEFAULT_PERP_VENUE_ID,
+  PERP_VENUES,
+  getPerpVenue,
+  type PerpVenueId,
+} from "../venues/perpsRegistry";
 import type { PhoenixMarketMeta } from "../venues/phoenix/phoenixApi";
 import { AssetIcon } from "./AssetIcon";
 import { SlideToConfirm } from "./SlideToConfirm";
 
-export type IntentVenue = "phoenix" | "jupiter5m";
+export type IntentVenue = PerpVenueId;
 
 export interface IntentMirrorSeed {
   id: number;
   symbol: string;
   isLong: boolean;
   leverage?: number;
-  venue?: IntentVenue;
+  venue?: PerpVenueId;
 }
 
 interface IntentOrderReceipt {
@@ -70,8 +67,7 @@ interface IntentTradePanelProps {
   ) => Promise<BackgroundResponse | undefined> | Promise<unknown> | void;
 }
 
-const STORAGE_PHOENIX_AMOUNT_KEY = "calovan_intent_phoenix_usd_v1";
-const STORAGE_JUPITER_AMOUNT_KEY = "calovan_intent_jup_usd_v1";
+const STORAGE_PERPS_AMOUNT_KEY = "calovan_intent_phoenix_usd_v1";
 const LEVERAGE_SCRUB_STEP_PX = 18;
 
 function readStoredUsd(key: string, fallback: number): number {
@@ -89,18 +85,6 @@ function saveStoredUsd(key: string, value: number): void {
   } catch {}
 }
 
-function formatCountdown(remainingSec: number): string {
-  const s = Math.max(0, Math.floor(remainingSec));
-  const mins = Math.floor(s / 60);
-  const secs = s % 60;
-  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
-}
-
-function formatCents(priceUsd: number): string {
-  if (!Number.isFinite(priceUsd) || priceUsd <= 0) return "—";
-  return `${Math.round(priceUsd * 100)}¢`;
-}
-
 function formatCompactNotional(usd: number): string {
   if (!Number.isFinite(usd) || usd <= 0) return "";
   if (usd >= 1000) return `$${(usd / 1000).toFixed(usd >= 10_000 ? 0 : 1)}K`;
@@ -108,8 +92,8 @@ function formatCompactNotional(usd: number): string {
 }
 
 /**
- * Calovan Mobile 1:1 Intent Composer styled in Dark Liquid Glass.
- * Single execution engine for both Phoenix Perps and Jupiter 5m Predictions.
+ * Calovan Mobile 1:1 Perpetuals Intent Composer styled in Dark Liquid Glass.
+ * Strictly for perpetual futures — defaults to Phoenix and supports an extensible perp venue registry.
  */
 export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
   symbol,
@@ -123,12 +107,12 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
   onOpenPhoenixPro,
   onSendMessage,
 }) => {
-  const [venue, setVenue] = useState<IntentVenue>("phoenix");
-  const [isPositiveSide, setIsPositiveSide] = useState(true);
+  const [venue, setVenue] = useState<PerpVenueId>(DEFAULT_PERP_VENUE_ID);
+  const [isLong, setIsLong] = useState(true);
   const [leverage, setLeverage] = useState(5);
 
   const [amountText, setAmountText] = useState(() =>
-    formatIntentAmount(readStoredUsd(STORAGE_PHOENIX_AMOUNT_KEY, 100)),
+    formatIntentAmount(readStoredUsd(STORAGE_PERPS_AMOUNT_KEY, 100)),
   );
   const [amountFocused, setAmountFocused] = useState(false);
   const amountInputRef = useRef<HTMLInputElement | null>(null);
@@ -136,16 +120,14 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
   const [openMenu, setOpenMenu] = useState<"market" | "venue" | "leverage" | null>(null);
   const [freeCollateralUsd, setFreeCollateralUsd] = useState<number | null>(null);
 
-  const [jupRounds, setJupRounds] = useState<Jupiter5mRound[]>([]);
-  const [jupQuote, setJupQuote] = useState<JupiterOrderQuote | null>(null);
-  const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
-
   const [submitting, setSubmitting] = useState(false);
   const [receipt, setReceipt] = useState<IntentOrderReceipt | null>(null);
   const assetCatalog = useAssetCatalog();
   const lastAppliedSeedRef = useRef<number | null>(null);
 
   const scrubRef = useRef<{ startY: number; startIndex: number; dragged: boolean } | null>(null);
+
+  const activeVenue = useMemo(() => getPerpVenue(venue), [venue]);
 
   const activeMarketMeta = useMemo(() => {
     const norm = normalizeBaseSymbol(symbol);
@@ -166,8 +148,8 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
     lastAppliedSeedRef.current = mirrorSeed.id;
     setReceipt(null);
     setOpenMenu(null);
-    setVenue(mirrorSeed.venue ?? "phoenix");
-    setIsPositiveSide(mirrorSeed.isLong);
+    setVenue(mirrorSeed.venue ?? DEFAULT_PERP_VENUE_ID);
+    setIsLong(mirrorSeed.isLong);
     if (mirrorSeed.leverage && Number.isFinite(mirrorSeed.leverage)) {
       const clamped = Math.max(1, Math.min(maxLeverage, Math.round(mirrorSeed.leverage)));
       setLeverage(clamped);
@@ -197,148 +179,48 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
     void loadPhoenixCollateral();
   }, [loadPhoenixCollateral]);
 
-  const loadJupRounds = useCallback(async () => {
-    try {
-      const res = (await onSendMessage({
-        type: "JUPITER_FETCH_5M_ROUNDS",
-      })) as BackgroundResponse | undefined;
-      if (res?.ok && res.jupiterRounds) {
-        setJupRounds(res.jupiterRounds);
-      }
-    } catch {}
-  }, [onSendMessage]);
-
-  useEffect(() => {
-    if (venue !== "jupiter5m") return;
-    void loadJupRounds();
-    const poll = window.setInterval(() => void loadJupRounds(), 4_000);
-    const tick = window.setInterval(() => setNowSec(Math.floor(Date.now() / 1000)), 1_000);
-    return () => {
-      window.clearInterval(poll);
-      window.clearInterval(tick);
-    };
-  }, [venue, loadJupRounds]);
-
-  const switchVenue = (nextVenue: IntentVenue) => {
-    setOpenMenu(null);
-    if (nextVenue === venue) return;
-    setVenue(nextVenue);
-    const key =
-      nextVenue === "phoenix" ? STORAGE_PHOENIX_AMOUNT_KEY : STORAGE_JUPITER_AMOUNT_KEY;
-    const fallback = nextVenue === "phoenix" ? 100 : 10;
-    setAmountText(formatIntentAmount(readStoredUsd(key, fallback)));
-  };
-
-  const activeJupRound = useMemo(() => {
-    const norm = normalizeBaseSymbol(symbol);
-    return jupRounds.find((r) => r.symbol === norm) ?? jupRounds[0] ?? null;
-  }, [jupRounds, symbol]);
-
-  const jupRemainingSec = activeJupRound
-    ? Math.max(0, activeJupRound.closeTimeSec - nowSec)
-    : 0;
-
-  useEffect(() => {
-    if (venue === "jupiter5m" && activeJupRound && jupRemainingSec === 0) {
-      const t = window.setTimeout(() => void loadJupRounds(), 1_200);
-      return () => window.clearTimeout(t);
-    }
-  }, [venue, activeJupRound, jupRemainingSec, loadJupRounds]);
-
   const parsedAmountUsd = Number(amountText);
   const validAmountUsd = Number.isFinite(parsedAmountUsd) && parsedAmountUsd > 0;
 
-  const activeJupMarketId = activeJupRound
-    ? isPositiveSide
-      ? activeJupRound.upMarketId
-      : activeJupRound.downMarketId
-    : "";
-
-  useEffect(() => {
-    if (
-      venue !== "jupiter5m" ||
-      !activeJupMarketId ||
-      !validAmountUsd ||
-      parsedAmountUsd < JUPITER_MIN_DEPOSIT_USD
-    ) {
-      setJupQuote(null);
-      return;
-    }
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      void Promise.resolve(
-        onSendMessage({
-          type: "JUPITER_QUOTE_5M_ORDER",
-          marketId: activeJupMarketId,
-          depositUsd: parsedAmountUsd,
-        }),
-      ).then((res) => {
-        if (cancelled) return;
-        const typed = res as BackgroundResponse | undefined;
-        if (typed?.ok && typed.jupiterQuote) {
-          setJupQuote(typed.jupiterQuote);
-        }
-      });
-    }, 260);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [venue, activeJupMarketId, parsedAmountUsd, validAmountUsd, onSendMessage]);
-
   const computedSize = useMemo(() => {
-    if (venue !== "phoenix" || !validAmountUsd || markPrice <= 0) return null;
+    if (!validAmountUsd || markPrice <= 0) return null;
     return computeIntentBaseSize({
       amountUsd: parsedAmountUsd,
       leverage,
       entryPrice: markPrice,
       sizeDecimals,
     });
-  }, [venue, validAmountUsd, parsedAmountUsd, leverage, markPrice, sizeDecimals]);
+  }, [validAmountUsd, parsedAmountUsd, leverage, markPrice, sizeDecimals]);
 
   const estLiqPrice = useMemo(() => {
-    if (venue !== "phoenix" || markPrice <= 0) return null;
+    if (markPrice <= 0) return null;
     return estimateIntentLiquidationPrice({
       entryPrice: markPrice,
-      isLong: isPositiveSide,
+      isLong,
       leverage,
     });
-  }, [venue, markPrice, isPositiveSide, leverage]);
+  }, [markPrice, isLong, leverage]);
 
-  const routeDecision = useMemo(() => {
-    if (venue === "phoenix") {
-      return resolvePhoenixExecutionRoute(pipWallet, walletAddress);
-    }
-    return resolveJupiterExecutionRoute(
-      pipWallet,
-      validAmountUsd ? parsedAmountUsd : JUPITER_MIN_DEPOSIT_USD,
-    );
-  }, [venue, pipWallet, walletAddress, validAmountUsd, parsedAmountUsd]);
-
+  const routeDecision = useMemo(
+    () => resolvePhoenixExecutionRoute(pipWallet, walletAddress),
+    [pipWallet, walletAddress],
+  );
   const isOneClick = routeDecision.route === "option2_local";
 
-  const shortcuts = useMemo(() => {
-    if (venue === "phoenix") {
-      return computeAmountShortcuts({
+  const shortcuts = useMemo(
+    () =>
+      computeAmountShortcuts({
         availableUsd: freeCollateralUsd,
         fallbackPresets: [25, 50, 100],
         minUsd: 5,
-      }).slice(0, 3);
-    }
-    return computeAmountShortcuts({
-      availableUsd: isOneClick ? pipWallet.usdcBalance : null,
-      fallbackPresets: [5, 10, 25],
-      minUsd: JUPITER_MIN_DEPOSIT_USD,
-    }).slice(0, 3);
-  }, [venue, freeCollateralUsd, isOneClick, pipWallet.usdcBalance]);
+      }).slice(0, 3),
+    [freeCollateralUsd],
+  );
 
   const updateAmount = (val: number) => {
     if (!Number.isFinite(val) || val <= 0) return;
     setAmountText(formatIntentAmount(val));
-    saveStoredUsd(
-      venue === "phoenix" ? STORAGE_PHOENIX_AMOUNT_KEY : STORAGE_JUPITER_AMOUNT_KEY,
-      val,
-    );
+    saveStoredUsd(STORAGE_PERPS_AMOUNT_KEY, val);
   };
 
   const handleAmountChange = (raw: string) => {
@@ -346,10 +228,7 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
     setAmountText(cleaned);
     const num = Number(cleaned);
     if (Number.isFinite(num) && num > 0) {
-      saveStoredUsd(
-        venue === "phoenix" ? STORAGE_PHOENIX_AMOUNT_KEY : STORAGE_JUPITER_AMOUNT_KEY,
-        num,
-      );
+      saveStoredUsd(STORAGE_PERPS_AMOUNT_KEY, num);
     }
   };
 
@@ -386,30 +265,14 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
   };
 
   const validationError = useMemo(() => {
-    if (!validAmountUsd) return "Enter a USD amount.";
-    if (venue === "phoenix") {
-      if (markPrice <= 0) return "Waiting for live mark price…";
-      if (!computedSize) return "Below minimum lot size.";
-      return null;
-    }
-    if (!activeJupRound) return "Loading 5m round…";
-    if (jupRemainingSec <= 2) return "Rolling into next 5m round…";
-    if (parsedAmountUsd < JUPITER_MIN_DEPOSIT_USD) {
-      return `Min $${JUPITER_MIN_DEPOSIT_USD} USDC for 5m predictions.`;
-    }
+    if (!validAmountUsd) return "Enter a USD margin amount.";
+    if (markPrice <= 0) return "Waiting for live mark price…";
+    if (!computedSize) return "Below minimum lot size.";
     return null;
-  }, [
-    validAmountUsd,
-    venue,
-    markPrice,
-    computedSize,
-    activeJupRound,
-    jupRemainingSec,
-    parsedAmountUsd,
-  ]);
+  }, [validAmountUsd, markPrice, computedSize]);
 
-  const executeIntent = async () => {
-    if (submitting || validationError) return;
+  const executePerpOrder = async () => {
+    if (submitting || validationError || !computedSize) return;
     setOpenMenu(null);
     setSubmitting(true);
     setReceipt({
@@ -419,74 +282,38 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
     });
 
     try {
-      if (venue === "phoenix" && computedSize) {
-        const res = (await onSendMessage({
-          type: "PHOENIX_EXECUTE_PIP_ORDER",
-          order: {
-            symbol,
-            isLong: isPositiveSide,
-            orderType: "market",
-            sizeBase: computedSize.sizeBase,
-            markPriceUsd: markPrice,
-          },
-        })) as BackgroundResponse | undefined;
+      const res = (await onSendMessage({
+        type: "PHOENIX_EXECUTE_PIP_ORDER",
+        order: {
+          symbol,
+          isLong,
+          orderType: "market",
+          sizeBase: computedSize.sizeBase,
+          markPriceUsd: markPrice,
+        },
+      })) as BackgroundResponse | undefined;
 
-        if (res?.ok && res.phoenixExecution) {
-          const ex = res.phoenixExecution;
-          if (ex.status === "submitted") {
-            setReceipt({
-              status: "success",
-              title: isPositiveSide ? `Long ${symbol} open` : `Short ${symbol} open`,
-              subtitle: `${computedSize.sizeBase} ${symbol} (~${formatPrice(computedSize.notionalUsd)})`,
-              signature: ex.signature,
-              routeLabel:
-                ex.route === "option2_local" ? "⚡ Executed with 1-Click" : "Signed via Wallet",
-            });
-            void loadPhoenixCollateral();
-          } else {
-            setReceipt({ status: "failed", title: "Order not placed", subtitle: ex.message });
-          }
-        } else {
+      if (res?.ok && res.phoenixExecution) {
+        const ex = res.phoenixExecution;
+        if (ex.status === "submitted") {
           setReceipt({
-            status: "failed",
-            title: "Order not placed",
-            subtitle: res && !res.ok ? res.error : "Could not reach execution service.",
+            status: "success",
+            title: isLong ? `Long ${symbol} open` : `Short ${symbol} open`,
+            subtitle: `${computedSize.sizeBase} ${symbol} (~${formatPrice(computedSize.notionalUsd)})`,
+            signature: ex.signature,
+            routeLabel:
+              ex.route === "option2_local" ? "⚡ Executed with 1-Click" : "Signed via Wallet",
           });
-        }
-        return;
-      }
-
-      if (venue === "jupiter5m" && activeJupRound && activeJupMarketId) {
-        const res = (await onSendMessage({
-          type: "JUPITER_PLACE_5M_BET",
-          marketId: activeJupMarketId,
-          symbol: activeJupRound.symbol,
-          isUp: isPositiveSide,
-          depositUsd: parsedAmountUsd,
-          jupiterUrl: activeJupRound.jupiterUrl,
-        })) as BackgroundResponse | undefined;
-
-        if (res?.ok && res.jupiterBet) {
-          const jb = res.jupiterBet;
-          if (jb.status === "submitted") {
-            setReceipt({
-              status: "success",
-              title: `Predicted ${isPositiveSide ? "UP" : "DOWN"} · ${activeJupRound.symbol}`,
-              subtitle: `$${parsedAmountUsd.toFixed(2)} · Est. payout ${formatPrice(jb.quote.payoutUsd)}`,
-              signature: jb.signature,
-              routeLabel:
-                jb.route === "option2_local" ? "⚡ Placed with 1-Click" : "Signed via Wallet",
-            });
-          } else {
-            setReceipt({ status: "failed", title: "Prediction not placed", subtitle: jb.message });
-          }
+          void loadPhoenixCollateral();
         } else {
-          setReceipt({
-            status: "failed",
-            title: "Prediction not placed",
-            subtitle: res && !res.ok ? res.error : "Could not reach Jupiter API.",
-          });
+          setReceipt({ status: "failed", title: "Order not placed", subtitle: ex.message });
         }
+      } else {
+        setReceipt({
+          status: "failed",
+          title: "Order not placed",
+          subtitle: res && !res.ok ? res.error : "Could not reach execution service.",
+        });
       }
     } catch (err) {
       setReceipt({
@@ -499,7 +326,6 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
     }
   };
 
-  // Receipt screen
   if (receipt) {
     const failed = receipt.status === "failed";
     const pending = receipt.status === "pending";
@@ -574,18 +400,9 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
     );
   }
 
-  const displayMarket = venue === "jupiter5m" && activeJupRound ? activeJupRound.symbol : symbol;
-  const sideColor = isPositiveSide ? "#C4F564" : "#FF766B";
-  const availableMarkets =
-    venue === "jupiter5m" && jupRounds.length > 0
-      ? jupRounds.map((r) => r.symbol)
-      : marketOptions;
-
+  const sideColor = isLong ? "#C4F564" : "#FF766B";
   const notionalLabel = computedSize ? formatCompactNotional(computedSize.notionalUsd) : "";
-  const slideLabel =
-    venue === "phoenix"
-      ? `Slide to ${isPositiveSide ? "Long" : "Short"} ${displayMarket}${notionalLabel ? ` · ${notionalLabel}` : ""}`
-      : `Slide to Predict ${isPositiveSide ? "UP" : "DOWN"} · $${validAmountUsd ? Math.round(parsedAmountUsd) : "—"}`;
+  const slideLabel = `Slide to ${isLong ? "Long" : "Short"} ${symbol}${notionalLabel ? ` · ${notionalLabel}` : ""}`;
 
   return (
     <div
@@ -594,7 +411,7 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
       }}
       style={{ display: "flex", flexDirection: "column", gap: 12, position: "relative" }}
     >
-      {/* 1. Liquid Glass Intent Composer Card */}
+      {/* 1. Liquid Glass Perps Intent Composer Card */}
       <div
         className="cal-lg-card"
         style={{
@@ -619,14 +436,8 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
             letterSpacing: "-0.02em",
           }}
         >
-          {venue === "phoenix" ? (
-            <>
-              <span>Open</span>
-              <span>a</span>
-            </>
-          ) : (
-            <span>Predict</span>
-          )}
+          <span>Open</span>
+          <span>a</span>
 
           {/* Side Token */}
           <button
@@ -634,18 +445,12 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
             onClick={(e) => {
               e.stopPropagation();
               setOpenMenu(null);
-              setIsPositiveSide((v) => !v);
+              setIsLong((v) => !v);
             }}
             title="Click to flip direction"
-            className={`cal-lg-token ${isPositiveSide ? "cal-lg-token--lime" : "cal-lg-token--coral"}`}
+            className={`cal-lg-token ${isLong ? "cal-lg-token--lime" : "cal-lg-token--coral"}`}
           >
-            {venue === "phoenix"
-              ? isPositiveSide
-                ? "long"
-                : "short"
-              : isPositiveSide
-                ? "UP"
-                : "DOWN"}
+            {isLong ? "long" : "short"}
             <ChevronDown size={13} />
           </button>
 
@@ -659,12 +464,12 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
                 e.stopPropagation();
                 setOpenMenu((prev) => (prev === "market" ? null : "market"));
               }}
-              title="Switch market"
+              title="Switch perpetual market"
               className="cal-lg-token"
               style={{ color: "#F5F7FA" }}
             >
-              <AssetIcon symbol={displayMarket} size={17} />
-              <span>{displayMarket}</span>
+              <AssetIcon symbol={symbol} size={17} />
+              <span>{symbol}</span>
               <ChevronDown size={13} color="#8B93A1" />
             </button>
 
@@ -684,8 +489,8 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
                   gap: 2,
                 }}
               >
-                {availableMarkets.map((m) => {
-                  const selected = normalizeBaseSymbol(m) === normalizeBaseSymbol(displayMarket);
+                {marketOptions.map((m) => {
+                  const selected = normalizeBaseSymbol(m) === normalizeBaseSymbol(symbol);
                   const meta = lookupAssetMetadata(assetCatalog, m);
                   const subtitle =
                     meta?.name && meta.name.toUpperCase() !== m.toUpperCase() ? meta.name : null;
@@ -750,7 +555,7 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
 
           <span>via</span>
 
-          {/* Venue Token */}
+          {/* Extensible Perps Venue Token */}
           <div style={{ position: "relative", display: "inline-flex" }}>
             <button
               type="button"
@@ -758,11 +563,11 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
                 e.stopPropagation();
                 setOpenMenu((prev) => (prev === "venue" ? null : "venue"));
               }}
-              title="Switch venue between Phoenix Perps and Jupiter 5m"
-              className={`cal-lg-token ${venue === "jupiter5m" ? "cal-lg-token--cyan" : ""}`}
+              title="Select perpetuals venue"
+              className="cal-lg-token"
               style={{ fontSize: 17, fontWeight: 600 }}
             >
-              <span>{venue === "phoenix" ? "Phoenix" : "Jupiter 5m"}</span>
+              <span>{activeVenue.shortLabel}</span>
               <ChevronDown size={13} color="#8B93A1" />
             </button>
 
@@ -775,20 +580,21 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
                   top: "calc(100% + 6px)",
                   left: 0,
                   zIndex: 40,
-                  minWidth: 152,
+                  minWidth: 168,
                   display: "flex",
                   flexDirection: "column",
                   gap: 2,
                 }}
               >
-                {[
-                  { id: "phoenix" as const, label: "Phoenix Perps" },
-                  { id: "jupiter5m" as const, label: "Jupiter 5m" },
-                ].map((opt) => (
+                {PERP_VENUES.map((opt) => (
                   <button
                     key={opt.id}
                     type="button"
-                    onClick={() => switchVenue(opt.id)}
+                    disabled={!opt.enabled}
+                    onClick={() => {
+                      setVenue(opt.id);
+                      setOpenMenu(null);
+                    }}
                     style={{
                       display: "flex",
                       alignItems: "center",
@@ -802,10 +608,22 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
                       fontWeight: 600,
                     }}
                   >
-                    <span>{opt.label}</span>
+                    <span>{opt.fullLabel}</span>
                     {venue === opt.id && <Check size={13} color="#C4F564" />}
                   </button>
                 ))}
+                <div
+                  style={{
+                    marginTop: 2,
+                    padding: "6px 9px 3px",
+                    borderTop: "1px solid rgba(255,255,255,0.08)",
+                    fontSize: 10.5,
+                    color: "#7C8594",
+                    fontWeight: 500,
+                  }}
+                >
+                  More perp venues coming soon
+                </div>
               </div>
             )}
           </div>
@@ -851,7 +669,7 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
                 type="text"
                 size={1}
                 inputMode="decimal"
-                aria-label="Intent amount in USD"
+                aria-label="Margin amount in USD"
                 value={amountText}
                 onChange={(e) => handleAmountChange(e.target.value)}
                 onFocus={(e) => {
@@ -885,108 +703,87 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
             </span>
           </div>
 
-          {venue === "phoenix" ? (
-            <>
-              <span>at</span>
+          <span>at</span>
 
-              {/* Leverage Token */}
-              <div style={{ position: "relative", display: "inline-flex" }}>
-                <button
-                  type="button"
-                  onClick={(e) => e.stopPropagation()}
-                  onPointerDown={handleLeveragePointerDown}
-                  onPointerMove={handleLeveragePointerMove}
-                  onPointerUp={handleLeveragePointerUp}
-                  onWheel={(e) => {
-                    e.preventDefault();
-                    const curIdx = Math.max(
-                      0,
-                      leverageStops.reduce((best, s, i) => (s <= leverage ? i : best), 0),
-                    );
-                    const dir = e.deltaY < 0 ? 1 : -1;
-                    const nextIdx = Math.max(0, Math.min(leverageStops.length - 1, curIdx + dir));
-                    setLeverage(leverageStops[nextIdx]);
-                  }}
-                  title="Click or drag vertically to adjust leverage"
-                  className="cal-lg-token cal-lg-token--cyan"
-                  style={{ cursor: "ns-resize", touchAction: "none" }}
-                >
-                  <span>{leverage}×</span>
-                  <ChevronsUpDown size={12} color="#64D9E7" />
-                </button>
+          {/* Leverage Token */}
+          <div style={{ position: "relative", display: "inline-flex" }}>
+            <button
+              type="button"
+              onClick={(e) => e.stopPropagation()}
+              onPointerDown={handleLeveragePointerDown}
+              onPointerMove={handleLeveragePointerMove}
+              onPointerUp={handleLeveragePointerUp}
+              onWheel={(e) => {
+                e.preventDefault();
+                const curIdx = Math.max(
+                  0,
+                  leverageStops.reduce((best, s, i) => (s <= leverage ? i : best), 0),
+                );
+                const dir = e.deltaY < 0 ? 1 : -1;
+                const nextIdx = Math.max(0, Math.min(leverageStops.length - 1, curIdx + dir));
+                setLeverage(leverageStops[nextIdx]);
+              }}
+              title="Click or drag vertically to adjust leverage"
+              className="cal-lg-token cal-lg-token--cyan"
+              style={{ cursor: "ns-resize", touchAction: "none" }}
+            >
+              <span>{leverage}×</span>
+              <ChevronsUpDown size={12} color="#64D9E7" />
+            </button>
 
-                {openMenu === "leverage" && (
-                  <div
-                    className="cal-lg-popover cal-scroll"
-                    onClick={(e) => e.stopPropagation()}
-                    style={{
-                      position: "absolute",
-                      top: "calc(100% + 6px)",
-                      left: 0,
-                      zIndex: 40,
-                      minWidth: 88,
-                      maxHeight: 190,
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: 2,
-                    }}
-                  >
-                    {[...leverageStops].reverse().map((stop) => {
-                      const selected = stop === leverage;
-                      return (
-                        <button
-                          key={stop}
-                          type="button"
-                          className="cal-tabular"
-                          onClick={() => {
-                            setLeverage(stop);
-                            setOpenMenu(null);
-                          }}
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "space-between",
-                            padding: "5px 8px",
-                            borderRadius: 8,
-                            border: "none",
-                            background: selected ? "rgba(255,255,255,0.12)" : "transparent",
-                            color: selected ? "#FFFFFF" : "#A5AEBB",
-                            fontSize: 12,
-                            fontWeight: 600,
-                          }}
-                        >
-                          <span>{stop}×</span>
-                          {selected && <Check size={12} color="#C4F564" />}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              <span>leverage</span>
-            </>
-          ) : (
-            <>
-              <span>in</span>
-              <span
-                className="cal-lg-token cal-tabular"
+            {openMenu === "leverage" && (
+              <div
+                className="cal-lg-popover cal-scroll"
+                onClick={(e) => e.stopPropagation()}
                 style={{
-                  cursor: "default",
-                  fontSize: 15,
-                  color: jupRemainingSec <= 45 ? "#FF766B" : "#64D9E7",
-                  borderColor:
-                    jupRemainingSec <= 45 ? "rgba(255,118,107,0.38)" : "rgba(100,217,231,0.36)",
+                  position: "absolute",
+                  top: "calc(100% + 6px)",
+                  left: 0,
+                  zIndex: 40,
+                  minWidth: 88,
+                  maxHeight: 190,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 2,
                 }}
               >
-                <Clock size={12} />
-                {activeJupRound ? formatCountdown(jupRemainingSec) : "05:00"}
-              </span>
-            </>
-          )}
+                {[...leverageStops].reverse().map((stop) => {
+                  const selected = stop === leverage;
+                  return (
+                    <button
+                      key={stop}
+                      type="button"
+                      className="cal-tabular"
+                      onClick={() => {
+                        setLeverage(stop);
+                        setOpenMenu(null);
+                      }}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        padding: "5px 8px",
+                        borderRadius: 8,
+                        border: "none",
+                        background: selected ? "rgba(255,255,255,0.12)" : "transparent",
+                        color: selected ? "#FFFFFF" : "#A5AEBB",
+                        fontSize: 12,
+                        fontWeight: 600,
+                      }}
+                    >
+                      <span>{stop}×</span>
+                      {selected && <Check size={12} color="#C4F564" />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <span>leverage</span>
         </div>
 
-        {/* Compact Sizing Chips + 1-Line Estimate */}
+        {/* Compact Sizing Chips + 1-Line Perp Estimate */}
         <div
           style={{
             display: "flex",
@@ -1025,33 +822,20 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
               whiteSpace: "nowrap",
             }}
           >
-            {venue === "phoenix" ? (
-              computedSize ? (
-                <>
-                  <span>
-                    {computedSize.sizeBase} {displayMarket}
-                  </span>
-                  {estLiqPrice && (
-                    <>
-                      {" · Liq "}
-                      <strong style={{ color: "#D6DCE6" }}>{formatPrice(estLiqPrice)}</strong>
-                    </>
-                  )}
-                </>
-              ) : (
-                "Waiting for quote…"
-              )
-            ) : jupQuote && jupQuote.payoutUsd > 0 ? (
+            {computedSize ? (
               <>
-                Payout <strong style={{ color: "#C4F564" }}>{formatPrice(jupQuote.payoutUsd)}</strong>
-                {jupQuote.multiplier ? ` (${jupQuote.multiplier.toFixed(2)}×)` : ""}
+                <span>
+                  {computedSize.sizeBase} {symbol}
+                </span>
+                {estLiqPrice && (
+                  <>
+                    {" · Liq "}
+                    <strong style={{ color: "#D6DCE6" }}>{formatPrice(estLiqPrice)}</strong>
+                  </>
+                )}
               </>
-            ) : activeJupRound ? (
-              `${isPositiveSide ? "UP" : "DOWN"} ${formatCents(
-                isPositiveSide ? activeJupRound.upPriceUsd : activeJupRound.downPriceUsd,
-              )}`
             ) : (
-              "Loading round…"
+              "Waiting for quote…"
             )}
           </div>
         </div>
@@ -1076,13 +860,13 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
       <SlideToConfirm
         label={slideLabel}
         tint={sideColor}
-        onTint={isPositiveSide ? "#070A06" : "#FFFFFF"}
+        onTint={isLong ? "#070A06" : "#FFFFFF"}
         enabled={!validationError && !submitting}
         working={submitting}
-        onConfirm={() => void executeIntent()}
+        onConfirm={() => void executePerpOrder()}
       />
 
-      {/* 3. Ultra-Minimal Footer */}
+      {/* 3. Ultra-Minimal Perpetuals Footer (Zero Jupiter references) */}
       <div
         style={{
           display: "flex",
@@ -1093,21 +877,17 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
           padding: "0 4px",
         }}
       >
-        <button
-          type="button"
-          className="cal-btn-ghost"
-          style={{ padding: 0, fontSize: 11, color: "#7C8594" }}
-          onClick={() => switchVenue(venue === "phoenix" ? "jupiter5m" : "phoenix")}
-        >
-          Switch <strong style={{ color: "#C8D0DC" }}>via</strong> for{" "}
-          {venue === "phoenix" ? "Jupiter 5m" : "Phoenix Perps"}
-        </button>
+        <span className="cal-tabular">
+          {freeCollateralUsd !== null
+            ? `Free margin ${formatPrice(freeCollateralUsd)}`
+            : `${activeVenue.fullLabel} · Market`}
+        </span>
 
         {onOpenPhoenixPro && (
           <button
             type="button"
             className="cal-btn-ghost"
-            onClick={() => onOpenPhoenixPro(displayMarket)}
+            onClick={() => onOpenPhoenixPro(symbol)}
             style={{
               padding: 0,
               fontSize: 11,
@@ -1118,7 +898,7 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
               gap: 4,
             }}
           >
-            <span>Phoenix Pro</span>
+            <span>{activeVenue.proLabel}</span>
             <ExternalLink size={11} />
           </button>
         )}

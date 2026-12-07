@@ -1,8 +1,10 @@
 import type { CachedAssetCatalog } from "./assetCatalog";
 import type {
   Jupiter5mRound,
+  JupiterEventCategory,
   JupiterOpenPosition,
   JupiterOrderQuote,
+  JupiterPredictionEvent,
 } from "../venues/jupiter/jupiterPredictionApi";
 import type {
   ChartTimeframe,
@@ -119,14 +121,18 @@ export type UiToBackgroundMessage =
       error?: string;
     }
   | { type: "JUPITER_FETCH_5M_ROUNDS" }
-  | { type: "JUPITER_QUOTE_5M_ORDER"; marketId: string; depositUsd: number }
+  | { type: "JUPITER_FETCH_EVENTS"; category: JupiterEventCategory; query?: string }
+  | { type: "JUPITER_QUOTE_5M_ORDER"; marketId: string; depositUsd: number; isYes?: boolean }
   | {
       type: "JUPITER_PLACE_5M_BET";
       marketId: string;
       symbol: string;
       isUp: boolean;
+      isYes?: boolean;
       depositUsd: number;
       jupiterUrl?: string;
+      outcomeLabel?: string;
+      broadcastToRoom?: boolean;
     }
   | { type: "JUPITER_FETCH_POSITIONS"; ownerPubkey?: string }
   | { type: "FETCH_CANDLES"; symbol: string; timeframe: ChartTimeframe }
@@ -224,6 +230,7 @@ export type BackgroundResponse =
       };
       pendingSignRequest?: PendingCompanionSignRequest | null;
       jupiterRounds?: Jupiter5mRound[];
+      jupiterEvents?: JupiterPredictionEvent[];
       jupiterQuote?: JupiterOrderQuote;
       jupiterBet?: JupiterBetSubmissionResult;
       jupiterPositions?: JupiterOpenPosition[];

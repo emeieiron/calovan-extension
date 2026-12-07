@@ -28,6 +28,7 @@ import {
   formatSignedPercent,
   roomParticipantDisplayLabel,
 } from "../../shared/identicon";
+import { parseRoom5mCallout } from "../../shared/room5mSocial";
 import { parseRoomInvite } from "../../shared/roomInvite";
 import { normalizeBaseSymbol } from "../../shared/roomReducer";
 import {
@@ -939,72 +940,101 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
           </GlassSurface>
         )}
 
-        {/* Floating Live Trade Callout Banner */}
-        {room?.activeCalloutBanner && (
-          <GlassSurface
-            radius={18}
-            refraction={16}
-            bezel={0.35}
-            blur={8}
-            tone={room.activeCalloutBanner.isLong ? "lime" : "coral"}
-            style={{
-              padding: "10px 12px 10px 10px",
-              width: Math.min(340, responsivePanelWidth),
-            }}
-          >
-            <div style={{ display: "flex", gap: 10, alignItems: "stretch" }}>
-              <span
-                style={{
-                  width: 3,
-                  borderRadius: 999,
-                  background: room.activeCalloutBanner.isLong ? "#C4F564" : "#FF766B",
-                  boxShadow: room.activeCalloutBanner.isLong
-                    ? "0 0 10px rgba(196,245,100,0.75)"
-                    : "0 0 10px rgba(255,118,107,0.75)",
-                  flexShrink: 0,
-                }}
-              />
-              <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 6, fontSize: 12 }}>
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                  <strong>
-                    {roomParticipantDisplayLabel(
-                      room.participants.find((p) => p.id === room.activeCalloutBanner?.participantId),
-                      room.activeCalloutBanner.participantId,
-                    )}
-                  </strong>
-                  <span style={{ color: "#8B93A1", fontSize: 10 }}>Verified Callout</span>
+        {/* Floating Live Trade / 5m Prediction Callout Banner */}
+        {room?.activeCalloutBanner && (() => {
+          const callout = room.activeCalloutBanner;
+          const c5m = parseRoom5mCallout(callout);
+          const who = roomParticipantDisplayLabel(
+            room.participants.find((p) => p.id === callout.participantId),
+            callout.participantId,
+          );
+          return (
+            <GlassSurface
+              radius={18}
+              refraction={16}
+              bezel={0.35}
+              blur={8}
+              tone={callout.isLong ? "lime" : "coral"}
+              style={{
+                padding: "10px 12px 10px 10px",
+                width: Math.min(340, responsivePanelWidth),
+              }}
+            >
+              <div style={{ display: "flex", gap: 10, alignItems: "stretch" }}>
+                <span
+                  style={{
+                    width: 3,
+                    borderRadius: 999,
+                    background: callout.isLong ? "#C4F564" : "#FF766B",
+                    boxShadow: callout.isLong
+                      ? "0 0 10px rgba(196,245,100,0.75)"
+                      : "0 0 10px rgba(255,118,107,0.75)",
+                    flexShrink: 0,
+                  }}
+                />
+                <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 6, fontSize: 12 }}>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                    <strong>{who}</strong>
+                    <span style={{ color: c5m ? "#64D9E7" : "#8B93A1", fontSize: 10 }}>
+                      {c5m ? "5m Prediction" : "Verified Callout"}
+                    </span>
+                  </div>
+                  {c5m ? (
+                    <>
+                      <div className="cal-tabular" style={{ color: "#F5F7FA" }}>
+                        predicted{" "}
+                        <strong style={{ color: c5m.isUp ? "#C4F564" : "#FF766B" }}>
+                          {c5m.isUp ? "UP" : "DOWN"} {c5m.symbol} 5m
+                        </strong>
+                        {c5m.entryOddsUsd ? ` @ ${Math.round(c5m.entryOddsUsd * 100)}¢` : ""}
+                      </div>
+                      <div style={{ display: "flex", gap: 6 }}>
+                        <button
+                          type="button"
+                          className="cal-pill-btn cal-btn-primary"
+                          style={{ flex: 1, height: 28, fontSize: 11 }}
+                          onClick={() => setDrawerOpen(true)}
+                        >
+                          Open 5m Round
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="cal-tabular" style={{ color: "#F5F7FA" }}>
+                        {callout.action}{" "}
+                        <strong style={{ color: callout.isLong ? "#C4F564" : "#FF766B" }}>
+                          {callout.isLong ? "LONG" : "SHORT"}{" "}
+                          {callout.marketSymbol || room.marketSymbol}
+                        </strong>{" "}
+                        @ {formatPrice(callout.price)}
+                        {callout.leverage ? ` · ${callout.leverage}x` : ""}
+                        {callout.pnlPercent !== undefined
+                          ? ` (${formatSignedPercent(callout.pnlPercent)})`
+                          : ""}
+                      </div>
+                      <button
+                        type="button"
+                        className="cal-pill-btn cal-btn-primary"
+                        style={{ height: 28, fontSize: 12 }}
+                        onClick={() =>
+                          void runPrefill({
+                            marketId: callout.marketSymbol || room.marketSymbol,
+                            isLong: callout.isLong,
+                            entryPrice: callout.price,
+                            leverage: callout.leverage,
+                          })
+                        }
+                      >
+                        Apply on Phoenix
+                      </button>
+                    </>
+                  )}
                 </div>
-                <div className="cal-tabular" style={{ color: "#F5F7FA" }}>
-                  {room.activeCalloutBanner.action}{" "}
-                  <strong style={{ color: room.activeCalloutBanner.isLong ? "#C4F564" : "#FF766B" }}>
-                    {room.activeCalloutBanner.isLong ? "LONG" : "SHORT"}{" "}
-                    {room.activeCalloutBanner.marketSymbol || room.marketSymbol}
-                  </strong>{" "}
-                  @ {formatPrice(room.activeCalloutBanner.price)}
-                  {room.activeCalloutBanner.leverage ? ` · ${room.activeCalloutBanner.leverage}x` : ""}
-                  {room.activeCalloutBanner.pnlPercent !== undefined
-                    ? ` (${formatSignedPercent(room.activeCalloutBanner.pnlPercent)})`
-                    : ""}
-                </div>
-                <button
-                  type="button"
-                  className="cal-pill-btn cal-btn-primary"
-                  style={{ height: 28, fontSize: 12 }}
-                  onClick={() =>
-                    void runPrefill({
-                      marketId: room.activeCalloutBanner?.marketSymbol || room.marketSymbol,
-                      isLong: room.activeCalloutBanner!.isLong,
-                      entryPrice: room.activeCalloutBanner!.price,
-                      leverage: room.activeCalloutBanner!.leverage,
-                    })
-                  }
-                >
-                  Apply on Phoenix
-                </button>
               </div>
-            </div>
-          </GlassSurface>
-        )}
+            </GlassSurface>
+          );
+        })()}
 
         {/* Floating Reaction Chips */}
         {room && room.reactions.length > 0 && (
@@ -1106,7 +1136,7 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
               snapshot={snapshot}
               currentMarketSymbol={marketSymbol}
               surface="overlay"
-              defaultTab={room ? "room" : "trade"}
+              defaultTab={room ? "room" : "perps"}
               onSendMessage={sendMessage}
               onPopOutPip={pip.supported ? handleToggleHeaderPip : undefined}
               onPinRoomFollow={pip.supported ? handlePinRoomFollow : undefined}

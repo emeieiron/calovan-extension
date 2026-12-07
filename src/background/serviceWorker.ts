@@ -36,9 +36,10 @@ import {
   type VoiceStateSnapshot,
 } from "../shared/roomTypes";
 import {
-  buildJupiter5mOrder,
+  buildJupiterOrder,
   executeJupiterSignedOrder,
   fetchJupiter5mRounds,
+  fetchJupiterEvents,
   fetchJupiterPositions,
 } from "../venues/jupiter/jupiterPredictionApi";
 import { phoenixSiteAdapter } from "../venues/phoenix/phoenixAdapter";
@@ -2531,6 +2532,17 @@ chrome.runtime.onMessage.addListener(
             return;
           }
 
+          case "JUPITER_FETCH_EVENTS": {
+            const prefs = await getPreferences();
+            const jupiterEvents = await fetchJupiterEvents({
+              category: msg.category,
+              query: msg.query,
+              apiKey: prefs.jupiterApiKey,
+            });
+            sendResponse({ ok: true, jupiterEvents });
+            return;
+          }
+
           case "JUPITER_QUOTE_5M_ORDER": {
             const prefs = await getPreferences();
             const pipStatus = (await getSessionState()).pipWallet;
@@ -2540,9 +2552,10 @@ chrome.runtime.onMessage.addListener(
                 : isValidSolanaAddress(prefs.walletAddress)
                   ? prefs.walletAddress
                   : undefined;
-            const built = await buildJupiter5mOrder({
+            const built = await buildJupiterOrder({
               ownerPubkey: quoteOwner,
               marketId: msg.marketId,
+              isYes: msg.isYes ?? true,
               depositUsd: msg.depositUsd,
               apiKey: prefs.jupiterApiKey,
             });
@@ -2560,6 +2573,11 @@ chrome.runtime.onMessage.addListener(
                 Date.now() - curStatus.lastCheckedAtMs > 15_000);
             const pipStatus = shouldRefreshPip ? await refreshPipWalletStatus(true) : curStatus;
             const decision = resolveJupiterExecutionRoute(pipStatus, msg.depositUsd);
+            const orderIsYes = msg.isYes ?? true;
+            const isFiveMinCallout = msg.broadcastToRoom !== false;
+            const displayDirection = msg.outcomeLabel
+              ? `${orderIsYes ? "YES" : "NO"} · ${msg.outcomeLabel}`
+              : `${msg.isUp ? "UP" : "DOWN"} · ${msg.symbol}`;
 
             // Option 2 Fast Path: Topped-up & unlocked local PiP Quick Wallet (<300ms, zero popups!)
             if (decision.route === "option2_local") {
@@ -2573,9 +2591,10 @@ chrome.runtime.onMessage.addListener(
                 return;
               }
 
-              const built = await buildJupiter5mOrder({
+              const built = await buildJupiterOrder({
                 ownerPubkey: unlocked.publicKey,
                 marketId: msg.marketId,
+                isYes: orderIsYes,
                 depositUsd: msg.depositUsd,
                 apiKey: prefs.jupiterApiKey,
               });
@@ -2615,12 +2634,14 @@ chrome.runtime.onMessage.addListener(
                 );
               }
 
-              await broadcastTradeCalloutIfInRoom({
-                action: "opened",
-                isLong: msg.isUp,
-                price: built.quote.avgPriceUsd,
-                marketSymbol: `${msg.symbol} 5m`,
-              });
+              if (isFiveMinCallout) {
+                await broadcastTradeCalloutIfInRoom({
+                  action: "opened",
+                  isLong: msg.isUp,
+                  price: built.quote.avgPriceUsd,
+                  marketSymbol: `${msg.symbol} 5m`,
+                });
+              }
               void refreshPipWalletStatus(true);
 
               sendResponse({
@@ -2631,7 +2652,7 @@ chrome.runtime.onMessage.addListener(
                   status: "submitted",
                   route: "option2_local",
                   routeReason: decision.reason,
-                  message: `Placed 1-click Jupiter 5m ${msg.isUp ? "UP" : "DOWN"} via PiP Quick Wallet!`,
+                  message: `Placed 1-click Jupiter ${displayDirection} via PiP Quick Wallet!`,
                   jupiterUrl: msg.jupiterUrl,
                 },
               });
@@ -2642,13 +2663,14 @@ chrome.runtime.onMessage.addListener(
             const ownerPubkey = await resolveMainWalletAddress({
               allowInteractiveConnect: true,
               venue: "jupiter",
-              title: `Jupiter 5m ${msg.isUp ? "UP" : "DOWN"} · ${msg.symbol}`,
-              summary: "Connect your Solana wallet to place this Jupiter 5-minute prediction.",
+              title: `Jupiter Predict · ${displayDirection}`,
+              summary: "Connect your Solana wallet to place this Jupiter prediction.",
             });
 
-            const built = await buildJupiter5mOrder({
+            const built = await buildJupiterOrder({
               ownerPubkey: ownerPubkey || undefined,
               marketId: msg.marketId,
+              isYes: orderIsYes,
               depositUsd: msg.depositUsd,
               apiKey: prefs.jupiterApiKey,
             });
@@ -2662,7 +2684,7 @@ chrome.runtime.onMessage.addListener(
                   route: "option1_wallet",
                   routeReason: decision.reason,
                   message:
-                    "Connect Phantom, Solflare, or Backpack (or top up your PiP Quick Wallet) to place this Jupiter 5m bet.",
+                    "Connect Phantom, Solflare, or Backpack (or top up your PiP Quick Wallet) to place this Jupiter prediction.",
                   jupiterUrl: msg.jupiterUrl,
                 },
               });
@@ -2689,8 +2711,8 @@ chrome.runtime.onMessage.addListener(
             const signOutcome = await requestWalletViaOption1({
               mode: "sign_tx",
               venue: "jupiter",
-              title: `Jupiter 5m ${msg.isUp ? "UP" : "DOWN"} · ${msg.symbol}`,
-              summary: `Stake $${msg.depositUsd.toFixed(2)} USDC on ${msg.symbol} 5m ${msg.isUp ? "UP" : "DOWN"} · Est. payout $${built.quote.payoutUsd.toFixed(2)}.`,
+              title: `Jupiter Predict · ${displayDirection}`,
+              summary: `Stake $${msg.depositUsd.toFixed(2)} USDC on ${displayDirection} · Est. payout $${built.quote.payoutUsd.toFixed(2)}.`,
               transactionBase64: built.transactionBase64,
               sendDirectly,
               expectedWallet: ownerPubkey,
@@ -2717,12 +2739,14 @@ chrome.runtime.onMessage.addListener(
               );
             }
 
-            await broadcastTradeCalloutIfInRoom({
-              action: "opened",
-              isLong: msg.isUp,
-              price: built.quote.avgPriceUsd,
-              marketSymbol: `${msg.symbol} 5m`,
-            });
+            if (isFiveMinCallout) {
+              await broadcastTradeCalloutIfInRoom({
+                action: "opened",
+                isLong: msg.isUp,
+                price: built.quote.avgPriceUsd,
+                marketSymbol: `${msg.symbol} 5m`,
+              });
+            }
 
             sendResponse({
               ok: true,
@@ -2733,8 +2757,8 @@ chrome.runtime.onMessage.addListener(
                 route: "option1_wallet",
                 routeReason: decision.reason,
                 message: signature
-                  ? `Signed & placed Jupiter 5m ${msg.isUp ? "UP" : "DOWN"} via Wallet Signer!`
-                  : `Jupiter 5m ${msg.isUp ? "UP" : "DOWN"} order sent.`,
+                  ? `Signed & placed Jupiter ${displayDirection} via Wallet Signer!`
+                  : `Jupiter ${displayDirection} order sent.`,
                 jupiterUrl: msg.jupiterUrl,
               },
             });

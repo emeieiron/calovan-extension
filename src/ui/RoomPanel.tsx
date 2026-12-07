@@ -1,8 +1,11 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
+  ArrowDownRight,
+  ArrowUpRight,
   Check,
   ChevronDown,
   ChevronUp,
+  Clock,
   Copy,
   Crosshair,
   Link2,
@@ -17,6 +20,7 @@ import {
   TrendingUp,
   UserMinus,
   VolumeX,
+  Zap,
 } from "lucide-react";
 import type { TvQuickToolAction } from "../content/tradingViewBridge";
 import type { OrderPrefillRequest, UiToBackgroundMessage } from "../shared/extensionMessages";
@@ -26,13 +30,15 @@ import {
   formatVenueLabel,
   roomParticipantDisplayLabel,
 } from "../shared/identicon";
+import { buildRoom5mTally } from "../shared/room5mSocial";
 import { formatRoomInviteUrl, parseRoomInvite } from "../shared/roomInvite";
-import { computePositionRoePercent } from "../shared/roomReducer";
+import { computePositionRoePercent, normalizeBaseSymbol } from "../shared/roomReducer";
 import {
   ROOM_REACTIONS,
   type ExtensionStateSnapshot,
   type SyncedChartDrawing,
 } from "../shared/roomTypes";
+import type { Jupiter5mRound } from "../venues/jupiter/jupiterPredictionApi";
 import { AssetIcon } from "./AssetIcon";
 import { GlassSwitch } from "./liquidGlass/components";
 import { RoomAvatar, RoomAvatarStack } from "./RoomAvatar";
@@ -43,11 +49,18 @@ export interface RoomMirrorRequest {
   leverage?: number;
 }
 
+export interface RoomPredictRequest {
+  symbol: string;
+  isUp: boolean;
+}
+
 interface RoomPanelProps {
   snapshot: ExtensionStateSnapshot;
   currentMarketSymbol: string;
+  jupiterRounds?: Jupiter5mRound[];
   onSendMessage: (msg: UiToBackgroundMessage) => Promise<void> | void;
   onMirrorIntent?: (req: RoomMirrorRequest) => void;
+  onOpenPredict?: (req: RoomPredictRequest) => void;
   onPinRoomFollow?: () => void;
   pipOpen?: boolean;
   onApplySetup?: (prefill: OrderPrefillRequest) => void;
@@ -66,8 +79,10 @@ interface RoomPanelProps {
 export const RoomPanel: React.FC<RoomPanelProps> = ({
   snapshot,
   currentMarketSymbol,
+  jupiterRounds = [],
   onSendMessage,
   onMirrorIntent,
+  onOpenPredict,
   onPinRoomFollow,
   pipOpen = false,
   onApplySetup,
@@ -81,11 +96,29 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
   const [copiedMode, setCopiedMode] = useState<"url" | "code" | null>(null);
   const [closingMode, setClosingMode] = useState<"leave" | "end" | null>(null);
   const [rosterOpen, setRosterOpen] = useState(false);
+  const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
 
   useEffect(() => {
     setClosingMode(null);
     setRosterOpen(false);
   }, [room?.roomId]);
+
+  const activeRoom5mRound = useMemo(() => {
+    if (!room || jupiterRounds.length === 0) return null;
+    const target = normalizeBaseSymbol(room.marketSymbol);
+    return jupiterRounds.find((r) => normalizeBaseSymbol(r.symbol) === target) ?? null;
+  }, [room, jupiterRounds]);
+
+  useEffect(() => {
+    if (!activeRoom5mRound) return;
+    const id = window.setInterval(() => setNowSec(Math.floor(Date.now() / 1000)), 1_000);
+    return () => window.clearInterval(id);
+  }, [activeRoom5mRound]);
+
+  const room5mTally = useMemo(
+    () => buildRoom5mTally(room?.tradeCallouts ?? [], activeRoom5mRound),
+    [room?.tradeCallouts, activeRoom5mRound],
+  );
 
   const parsedInvite = useMemo(() => parseRoomInvite(inviteInput), [inviteInput]);
   const marketLabel = currentMarketSymbol || room?.marketSymbol || "SOL";
@@ -390,6 +423,143 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
           <span>{room.marketSymbol} on Phoenix</span>
         </button>
       )}
+
+      {/* Social 5-Minute Prediction Round (subtle, auto-hidden when asset has no 5m round) */}
+      {activeRoom5mRound && onOpenPredict && (() => {
+        const rem = Math.max(0, activeRoom5mRound.closeTimeSec - nowSec);
+        const mins = String(Math.floor(rem / 60)).padStart(2, "0");
+        const secs = String(rem % 60).padStart(2, "0");
+        const upCents = Math.round(activeRoom5mRound.upPriceUsd * 100);
+        const dnCents = Math.round(activeRoom5mRound.downPriceUsd * 100);
+        const latest = room5mTally.latestPick;
+        const latestOwner = latest
+          ? room.participants.find((p) => p.id === latest.participantId)
+          : undefined;
+        const hasPicks = room5mTally.picks.length > 0;
+
+        return (
+          <div
+            className="cal-lg-card"
+            style={{
+              padding: "10px 12px",
+              display: "flex",
+              flexDirection: "column",
+              gap: 8,
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+              <span
+                style={{
+                  fontSize: 10,
+                  fontWeight: 700,
+                  letterSpacing: "0.06em",
+                  color: "#64D9E7",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 4,
+                }}
+              >
+                <Zap size={10} />
+                5M ROUND · {activeRoom5mRound.symbol}
+              </span>
+              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                {hasPicks && (
+                  <span className="cal-tabular" style={{ fontSize: 10, fontWeight: 700, color: "#A5AEBB" }}>
+                    <span style={{ color: "#C4F564" }}>{room5mTally.upCount} UP</span>
+                    {" · "}
+                    <span style={{ color: "#FF766B" }}>{room5mTally.downCount} DN</span>
+                  </span>
+                )}
+                <span
+                  className="cal-tabular"
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 3,
+                    fontSize: 10,
+                    fontWeight: 700,
+                    color: rem <= 45 ? "#FF766B" : "#64D9E7",
+                  }}
+                >
+                  <Clock size={10} />
+                  {mins}:{secs}
+                </span>
+              </div>
+            </div>
+
+            {latest ? (
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0, fontSize: 11 }}>
+                  <RoomAvatar seed={latest.avatarSeed} size={20} />
+                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "#D6DCE6" }}>
+                    <strong>{roomParticipantDisplayLabel(latestOwner, latest.participantId)}</strong>{" "}
+                    <strong style={{ color: latest.isUp ? "#C4F564" : "#FF766B" }}>
+                      {latest.isUp ? "UP" : "DOWN"}
+                    </strong>
+                    {latest.entryOddsUsd ? ` @ ${Math.round(latest.entryOddsUsd * 100)}¢` : ""}
+                  </span>
+                </div>
+                <div style={{ display: "flex", gap: 5, flexShrink: 0 }}>
+                  <button
+                    type="button"
+                    className={`cal-lg-chip ${latest.isUp ? "cal-lg-chip--lime" : ""}`}
+                    style={{
+                      height: 25,
+                      padding: "0 9px",
+                      fontSize: 10,
+                      ...(!latest.isUp
+                        ? { color: "#FF766B", borderColor: "rgba(255,118,107,0.4)" }
+                        : {}),
+                    }}
+                    onClick={() =>
+                      onOpenPredict({ symbol: activeRoom5mRound.symbol, isUp: latest.isUp })
+                    }
+                  >
+                    Tail
+                  </button>
+                  <button
+                    type="button"
+                    className="cal-lg-chip"
+                    style={{ height: 25, padding: "0 9px", fontSize: 10, color: "#A5AEBB" }}
+                    onClick={() =>
+                      onOpenPredict({ symbol: activeRoom5mRound.symbol, isUp: !latest.isUp })
+                    }
+                  >
+                    Fade
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+                <button
+                  type="button"
+                  className="cal-lg-chip cal-lg-chip--lime cal-tabular"
+                  style={{ height: 30, fontSize: 11 }}
+                  onClick={() => onOpenPredict({ symbol: activeRoom5mRound.symbol, isUp: true })}
+                >
+                  <ArrowUpRight size={13} />
+                  <span>UP {upCents > 0 ? `${upCents}¢` : ""}</span>
+                </button>
+                <button
+                  type="button"
+                  className="cal-lg-chip cal-tabular"
+                  style={{
+                    height: 30,
+                    fontSize: 11,
+                    color: "#FF766B",
+                    borderColor: "rgba(255,118,107,0.36)",
+                    background: "rgba(255,118,107,0.09)",
+                  }}
+                  onClick={() => onOpenPredict({ symbol: activeRoom5mRound.symbol, isUp: false })}
+                >
+                  <ArrowDownRight size={13} />
+                  <span>DOWN {dnCents > 0 ? `${dnCents}¢` : ""}</span>
+                </button>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* 2. Shared Setups -> 1-Tap Mirror via Intent */}
       {setups.length > 0 && (
