@@ -15,6 +15,7 @@
     "@cloudflare/realtimekit": "^2.2.0",
     "@ellipsis-labs/rise": "^0.13.0",
     "@solana/kit": "^8.6.0",
+    "klinecharts": "^10.1.1",
     "lucide-react": "^0.511.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"

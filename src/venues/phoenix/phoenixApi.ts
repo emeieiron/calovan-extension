@@ -69,7 +69,11 @@ export function toPhoenixTimeframe(timeframe: ChartTimeframe): string {
   }
 }
 
-export function phoenixTicksToUsd(ticks: number, tickSize: number, baseLotsDecimals: number): number {
+export function phoenixTicksToUsd(
+  ticks: number,
+  tickSize: number,
+  baseLotsDecimals: number,
+): number {
   if (!Number.isFinite(ticks) || !Number.isFinite(tickSize) || tickSize <= 0) return 0;
   // Phoenix quote precision is 1e6; base lot precision is 10^baseLotsDecimals
   const quotePerBaseLot = ticks * tickSize;
@@ -112,10 +116,8 @@ export async function fetchPhoenixMarkets(
   for (const m of data.markets ?? []) {
     if (!m.symbol) continue;
     const maxLev =
-      (m.leverageTiers ?? []).reduce(
-        (acc, t) => Math.max(acc, Number(t.maxLeverage ?? 0)),
-        0,
-      ) || 20;
+      (m.leverageTiers ?? []).reduce((acc, t) => Math.max(acc, Number(t.maxLeverage ?? 0)), 0) ||
+      20;
     map.set(m.symbol.toUpperCase(), {
       symbol: m.symbol,
       displayName: m.displayName ?? undefined,
@@ -132,15 +134,29 @@ export async function fetchPhoenixMarkets(
   return map;
 }
 
+export function inferPhoenixPricePrecision(price: number): number {
+  if (!Number.isFinite(price) || price <= 0) return 2;
+  if (price >= 10_000) return 1;
+  if (price >= 100) return 2;
+  if (price >= 1) return 3;
+  if (price >= 0.01) return 4;
+  return 6;
+}
+
 export async function fetchPhoenixCandles(
   symbol: string,
   timeframe: ChartTimeframe,
   limit = 160,
+  options: { toMs?: number; includePartial?: boolean } = {},
 ): Promise<PhoenixCandle[]> {
   const tf = toPhoenixTimeframe(timeframe);
   const step = TIMEFRAME_MS[timeframe] ?? 300_000;
-  const toMs = Date.now();
-  const fromMs = toMs - step * limit;
+  const toMs =
+    typeof options.toMs === "number" && Number.isFinite(options.toMs) && options.toMs > 0
+      ? Math.floor(options.toMs)
+      : Date.now();
+  const fromMs = Math.max(0, toMs - step * limit);
+  const includePartial = options.includePartial ?? options.toMs === undefined;
   const cleanSymbol = normalizeBaseSymbol(symbol) || symbol.trim().toUpperCase();
 
   const url = new URL(`${PHOENIX_API_BASE}/v1/candles_v2/${encodeURIComponent(cleanSymbol)}`);
@@ -148,7 +164,7 @@ export async function fetchPhoenixCandles(
   url.searchParams.set("from", String(fromMs));
   url.searchParams.set("to", String(toMs));
   url.searchParams.set("limit", String(limit));
-  url.searchParams.set("includePartial", "true");
+  url.searchParams.set("includePartial", includePartial ? "true" : "false");
 
   const res = await fetch(url.toString(), { headers: { Accept: "application/json" } });
   if (!res.ok) {
@@ -164,17 +180,21 @@ export async function fetchPhoenixCandles(
       volume?: number | null;
     }>;
   };
-  return (data.bars ?? [])
-    .map((b) => ({
-      openTimeMs: b.time < 1_000_000_000_000 ? b.time * 1000 : b.time,
+  const deduped = new Map<number, PhoenixCandle>();
+  for (const b of data.bars ?? []) {
+    const openTimeMs = b.time < 1_000_000_000_000 ? b.time * 1000 : b.time;
+    const close = Number(b.close);
+    if (!Number.isFinite(openTimeMs) || !Number.isFinite(close) || close <= 0) continue;
+    deduped.set(openTimeMs, {
+      openTimeMs,
       open: Number(b.open),
       high: Number(b.high),
       low: Number(b.low),
-      close: Number(b.close),
+      close,
       volume: Number(b.volume ?? 0),
-    }))
-    .filter((c) => Number.isFinite(c.close) && c.close > 0)
-    .sort((a, b) => a.openTimeMs - b.openTimeMs);
+    });
+  }
+  return Array.from(deduped.values()).sort((a, b) => a.openTimeMs - b.openTimeMs);
 }
 
 interface RawPhoenixTokenAmount {
@@ -223,8 +243,7 @@ export interface PhoenixCollateralSummary {
 export function extractPhoenixFreeCollateral(
   subaccounts: RawPhoenixSubaccountSnapshot[],
 ): PhoenixCollateralSummary {
-  const primary =
-    subaccounts.find((s) => (s.subaccountIndex ?? 0) === 0) ?? subaccounts[0];
+  const primary = subaccounts.find((s) => (s.subaccountIndex ?? 0) === 0) ?? subaccounts[0];
   if (!primary) {
     return { freeCollateralUsd: null, effectiveCollateralUsd: null };
   }
@@ -236,9 +255,7 @@ export function extractPhoenixFreeCollateral(
       : primary.collateralBalance
         ? tokenAmountToNumber(primary.collateralBalance)
         : NaN;
-  const initialMargin = margin?.initialMargin
-    ? tokenAmountToNumber(margin.initialMargin)
-    : 0;
+  const initialMargin = margin?.initialMargin ? tokenAmountToNumber(margin.initialMargin) : 0;
   if (!Number.isFinite(effective)) {
     return { freeCollateralUsd: null, effectiveCollateralUsd: null };
   }
@@ -256,9 +273,7 @@ export async function fetchPhoenixTraderCollateral(
   if (!cleanAuth || !isValidSolanaAddress(cleanAuth)) {
     return { freeCollateralUsd: null, effectiveCollateralUsd: null };
   }
-  const url = new URL(
-    `${PHOENIX_API_BASE}/v1/trader/state/${encodeURIComponent(cleanAuth)}`,
-  );
+  const url = new URL(`${PHOENIX_API_BASE}/v1/trader/state/${encodeURIComponent(cleanAuth)}`);
   url.searchParams.set("traderPdaIndex", "0");
 
   const res = await fetch(url.toString(), { headers: { Accept: "application/json" } });
@@ -311,13 +326,14 @@ export function mapPhoenixSubaccountsToPositions(
       const posIm = tokenAmountToNumber(marginInfo?.positionInitialMargin);
       const maxLev = meta?.maxLeverage ?? 20;
       const leverage =
-        posVal > 0 && posIm > 0
-          ? Math.max(1, Math.min(maxLev, Math.round(posVal / posIm)))
-          : 1;
+        posVal > 0 && posIm > 0 ? Math.max(1, Math.min(maxLev, Math.round(posVal / posIm))) : 1;
       const liq = tokenAmountToNumber(marginInfo?.liquidationPrice);
       const isLong = lots > 0;
       const mark = markPrices[symbol] ?? 0;
-      const roePercent = computePositionRoePercent({ isLong, entryPrice: entryUsd, leverage }, mark);
+      const roePercent = computePositionRoePercent(
+        { isLong, entryPrice: entryUsd, leverage },
+        mark,
+      );
 
       result.set(symbol, {
         symbol,
@@ -341,9 +357,7 @@ export async function fetchPhoenixTraderPositions(
 ): Promise<Map<string, PhoenixPositionInfo>> {
   const cleanAuth = authority.trim();
   if (!cleanAuth) return new Map();
-  const url = new URL(
-    `${PHOENIX_API_BASE}/v1/trader/state/${encodeURIComponent(cleanAuth)}`,
-  );
+  const url = new URL(`${PHOENIX_API_BASE}/v1/trader/state/${encodeURIComponent(cleanAuth)}`);
   url.searchParams.set("traderPdaIndex", "0");
 
   const res = await fetch(url.toString(), { headers: { Accept: "application/json" } });

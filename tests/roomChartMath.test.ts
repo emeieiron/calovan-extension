@@ -1,10 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildRoomChartGeometry,
   createSyncedDrawingFromGesture,
   hitTestSyncedDrawing,
+  moveSyncedDrawing,
 } from "../src/shared/roomChartMath";
 import type { PhoenixCandle } from "../src/shared/roomTypes";
+import {
+  mergeKLineBars,
+  resolveChartPricePrecision,
+  toKLinePeriod,
+} from "../src/ui/KLineCandlestickCanvas";
+import { fetchPhoenixCandles } from "../src/venues/phoenix/phoenixApi";
 
 function makeCandles(count = 20, startMs = 1_796_600_000_000, stepMs = 300_000): PhoenixCandle[] {
   return Array.from({ length: count }, (_, i) => {
@@ -168,5 +175,151 @@ describe("roomChartMath", () => {
     const hitY = geom.priceToY(61.0);
     expect(hitTestSyncedDrawing([level], geom, 140, hitY + 3)?.id).toBe("hit-lvl");
     expect(hitTestSyncedDrawing([level], geom, 140, hitY + 32)).toBeNull();
+  });
+
+  it("moves and resizes synced drawings cleanly while bumping revision on commit", () => {
+    const t1 = 1_796_600_000_000;
+    const t2 = t1 + 1_800_000;
+    const level = createSyncedDrawingFromGesture({
+      tool: "LEVEL",
+      start: { timeMs: t1, price: 60.0 },
+      end: { timeMs: t1, price: 60.0 },
+      stepMs: 300_000,
+      authorId: "p1",
+      id: "lvl-move",
+      nowMs: 100,
+    })!;
+    const movedLevel = moveSyncedDrawing({
+      origin: level,
+      handle: "body",
+      anchor: { timeMs: t1, price: 60.0 },
+      current: { timeMs: t1 + 600_000, price: 61.25 },
+      nowMs: 200,
+      bumpRevision: true,
+    });
+    expect(movedLevel).toMatchObject({ type: "horizontal_level", price: 61.25, revision: 2 });
+
+    const trend = createSyncedDrawingFromGesture({
+      tool: "TREND_LINE",
+      start: { timeMs: t1, price: 59.0 },
+      end: { timeMs: t2, price: 62.0 },
+      stepMs: 300_000,
+      authorId: "p1",
+      id: "tr-move",
+      nowMs: 100,
+    })!;
+    const resizedEnd = moveSyncedDrawing({
+      origin: trend,
+      handle: "end",
+      anchor: { timeMs: t2, price: 62.0 },
+      current: { timeMs: t2 + 300_000, price: 63.5 },
+      nowMs: 200,
+      bumpRevision: true,
+    });
+    expect(resizedEnd).toMatchObject({
+      type: "trend_line",
+      startTimeMs: t1,
+      startPrice: 59.0,
+      endTimeMs: t2 + 300_000,
+      endPrice: 63.5,
+      revision: 2,
+    });
+
+    const setup = createSyncedDrawingFromGesture({
+      tool: "POSITION_SETUP",
+      start: { timeMs: t1, price: 60.0 },
+      end: { timeMs: t2, price: 64.0 },
+      stepMs: 300_000,
+      authorId: "p1",
+      id: "pos-move",
+      nowMs: 100,
+    })!;
+    const movedTarget = moveSyncedDrawing({
+      origin: setup,
+      handle: "target",
+      anchor: { timeMs: t1, price: 64.0 },
+      current: { timeMs: t1, price: 66.0 },
+      nowMs: 200,
+      bumpRevision: true,
+    });
+    expect(movedTarget).toMatchObject({
+      type: "position_setup",
+      entryPrice: 60.0,
+      targetPrice: 66.0,
+      stopPrice: 58.0,
+      revision: 2,
+    });
+  });
+});
+
+describe("KLineChart integration helpers & historical pagination", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("maps ChartTimeframe to KLineChart Period and resolves sensible price precisions", () => {
+    expect(toKLinePeriod("ONE_MINUTE")).toEqual({ type: "minute", span: 1 });
+    expect(toKLinePeriod("FIVE_MINUTES")).toEqual({ type: "minute", span: 5 });
+    expect(toKLinePeriod("FIFTEEN_MINUTES")).toEqual({ type: "minute", span: 15 });
+    expect(toKLinePeriod("ONE_HOUR")).toEqual({ type: "hour", span: 1 });
+    expect(toKLinePeriod("FOUR_HOURS")).toEqual({ type: "hour", span: 4 });
+    expect(toKLinePeriod("ONE_DAY")).toEqual({ type: "day", span: 1 });
+
+    expect(resolveChartPricePrecision("BTC", 94210)).toBe(1);
+    expect(resolveChartPricePrecision("SOL", 59.81)).toBe(3);
+    expect(resolveChartPricePrecision("DOGE", 0.142)).toBe(4);
+    expect(resolveChartPricePrecision("BTC", 0)).toBe(1);
+  });
+
+  it("merges and deduplicates Phoenix candles into ascending KLineData bars", () => {
+    const older = makeCandles(5, 1_796_600_000_000, 300_000);
+    const newer = makeCandles(5, 1_796_600_900_000, 300_000); // overlaps 2 bars
+    const merged = mergeKLineBars(older, newer);
+    expect(merged).toHaveLength(8);
+    for (let i = 1; i < merged.length; i++) {
+      expect(merged[i].timestamp).toBeGreaterThan(merged[i - 1].timestamp);
+    }
+  });
+
+  it("queries Phoenix /v1/candles_v2 with historical toMs cursor and includePartial=false for scrollback", async () => {
+    const targetToMs = 1_796_640_000_000;
+    const spy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          bars: [
+            { time: targetToMs - 600_000, open: 61, high: 62, low: 60.5, close: 61.5, volume: 12 },
+            {
+              time: targetToMs - 300_000,
+              open: 61.5,
+              high: 62.2,
+              low: 61.1,
+              close: 62,
+              volume: 18,
+            },
+            // Duplicate timestamp should be deduplicated
+            {
+              time: targetToMs - 300_000,
+              open: 61.5,
+              high: 62.2,
+              low: 61.1,
+              close: 62.1,
+              volume: 19,
+            },
+          ],
+        }),
+        { status: 200 },
+      ),
+    );
+
+    const bars = await fetchPhoenixCandles("SOL", "FIVE_MINUTES", 200, { toMs: targetToMs });
+    expect(bars).toHaveLength(2);
+    expect(bars[0].openTimeMs).toBe(targetToMs - 600_000);
+    expect(bars[1].close).toBe(62.1);
+
+    const calledUrl = new URL(String(spy.mock.calls[0][0]));
+    expect(calledUrl.pathname).toBe("/v1/candles_v2/SOL");
+    expect(calledUrl.searchParams.get("to")).toBe(String(targetToMs));
+    expect(calledUrl.searchParams.get("from")).toBe(String(targetToMs - 300_000 * 200));
+    expect(calledUrl.searchParams.get("includePartial")).toBe("false");
   });
 });

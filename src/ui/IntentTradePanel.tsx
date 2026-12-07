@@ -7,12 +7,12 @@ import {
   ExternalLink,
   XCircle,
 } from "lucide-react";
-import { resolvePhoenixExecutionRoute } from "../background/hybridExecutionPolicy";
+import {
+  resolveEffectivePhoenixOwner,
+  resolvePhoenixExecutionRoute,
+} from "../background/hybridExecutionPolicy";
 import { lookupAssetMetadata, useAssetCatalog } from "../shared/assetCatalog";
-import type {
-  BackgroundResponse,
-  UiToBackgroundMessage,
-} from "../shared/extensionMessages";
+import type { BackgroundResponse, UiToBackgroundMessage } from "../shared/extensionMessages";
 import { formatPrice } from "../shared/identicon";
 import {
   computeAmountShortcuts,
@@ -25,11 +25,7 @@ import {
 } from "../shared/intentTradeMath";
 import { normalizeBaseSymbol } from "../shared/roomReducer";
 import type { PipWalletStatusSnapshot } from "../shared/roomTypes";
-import {
-  readStoredUsd,
-  saveStoredUsd,
-  STORAGE_PERPS_AMOUNT_KEY,
-} from "../shared/storageKeys";
+import { readStoredUsd, saveStoredUsd, STORAGE_PERPS_AMOUNT_KEY } from "../shared/storageKeys";
 import {
   DEFAULT_PERP_VENUE_ID,
   PERP_VENUES,
@@ -168,8 +164,13 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
     }
   }, [mirrorSeed, maxLeverage, symbol, onSelectSymbol]);
 
+  const effectivePhoenixOwner = useMemo(
+    () => resolveEffectivePhoenixOwner(pipWallet, walletAddress),
+    [pipWallet, walletAddress],
+  );
+
   const loadPhoenixCollateral = useCallback(async () => {
-    if (!walletAddress.trim()) {
+    if (!effectivePhoenixOwner) {
       setFreeCollateralUsd(null);
       return;
     }
@@ -181,7 +182,7 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
         setFreeCollateralUsd(res.phoenixCollateral.freeCollateralUsd);
       }
     } catch {}
-  }, [walletAddress, onSendMessage]);
+  }, [effectivePhoenixOwner, onSendMessage]);
 
   useEffect(() => {
     void loadPhoenixCollateral();
@@ -276,11 +277,19 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
     }
   };
 
+  const hasMainWallet = Boolean(walletAddress.trim());
+  const isStandaloneLocked =
+    !hasMainWallet &&
+    pipWallet.configured &&
+    !pipWallet.unlocked &&
+    pipWallet.phoenixKeySelfTraderExists === true;
+  const canSignPerp = hasMainWallet || isOneClick;
+
   const knownFreeMargin = useMemo(() => {
     if (freeCollateralUsd !== null) return freeCollateralUsd;
-    if (walletAddress.trim() && pipWallet.phoenixTraderExists === false) return 0;
+    if (hasMainWallet && pipWallet.phoenixTraderExists === false) return 0;
     return null;
-  }, [freeCollateralUsd, walletAddress, pipWallet.phoenixTraderExists]);
+  }, [freeCollateralUsd, hasMainWallet, pipWallet.phoenixTraderExists]);
 
   const insufficientFunds = useMemo(
     () => validAmountUsd && hasInsufficientFunds(parsedAmountUsd, knownFreeMargin),
@@ -299,7 +308,7 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
   }, [validAmountUsd, markPrice, computedSize]);
 
   const executePerpOrder = async () => {
-    if (submitting || validationError || !computedSize) return;
+    if (!canSignPerp || submitting || validationError || !computedSize) return;
     if (insufficientFunds) {
       setAttemptedInsufficient(true);
       return;
@@ -398,7 +407,9 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
           </div>
         )}
         {receipt.routeLabel && (
-          <div style={{ fontSize: 11, color: "#64D9E7", fontWeight: 600 }}>{receipt.routeLabel}</div>
+          <div style={{ fontSize: 11, color: "#64D9E7", fontWeight: 600 }}>
+            {receipt.routeLabel}
+          </div>
         )}
         {receipt.signature && (
           <a
@@ -435,7 +446,11 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
 
   const sideColor = isLong ? "#C4F564" : "#FF766B";
   const notionalLabel = computedSize ? formatCompactNotional(computedSize.notionalUsd) : "";
-  const slideLabel = `Slide to ${isLong ? "Long" : "Short"} ${symbol}${notionalLabel ? ` · ${notionalLabel}` : ""}`;
+  const slideLabel = canSignPerp
+    ? `Slide to ${isLong ? "Long" : "Short"} ${symbol}${notionalLabel ? ` · ${notionalLabel}` : ""}`
+    : isStandaloneLocked
+      ? "Unlock Passkey to trade"
+      : "Connect wallet to trade";
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12, position: "relative" }}>
@@ -901,12 +916,19 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
         </div>
       )}
 
-      {/* 2. Liquid Glass Slide-to-Confirm (disabled when funds are known to be insufficient) */}
+      {/* 2. Liquid Glass Slide-to-Confirm (disabled when wallet is disconnected or funds are insufficient) */}
       <SlideToConfirm
         label={slideLabel}
         tint={sideColor}
         onTint={isLong ? "#070A06" : "#FFFFFF"}
-        enabled={!validationError && markPrice > 0 && Boolean(computedSize) && !insufficientFunds && !submitting}
+        enabled={
+          canSignPerp &&
+          !validationError &&
+          markPrice > 0 &&
+          Boolean(computedSize) &&
+          !insufficientFunds &&
+          !submitting
+        }
         working={submitting}
         onConfirm={() => void executePerpOrder()}
         onDisabledAttempt={() => {

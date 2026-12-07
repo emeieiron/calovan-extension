@@ -88,6 +88,7 @@ import {
   checkPhoenixAuthorizationReadiness,
   DEFAULT_SESSION_TOPUP_SOL_GAS,
   MIN_OPTION2_SOL_GAS,
+  resolveEffectivePhoenixOwner,
   resolveJupiterExecutionRoute,
   resolvePhoenixExecutionRoute,
 } from "./hybridExecutionPolicy";
@@ -1007,6 +1008,10 @@ async function refreshPipWalletStatus(queryRpc = true): Promise<PipWalletStatusS
     mainWallet && currentSession.pipWallet.phoenixOwnerWallet === mainWallet
       ? currentSession.pipWallet.phoenixTraderExists
       : null;
+  let phoenixKeySelfTraderExists =
+    publicKey && currentSession.pipWallet.publicKey === publicKey
+      ? (currentSession.pipWallet.phoenixKeySelfTraderExists ?? null)
+      : null;
   let phoenixPositionAuthority =
     mainWallet && currentSession.pipWallet.phoenixOwnerWallet === mainWallet
       ? currentSession.pipWallet.phoenixPositionAuthority
@@ -1018,16 +1023,37 @@ async function refreshPipWalletStatus(queryRpc = true): Promise<PipWalletStatusS
   if (queryRpc) {
     const errors: string[] = [];
     if (publicKey) {
-      try {
-        const balances = await fetchSolAndUsdcBalances(publicKey);
-        solBalance = balances.solBalance;
-        usdcBalance = balances.usdcBalance;
-      } catch (err) {
-        errors.push(err instanceof Error ? err.message : "Could not load PiP wallet balances.");
+      if (!mainWallet) {
+        const [balOutcome, selfDelOutcome] = await Promise.allSettled([
+          fetchSolAndUsdcBalances(publicKey),
+          fetchPhoenixOnChainDelegation(publicKey, publicKey),
+        ]);
+        if (balOutcome.status === "fulfilled") {
+          solBalance = balOutcome.value.solBalance;
+          usdcBalance = balOutcome.value.usdcBalance;
+        } else {
+          errors.push(
+            balOutcome.reason instanceof Error
+              ? balOutcome.reason.message
+              : "Could not load PiP wallet balances.",
+          );
+        }
+        if (selfDelOutcome.status === "fulfilled") {
+          phoenixKeySelfTraderExists = selfDelOutcome.value.traderAccountExists;
+        }
+      } else {
+        try {
+          const balances = await fetchSolAndUsdcBalances(publicKey);
+          solBalance = balances.solBalance;
+          usdcBalance = balances.usdcBalance;
+        } catch (err) {
+          errors.push(err instanceof Error ? err.message : "Could not load PiP wallet balances.");
+        }
       }
     } else {
       solBalance = null;
       usdcBalance = null;
+      phoenixKeySelfTraderExists = null;
     }
 
     if (mainWallet) {
@@ -1039,6 +1065,9 @@ async function refreshPipWalletStatus(queryRpc = true): Promise<PipWalletStatusS
         phoenixTraderExists = delOutcome.value.traderAccountExists;
         phoenixPositionAuthority = delOutcome.value.currentPositionAuthority;
         phoenixDelegated = delOutcome.value.isDelegatedToExpectedKey;
+        if (publicKey && mainWallet === publicKey) {
+          phoenixKeySelfTraderExists = phoenixTraderExists;
+        }
       } else {
         errors.push(
           delOutcome.reason instanceof Error
@@ -1074,6 +1103,7 @@ async function refreshPipWalletStatus(queryRpc = true): Promise<PipWalletStatusS
     mainWalletUsdcBalance,
     phoenixOwnerWallet: mainWallet || null,
     phoenixTraderExists,
+    phoenixKeySelfTraderExists,
     phoenixPositionAuthority,
     phoenixDelegated,
     lastCheckedAtMs: queryRpc ? Date.now() : currentSession.pipWallet.lastCheckedAtMs,
@@ -2352,8 +2382,14 @@ chrome.runtime.onMessage.addListener(
           }
 
           case "PHOENIX_FETCH_COLLATERAL": {
-            const prefs = await getPreferences();
-            const phoenixCollateral = await fetchPhoenixTraderCollateral(prefs.walletAddress);
+            const [prefs, session] = await Promise.all([getPreferences(), getSessionState()]);
+            const effectiveOwner = resolveEffectivePhoenixOwner(
+              session.pipWallet,
+              prefs.walletAddress,
+            );
+            const phoenixCollateral = effectiveOwner
+              ? await fetchPhoenixTraderCollateral(effectiveOwner)
+              : undefined;
             sendResponse({ ok: true, phoenixCollateral });
             return;
           }
@@ -2674,6 +2710,63 @@ chrome.runtime.onMessage.addListener(
           }
 
           case "PHOENIX_EXECUTE_PIP_ORDER": {
+            // Standalone imported Phoenix trader key fast path (no Main Wallet required)
+            const [initPrefs, initSession] = await Promise.all([
+              getPreferences(),
+              getSessionState(),
+            ]);
+            if (
+              !initPrefs.walletAddress.trim() &&
+              initSession.pipWallet.configured &&
+              initSession.pipWallet.unlocked
+            ) {
+              const standaloneStale =
+                initSession.pipWallet.lastCheckedAtMs === null ||
+                Date.now() - initSession.pipWallet.lastCheckedAtMs > 20_000 ||
+                initSession.pipWallet.phoenixKeySelfTraderExists === null ||
+                initSession.pipWallet.phoenixKeySelfTraderExists === undefined;
+              const standaloneStatus = standaloneStale
+                ? await refreshPipWalletStatus(true)
+                : initSession.pipWallet;
+              const standaloneDecision = resolvePhoenixExecutionRoute(standaloneStatus, "");
+
+              if (standaloneDecision.route === "option2_local") {
+                const unlocked = await readUnlockedVaultSeed();
+                if (unlocked) {
+                  const built = await buildPhoenixPerpOrderTransaction({
+                    ownerWallet: unlocked.publicKey,
+                    signerWallet: unlocked.publicKey,
+                    order: msg.order,
+                  });
+                  const signed = await signWireTransactionWithSeed(
+                    built.transactionBase64,
+                    unlocked.seed32,
+                  );
+                  const signature = await sendSignedWireTransaction(signed.signedTransactionBase64);
+
+                  await broadcastTradeCalloutIfInRoom({
+                    action: msg.order.orderType === "limit" ? "limit" : "opened",
+                    isLong: msg.order.isLong,
+                    price: msg.order.limitPriceUsd ?? msg.order.markPriceUsd ?? 0,
+                    marketSymbol: normalizeBaseSymbol(msg.order.symbol) || msg.order.symbol,
+                  });
+                  void refreshPipWalletStatus(true);
+
+                  sendResponse({
+                    ok: true,
+                    phoenixExecution: {
+                      status: "submitted",
+                      route: "option2_local",
+                      signature,
+                      routeReason: standaloneDecision.reason,
+                      message: `Executed 1-click via imported Phoenix key (${msg.order.isLong ? "LONG" : "SHORT"} ${msg.order.sizeBase} ${msg.order.symbol}).`,
+                    },
+                  });
+                  return;
+                }
+              }
+            }
+
             const ownerWallet = await resolveMainWalletAddress({
               allowInteractiveConnect: true,
               venue: "phoenix",

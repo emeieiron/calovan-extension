@@ -93,13 +93,29 @@ export function checkPhoenixAuthorizationReadiness(
 }
 
 /**
- * Decides whether a Phoenix Perps order from PiP executes via:
- * - Option 2 (`option2_local`): Instant <300ms local signing via the encrypted Phoenix delegated session key
+ * Resolves the effective Phoenix Trader PDA owner address:
+ * - Prefers the connected/linked Main Wallet when present.
+ * - Falls back to the imported local keypair when no Main Wallet is connected and the
+ *   imported keypair itself owns an initialized on-chain Phoenix Trader account.
+ */
+export function resolveEffectivePhoenixOwner(
+  status: PipWalletStatusSnapshot,
+  mainWallet: string,
+): string | null {
+  const owner = mainWallet.trim();
+  if (owner) return owner;
+  if (status.configured && status.publicKey && status.phoenixKeySelfTraderExists === true) {
+    return status.publicKey;
+  }
+  return null;
+}
+
+/**
+ * Decides whether a Phoenix order from PiP executes via:
+ * - Option 2 (`option2_local`): Instant <300ms local signing via either:
+ *   (a) an unlocked Phoenix delegated session key authorized on-chain for `mainWallet`, OR
+ *   (b) an unlocked standalone imported Phoenix trader keypair that owns its own Trader PDA.
  * - Option 1 (`option1_wallet`): Zero-custody companion wallet signer (Phantom/Solflare/Backpack)
- *
- * Strictly enforces the user's hybrid fallback rule:
- * if a delegated Phoenix key is NOT configured, unlocked, authorized on-chain for `mainWallet`,
- * and funded with minimal SOL gas, automatically defaults to Option 1.
  */
 export function resolvePhoenixExecutionRoute(
   status: PipWalletStatusSnapshot,
@@ -120,14 +136,6 @@ export function resolvePhoenixExecutionRoute(
     };
   }
 
-  if (!owner || status.phoenixOwnerWallet !== owner || !status.phoenixDelegated) {
-    return {
-      route: "option1_wallet",
-      reason:
-        "Phoenix delegated key is not authorized on-chain for your wallet — defaulting to Wallet Signer (Option 1).",
-    };
-  }
-
   if (status.solBalance !== null && status.solBalance < MIN_OPTION2_SOL_GAS) {
     return {
       route: "option1_wallet",
@@ -135,9 +143,43 @@ export function resolvePhoenixExecutionRoute(
     };
   }
 
+  if (owner) {
+    const isDelegatedOwner = status.phoenixOwnerWallet === owner && status.phoenixDelegated;
+    const isDirectSelfKey =
+      owner === status.publicKey &&
+      status.phoenixOwnerWallet === owner &&
+      status.phoenixTraderExists === true;
+
+    if (isDelegatedOwner) {
+      return {
+        route: "option2_local",
+        reason: "1-Click Phoenix delegated session key active (zero popups).",
+      };
+    }
+    if (isDirectSelfKey) {
+      return {
+        route: "option2_local",
+        reason: "1-Click Phoenix direct trader key active (zero popups).",
+      };
+    }
+    return {
+      route: "option1_wallet",
+      reason:
+        "Phoenix delegated key is not authorized on-chain for your wallet — defaulting to Wallet Signer (Option 1).",
+    };
+  }
+
+  if (status.phoenixKeySelfTraderExists === true) {
+    return {
+      route: "option2_local",
+      reason: "1-Click Phoenix standalone imported trader key active (zero popups).",
+    };
+  }
+
   return {
-    route: "option2_local",
-    reason: "1-Click Phoenix delegated session key active (zero popups).",
+    route: "option1_wallet",
+    reason:
+      "Connect or link your Phoenix owner wallet — imported key does not own a Phoenix trader account directly.",
   };
 }
 
@@ -394,6 +436,208 @@ export function checkJupiterOrderGasReadiness(
   return { ready: true, route: "option1_wallet", blocker: null };
 }
 
+export type PhoenixAccountBadgeState =
+  | "one_click_delegated"
+  | "one_click_standalone"
+  | "locked_ready"
+  | "needs_authorization"
+  | "needs_owner_link"
+  | "wallet_confirm"
+  | "needs_account";
+
+export interface PhoenixAccountStatusSummary {
+  state: PhoenixAccountBadgeState;
+  badge: string;
+  description: string;
+  canAuthorize: boolean;
+  canRevoke: boolean;
+  needsOwnerAddress: boolean;
+  isStandaloneKey: boolean;
+}
+
+/**
+ * Computes the Phoenix venue readiness summary displayed inside Settings -> Venues -> Phoenix.
+ */
+export function resolvePhoenixAccountStatus(
+  status: PipWalletStatusSnapshot,
+  mainWallet: string,
+): PhoenixAccountStatusSummary {
+  const owner = mainWallet.trim();
+  const sameOwner = Boolean(owner) && status.phoenixOwnerWallet === owner;
+  const solLow =
+    status.configured && status.solBalance !== null && status.solBalance < MIN_OPTION2_SOL_GAS;
+
+  // Imported key without a Main Wallet connected
+  if (!owner) {
+    if (status.configured && status.publicKey && status.phoenixKeySelfTraderExists === true) {
+      if (!status.unlocked) {
+        return {
+          state: "locked_ready",
+          badge: "Key locked",
+          description:
+            "Imported key owns a Phoenix trader account. Unlock with Passkey above for 1-Click trades.",
+          canAuthorize: false,
+          canRevoke: false,
+          needsOwnerAddress: false,
+          isStandaloneKey: true,
+        };
+      }
+      if (solLow) {
+        return {
+          state: "needs_account",
+          badge: "Low SOL gas",
+          description: `Add ≥ ${MIN_OPTION2_SOL_GAS} SOL to this key to pay Solana fees for Phoenix trades.`,
+          canAuthorize: false,
+          canRevoke: false,
+          needsOwnerAddress: false,
+          isStandaloneKey: true,
+        };
+      }
+      return {
+        state: "one_click_standalone",
+        badge: "1-Click · Direct",
+        description: "Signing directly with your imported Phoenix trader keypair (zero popups).",
+        canAuthorize: false,
+        canRevoke: false,
+        needsOwnerAddress: false,
+        isStandaloneKey: true,
+      };
+    }
+
+    return {
+      state: "needs_owner_link",
+      badge: "Link owner",
+      description:
+        "No Phoenix trader account found on this key directly. Connect your Main Wallet or paste a read-only owner address above if this is a delegated key.",
+      canAuthorize: false,
+      canRevoke: false,
+      needsOwnerAddress: true,
+      isStandaloneKey: false,
+    };
+  }
+
+  // Main Wallet connected and identical to imported keypair
+  if (status.configured && status.publicKey === owner) {
+    if (sameOwner && status.phoenixTraderExists === false) {
+      return {
+        state: "needs_account",
+        badge: "No account",
+        description:
+          "Deposit USDC on phoenix.trade first to initialize your on-chain Phoenix trader account.",
+        canAuthorize: false,
+        canRevoke: false,
+        needsOwnerAddress: false,
+        isStandaloneKey: true,
+      };
+    }
+    if (!status.unlocked) {
+      return {
+        state: "locked_ready",
+        badge: "Key locked",
+        description: "Unlock your Passkey key above for 1-Click Phoenix trades.",
+        canAuthorize: false,
+        canRevoke: false,
+        needsOwnerAddress: false,
+        isStandaloneKey: true,
+      };
+    }
+    if (solLow) {
+      return {
+        state: "needs_account",
+        badge: "Low SOL gas",
+        description: `Add ≥ ${MIN_OPTION2_SOL_GAS} SOL to this key for Solana network fees.`,
+        canAuthorize: false,
+        canRevoke: false,
+        needsOwnerAddress: false,
+        isStandaloneKey: true,
+      };
+    }
+    return {
+      state: "one_click_standalone",
+      badge: "1-Click · Direct",
+      description: "Signing directly with your imported Phoenix trader keypair (zero popups).",
+      canAuthorize: false,
+      canRevoke: false,
+      needsOwnerAddress: false,
+      isStandaloneKey: true,
+    };
+  }
+
+  // Main Wallet connected, no local session key yet
+  if (!status.configured) {
+    if (sameOwner && status.phoenixTraderExists === false) {
+      return {
+        state: "needs_account",
+        badge: "No account",
+        description:
+          "Deposit USDC on phoenix.trade first to initialize your Phoenix trader account.",
+        canAuthorize: false,
+        canRevoke: false,
+        needsOwnerAddress: false,
+        isStandaloneKey: false,
+      };
+    }
+    return {
+      state: "wallet_confirm",
+      badge: "Main Wallet",
+      description:
+        "Orders sign in your browser wallet. Create or import a 1-Click key above for zero-popup trade-only delegation.",
+      canAuthorize: false,
+      canRevoke: false,
+      needsOwnerAddress: false,
+      isStandaloneKey: false,
+    };
+  }
+
+  // Main Wallet connected + distinct 1-Click Session Key configured
+  if (sameOwner && status.phoenixDelegated) {
+    if (!status.unlocked) {
+      return {
+        state: "locked_ready",
+        badge: "Delegated · Locked",
+        description:
+          "Trade-only permission is active on-chain. Unlock your Passkey key above for 1-Click trades.",
+        canAuthorize: false,
+        canRevoke: true,
+        needsOwnerAddress: false,
+        isStandaloneKey: false,
+      };
+    }
+    if (solLow) {
+      return {
+        state: "needs_account",
+        badge: "Low SOL gas",
+        description: `Delegated on-chain, but your 1-Click key needs ≥ ${MIN_OPTION2_SOL_GAS} SOL for Solana fees.`,
+        canAuthorize: false,
+        canRevoke: true,
+        needsOwnerAddress: false,
+        isStandaloneKey: false,
+      };
+    }
+    return {
+      state: "one_click_delegated",
+      badge: "1-Click · Delegated",
+      description:
+        "Trade-only delegation active (cannot withdraw funds). Funds remain in your Phoenix account.",
+      canAuthorize: false,
+      canRevoke: true,
+      needsOwnerAddress: false,
+      isStandaloneKey: false,
+    };
+  }
+
+  return {
+    state: "needs_authorization",
+    badge: "Main Wallet",
+    description:
+      "One-time on-chain trade permission lets your 1-Click key place Phoenix orders without popups. Cannot withdraw funds — Main Wallet pays a tiny SOL fee once.",
+    canAuthorize: true,
+    canRevoke: false,
+    needsOwnerAddress: false,
+    isStandaloneKey: false,
+  };
+}
+
 export type JupiterAccountBadgeState =
   "one_click_ready" | "locked_funded" | "wallet_confirm" | "needs_funding";
 
@@ -403,11 +647,12 @@ export interface JupiterAccountStatusSummary {
   description: string;
   sessionUsdc: number;
   sessionSol: number;
+  canTopUp: boolean;
   canWithdraw: boolean;
 }
 
 /**
- * Computes the compact Jupiter Predictions readiness summary displayed inside Settings.
+ * Computes the compact Jupiter venue readiness summary displayed inside Settings -> Venues -> Jupiter.
  */
 export function resolveJupiterAccountStatus(
   status: PipWalletStatusSnapshot,
@@ -419,20 +664,24 @@ export function resolveJupiterAccountStatus(
   const sameOwner = Boolean(owner) && status.phoenixOwnerWallet === owner;
   const mainUsdc = sameOwner ? (status.mainWalletUsdcBalance ?? 0) : 0;
   const mainSol = sameOwner ? (status.mainWalletSolBalance ?? 0) : 0;
+  const hasDistinctMainWallet = Boolean(owner) && status.publicKey !== owner;
 
   const sessionFunded = sessionUsdc >= JUPITER_MIN_STAKE_USD && sessionSol >= MIN_OPTION2_SOL_GAS;
+  const canTopUp = status.configured && hasDistinctMainWallet;
   const canWithdraw =
     status.configured &&
     status.unlocked &&
+    hasDistinctMainWallet &&
     (sessionUsdc > 0.005 || sessionSol >= MIN_OPTION2_SOL_GAS);
 
   if (status.configured && status.unlocked && sessionFunded) {
     return {
       state: "one_click_ready",
-      badge: "Ready · 1-Click",
-      description: `Session key holds $${sessionUsdc.toFixed(2)} USDC & ${sessionSol.toFixed(4)} SOL — zero wallet popups on Predict.`,
+      badge: `1-Click · $${sessionUsdc.toFixed(sessionUsdc % 1 === 0 ? 0 : 2)}`,
+      description: `1-Click key holds $${sessionUsdc.toFixed(2)} USDC & ${sessionSol.toFixed(4)} SOL — zero wallet popups on Jupiter.`,
       sessionUsdc,
       sessionSol,
+      canTopUp,
       canWithdraw,
     };
   }
@@ -441,9 +690,10 @@ export function resolveJupiterAccountStatus(
     return {
       state: "locked_funded",
       badge: "Funded · Locked",
-      description: `Session key holds $${sessionUsdc.toFixed(2)} USDC & ${sessionSol.toFixed(4)} SOL. Unlock with Passkey above for 1-Click Predict.`,
+      description: `1-Click key holds $${sessionUsdc.toFixed(2)} USDC & ${sessionSol.toFixed(4)} SOL. Unlock with Passkey above for 1-Click trades.`,
       sessionUsdc,
       sessionSol,
+      canTopUp,
       canWithdraw: false,
     };
   }
@@ -455,19 +705,26 @@ export function resolveJupiterAccountStatus(
   ) {
     return {
       state: "wallet_confirm",
-      badge: "Wallet confirm",
-      description:
-        "No setup needed — Predict works directly with your Main Wallet, or top up this key with USDC + SOL gas for 1-Click trades.",
+      badge: "Main Wallet",
+      description: status.configured
+        ? "No setup needed — Jupiter signs directly from your Main Wallet, or top up your 1-Click key for instant trades."
+        : "No setup needed — Jupiter signs directly from your Main Wallet. Create a 1-Click key above to fund instant trades.",
       sessionUsdc,
       sessionSol,
+      canTopUp,
       canWithdraw,
     };
   }
 
-  const solHint =
-    status.configured && sessionSol < MIN_OPTION2_SOL_GAS
-      ? `Top up USDC + ${DEFAULT_SESSION_TOPUP_SOL_GAS} SOL gas from your Main Wallet to enable 1-Click Predict (no separate account registration needed).`
-      : "Jupiter Predictions requires ≥ $5 USDC and ~0.001 SOL gas. Top up from your Main Wallet for 1-Click trades.";
+  const solHint = !owner
+    ? `Send ≥ $${JUPITER_MIN_STAKE_USD} USDC and ~${MIN_OPTION2_SOL_GAS} SOL to your imported key, or connect a Main Wallet above to Top Up.`
+    : status.configured && sessionSol < MIN_OPTION2_SOL_GAS
+      ? `Jupiter has no on-chain delegation — top up USDC + ${DEFAULT_SESSION_TOPUP_SOL_GAS} SOL gas from Main Wallet to enable 1-Click trades.`
+      : `Requires ≥ $${JUPITER_MIN_STAKE_USD} USDC and ~${MIN_OPTION2_SOL_GAS} SOL gas. ${
+          status.configured
+            ? "Top up from your Main Wallet for 1-Click trades."
+            : "Fund your Main Wallet, or create a 1-Click key above."
+        }`;
 
   return {
     state: "needs_funding",
@@ -475,6 +732,7 @@ export function resolveJupiterAccountStatus(
     description: solHint,
     sessionUsdc,
     sessionSol,
+    canTopUp,
     canWithdraw,
   };
 }

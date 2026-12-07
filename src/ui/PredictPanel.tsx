@@ -598,6 +598,8 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
     [validAmount, parsedAmount, knownPredictBalance],
   );
 
+  const hasWallet = Boolean(walletAddress.trim()) || isOneClick;
+
   const gasReadiness = useMemo(
     () =>
       checkJupiterOrderGasReadiness(
@@ -692,7 +694,7 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
   };
 
   const executePrediction = async () => {
-    if (submitting || validationError || gasBlocker || !activeMarketId) return;
+    if (!hasWallet || submitting || validationError || gasBlocker || !activeMarketId) return;
     if (insufficientFunds) {
       setAttemptedInsufficient(true);
       return;
@@ -1666,12 +1668,20 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
               )}
 
               <SlideToConfirm
-                label={`Slide to Predict ${isUp ? "UP" : "DOWN"} · $${
-                  Number.isFinite(parsedAmount) && parsedAmount > 0 ? Math.round(parsedAmount) : "—"
-                }`}
+                label={
+                  hasWallet
+                    ? `Slide to Predict ${isUp ? "UP" : "DOWN"} · $${
+                        Number.isFinite(parsedAmount) && parsedAmount > 0
+                          ? Math.round(parsedAmount)
+                          : "—"
+                      }`
+                    : "Connect wallet to predict"
+                }
                 tint={isUp ? "#C4F564" : "#FF766B"}
                 onTint={isUp ? "#070A06" : "#FFFFFF"}
-                enabled={!validationError && !gasBlocker && !insufficientFunds && !submitting}
+                enabled={
+                  hasWallet && !validationError && !gasBlocker && !insufficientFunds && !submitting
+                }
                 working={submitting}
                 onConfirm={() => void executePrediction()}
                 onDisabledAttempt={() => {
@@ -2584,12 +2594,20 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
               )}
 
               <SlideToConfirm
-                label={`Slide to Buy ${eventIsYes ? "YES" : "NO"} · $${
-                  Number.isFinite(parsedAmount) && parsedAmount > 0 ? Math.round(parsedAmount) : "—"
-                }`}
+                label={
+                  hasWallet
+                    ? `Slide to Buy ${eventIsYes ? "YES" : "NO"} · $${
+                        Number.isFinite(parsedAmount) && parsedAmount > 0
+                          ? Math.round(parsedAmount)
+                          : "—"
+                      }`
+                    : "Connect wallet to predict"
+                }
                 tint={eventIsYes ? "#C4F564" : "#FF766B"}
                 onTint={eventIsYes ? "#070A06" : "#FFFFFF"}
-                enabled={!validationError && !gasBlocker && !insufficientFunds && !submitting}
+                enabled={
+                  hasWallet && !validationError && !gasBlocker && !insufficientFunds && !submitting
+                }
                 working={submitting}
                 onConfirm={() => void executePrediction()}
                 onDisabledAttempt={() => {

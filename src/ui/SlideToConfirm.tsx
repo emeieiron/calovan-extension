@@ -14,8 +14,9 @@ interface SlideToConfirmProps {
 }
 
 const TRACK_HEIGHT = 48;
-const INSET = 4;
-const THUMB_SIZE = TRACK_HEIGHT - INSET * 2;
+const TRACK_BORDER = 1;
+const INSET = 3;
+const THUMB_SIZE = TRACK_HEIGHT - TRACK_BORDER * 2 - INSET * 2;
 const RUBBER_BAND_LIMIT = 18;
 const FLING_VELOCITY_PX_PER_SEC = 420;
 
@@ -63,11 +64,11 @@ export const SlideToConfirm: React.FC<SlideToConfirmProps> = ({
     measureTravel();
     const el = trackRef.current;
     const hostWin = el?.ownerDocument?.defaultView ?? window;
-    springRef.current = createSpring(
-      0,
-      (val) => setOffsetPx(val),
-      { stiffness: 460, damping: 32, hostWindow: hostWin },
-    );
+    springRef.current = createSpring(0, (val) => setOffsetPx(val), {
+      stiffness: 460,
+      damping: 32,
+      hostWindow: hostWin,
+    });
 
     if (!el || typeof ResizeObserver === "undefined") {
       return () => {
@@ -175,15 +176,15 @@ export const SlideToConfirm: React.FC<SlideToConfirmProps> = ({
         }
       }}
       style={{
+        boxSizing: "border-box",
         position: "relative",
         width: "100%",
         height: TRACK_HEIGHT,
         borderRadius: 999,
         background:
           "linear-gradient(180deg, rgba(255, 255, 255, 0.065) 0%, rgba(8, 12, 17, 0.62) 100%)",
-        border: `1px solid ${hexToRgba(tint, enabled ? 0.34 : 0.14)}`,
-        boxShadow:
-          "inset 0 2px 8px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.14)",
+        border: `${TRACK_BORDER}px solid ${hexToRgba(tint, enabled ? 0.34 : 0.14)}`,
+        boxShadow: "inset 0 2px 8px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.14)",
         overflow: "hidden",
         userSelect: "none",
         touchAction: "none",
@@ -235,6 +236,7 @@ export const SlideToConfirm: React.FC<SlideToConfirmProps> = ({
         onPointerUp={finishDrag}
         onPointerCancel={finishDrag}
         style={{
+          boxSizing: "border-box",
           position: "absolute",
           top: INSET,
           left: INSET,
@@ -245,7 +247,7 @@ export const SlideToConfirm: React.FC<SlideToConfirmProps> = ({
             ? `linear-gradient(180deg, #ffffff38 0%, transparent 45%), ${tint}`
             : "rgba(255, 255, 255, 0.08)",
           color: enabled ? onTint : "#666E7A",
-          border: enabled ? "1px solid rgba(255, 255, 255, 0.45)" : "1px solid transparent",
+          border: enabled ? "1px solid rgba(255, 255, 255, 0.45)" : "none",
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
@@ -258,12 +260,9 @@ export const SlideToConfirm: React.FC<SlideToConfirmProps> = ({
         }}
       >
         {working ? (
-          <Loader2
-            size={18}
-            style={{ animation: "calovan-spin 0.9s linear infinite" }}
-          />
+          <Loader2 size={18} style={{ animation: "calovan-spin 0.9s linear infinite" }} />
         ) : (
-          <ArrowRight size={17} strokeWidth={2.5} />
+          <ArrowRight size={18} strokeWidth={2.25} />
         )}
       </div>
     </div>

@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import type { Chart } from "klinecharts";
 import {
   AlignJustify,
   Crosshair,
@@ -13,25 +14,23 @@ import {
   X,
 } from "lucide-react";
 import type { UiToBackgroundMessage } from "../shared/extensionMessages";
+import { formatPrice, formatSignedPercent, roomParticipantDisplayLabel } from "../shared/identicon";
 import {
-  formatPrice,
-  formatSignedPercent,
-  roomParticipantDisplayLabel,
-} from "../shared/identicon";
-import {
-  buildRoomChartGeometry,
   createSyncedDrawingFromGesture,
-  hitTestSyncedDrawing,
+  moveSyncedDrawing,
   type ChartPoint,
+  type DrawingDragHandle,
 } from "../shared/roomChartMath";
 import {
   TIMEFRAME_LABELS,
+  TIMEFRAME_MS,
   type ActiveRoomState,
   type ChartDrawTool,
   type ChartTimeframe,
   type PhoenixCandle,
   type SyncedChartDrawing,
 } from "../shared/roomTypes";
+import { KLineCandlestickCanvas } from "./KLineCandlestickCanvas";
 
 interface RoomMiniChartProps {
   room: ActiveRoomState;
@@ -66,8 +65,8 @@ const TOOL_ITEMS: ReadonlyArray<{
 }> = [
   {
     id: "POINTER",
-    label: "Select",
-    hint: "Click a drawing to remove it",
+    label: "Move",
+    hint: "Drag a drawing to move it, or drag chart to pan",
     icon: <MousePointer2 size={12} />,
     needsDrawPerm: false,
   },
@@ -135,11 +134,81 @@ function makeDrawingId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
+interface KLineOverlayGeometry {
+  paneLeft: number;
+  paneTop: number;
+  width: number;
+  height: number;
+  plotLeft: number;
+  plotRight: number;
+  plotTop: number;
+  plotBottom: number;
+  stepMs: number;
+  timeToX: (timeMs: number) => number;
+  priceToY: (price: number) => number;
+  pixelToPoint: (x: number, y: number) => ChartPoint | null;
+}
+
+function buildKLineOverlayGeometry(
+  chart: Chart | null,
+  timeframe: ChartTimeframe,
+): KLineOverlayGeometry | null {
+  if (!chart) return null;
+  if (chart.getDataList().length === 0) return null;
+  const mainBox = chart.getSize("candle_pane", "main");
+  const rootBox = chart.getSize("candle_pane", "root");
+  if (!mainBox || !rootBox || mainBox.width <= 40 || mainBox.height <= 30) return null;
+
+  const stepMs = TIMEFRAME_MS[timeframe] ?? 300_000;
+  const plotLeft = mainBox.left - rootBox.left;
+  const plotTop = mainBox.top - rootBox.top;
+  const timeToX = (timeMs: number): number => {
+    const res = chart.convertToPixel({ timestamp: timeMs }, { paneId: "candle_pane" });
+    const coord = Array.isArray(res) ? res[0] : res;
+    return typeof coord?.x === "number" && Number.isFinite(coord.x) ? plotLeft + coord.x : -9999;
+  };
+  const priceToY = (price: number): number => {
+    const res = chart.convertToPixel({ value: price }, { paneId: "candle_pane" });
+    const coord = Array.isArray(res) ? res[0] : res;
+    return typeof coord?.y === "number" && Number.isFinite(coord.y) ? plotTop + coord.y : -9999;
+  };
+  const pixelToPoint = (x: number, y: number): ChartPoint | null => {
+    const localX = Math.max(0, Math.min(mainBox.width, x - plotLeft));
+    const localY = Math.max(0, Math.min(mainBox.height, y - plotTop));
+    const res = chart.convertFromPixel([{ x: localX, y: localY }], { paneId: "candle_pane" });
+    const pt = Array.isArray(res) ? res[0] : res;
+    if (
+      typeof pt?.timestamp !== "number" ||
+      !Number.isFinite(pt.timestamp) ||
+      typeof pt?.value !== "number" ||
+      !Number.isFinite(pt.value) ||
+      pt.value <= 0
+    ) {
+      return null;
+    }
+    return { timeMs: Math.round(pt.timestamp), price: pt.value };
+  };
+
+  return {
+    paneLeft: rootBox.left,
+    paneTop: rootBox.top,
+    width: rootBox.width,
+    height: rootBox.height,
+    plotLeft,
+    plotRight: plotLeft + mainBox.width,
+    plotTop,
+    plotBottom: plotTop + mainBox.height,
+    stepMs,
+    timeToX,
+    priceToY,
+    pixelToPoint,
+  };
+}
+
 /**
  * Compact live collaborative candlestick chart embedded in the Room tab.
- * Renders synced Calovan Mobile drawings (`horizontal_level`, `trend_line`, `position_setup`,
- * `rectangle`, `fib_retracement`, `price_range`) and live teammate laser pointers, and lets
- * desktop traders draw directly in Popup, Side Panel, PiP, or Overlay.
+ * Backed by KLineCharts HTML5 Canvas (native pan, zoom, and historical backfill)
+ * with synchronized Calovan Mobile drawings and live teammate laser pointers.
  */
 export const RoomMiniChart: React.FC<RoomMiniChartProps> = ({
   room,
@@ -153,14 +222,34 @@ export const RoomMiniChart: React.FC<RoomMiniChartProps> = ({
   onSendMessage,
 }) => {
   const canDraw = !room.hostOnlyDraw || room.isHost;
+  const clipId = useId();
   const [tool, setTool] = useState<MiniToolId>("POINTER");
   const [selectedDrawingId, setSelectedDrawingId] = useState<string | null>(null);
   const [draft, setDraft] = useState<{ start: ChartPoint; end: ChartPoint } | null>(null);
+  const [dragEdit, setDragEdit] = useState<{
+    origin: SyncedChartDrawing;
+    current: SyncedChartDrawing;
+    handle: DrawingDragHandle;
+    anchor: ChartPoint;
+    startClientX: number;
+    startClientY: number;
+    moved: boolean;
+  } | null>(null);
   const [hoverPoint, setHoverPoint] = useState<ChartPoint | null>(null);
-  const [chartWidth, setChartWidth] = useState(352);
+  const [viewportTick, setViewportTick] = useState(0);
 
-  const canvasBoxRef = useRef<HTMLDivElement | null>(null);
+  const chartRef = useRef<Chart | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const dragEditRef = useRef<{
+    origin: SyncedChartDrawing;
+    current: SyncedChartDrawing;
+    handle: DrawingDragHandle;
+    anchor: ChartPoint;
+    startClientX: number;
+    startClientY: number;
+    moved: boolean;
+  } | null>(null);
+  dragEditRef.current = dragEdit;
   const lastLaserSentRef = useRef(0);
   const laserActiveRef = useRef(false);
 
@@ -173,19 +262,6 @@ export const RoomMiniChart: React.FC<RoomMiniChartProps> = ({
     }
   }, [canDraw, tool]);
 
-  useEffect(() => {
-    const el = canvasBoxRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const update = () => {
-      const rect = el.getBoundingClientRect();
-      if (rect.width > 80) setChartWidth(Math.round(rect.width));
-    };
-    update();
-    const ro = new ResizeObserver(update);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-
   // Clear laser pointer if user switches away from LASER tool
   useEffect(() => {
     if (tool !== "LASER" && laserActiveRef.current) {
@@ -197,20 +273,19 @@ export const RoomMiniChart: React.FC<RoomMiniChartProps> = ({
     }
   }, [tool, onSendMessage]);
 
-  const maxCandles = chartWidth >= 480 ? 74 : 52;
-  const visibleCandles = useMemo(() => candles.slice(-maxCandles), [candles, maxCandles]);
+  const handleChartReady = useCallback((chart: Chart | null) => {
+    chartRef.current = chart;
+    setViewportTick((t) => t + 1);
+  }, []);
+
+  const handleViewportChange = useCallback(() => {
+    setViewportTick((t) => t + 1);
+  }, []);
 
   const geom = useMemo(
-    () =>
-      buildRoomChartGeometry({
-        candles: visibleCandles,
-        drawings: room.drawings,
-        markPrice,
-        timeframe,
-        width: chartWidth,
-        height: chartHeight,
-      }),
-    [visibleCandles, room.drawings, markPrice, timeframe, chartWidth, chartHeight],
+    () => buildKLineOverlayGeometry(chartRef.current, timeframe),
+    // Re-evaluate projection whenever KLineChart scrolls, zooms, resizes, or loads bars
+    [timeframe, viewportTick],
   );
 
   const draftDrawing = useMemo(() => {
@@ -225,24 +300,112 @@ export const RoomMiniChart: React.FC<RoomMiniChartProps> = ({
     });
   }, [draft, geom, tool, room.participantId]);
 
-  const pointFromEvent = (e: React.PointerEvent<SVGSVGElement>): { x: number; y: number; pt: ChartPoint } | null => {
-    if (!svgRef.current || !geom) return null;
-    const rect = svgRef.current.getBoundingClientRect();
-    const x = Math.max(geom.plotLeft, Math.min(geom.plotRight, e.clientX - rect.left));
-    const y = Math.max(geom.plotTop, Math.min(geom.plotBottom, e.clientY - rect.top));
-    return { x, y, pt: { timeMs: geom.xToTime(x), price: geom.yToPrice(y) } };
+  // Allow Escape to cancel an active drawing tool or clear selection
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (draft) setDraft(null);
+      if (dragEdit) setDragEdit(null);
+      if (tool !== "POINTER") setTool("POINTER");
+      else if (selectedDrawingId) setSelectedDrawingId(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [draft, dragEdit, tool, selectedDrawingId]);
+
+  const pointFromCoords = useCallback(
+    (clientX: number, clientY: number): { x: number; y: number; pt: ChartPoint } | null => {
+      if (!svgRef.current || !geom) return null;
+      const rect = svgRef.current.getBoundingClientRect();
+      const x = Math.max(geom.plotLeft, Math.min(geom.plotRight, clientX - rect.left));
+      const y = Math.max(geom.plotTop, Math.min(geom.plotBottom, clientY - rect.top));
+      const pt = geom.pixelToPoint(x, y);
+      if (!pt) return null;
+      return { x, y, pt };
+    },
+    [geom],
+  );
+
+  const pointFromEvent = (
+    e: React.PointerEvent<SVGElement>,
+  ): { x: number; y: number; pt: ChartPoint } | null => pointFromCoords(e.clientX, e.clientY);
+
+  // Track active drawing drags on window so moving works smoothly even across pointer-events transitions
+  const isDraggingDrawing = dragEdit !== null;
+  useEffect(() => {
+    if (!isDraggingDrawing) return;
+
+    const onWindowMove = (e: PointerEvent) => {
+      const active = dragEditRef.current;
+      if (!active) return;
+      const hit = pointFromCoords(e.clientX, e.clientY);
+      if (!hit) return;
+      const dist = Math.hypot(e.clientX - active.startClientX, e.clientY - active.startClientY);
+      if (!active.moved && dist < 3) return;
+      const updated = moveSyncedDrawing({
+        origin: active.origin,
+        handle: active.handle,
+        anchor: active.anchor,
+        current: hit.pt,
+        bumpRevision: false,
+      });
+      setDragEdit((prev) => (prev ? { ...prev, current: updated, moved: true } : null));
+    };
+
+    const onWindowUp = () => {
+      const active = dragEditRef.current;
+      if (!active) return;
+      if (active.moved) {
+        const committed: SyncedChartDrawing = {
+          ...active.current,
+          revision: active.origin.revision + 1,
+          updatedAtMs: Date.now(),
+        };
+        void onSendMessage({ type: "UPSERT_DRAWING", drawing: committed });
+      }
+      setDragEdit(null);
+    };
+
+    window.addEventListener("pointermove", onWindowMove);
+    window.addEventListener("pointerup", onWindowUp);
+    window.addEventListener("pointercancel", onWindowUp);
+    return () => {
+      window.removeEventListener("pointermove", onWindowMove);
+      window.removeEventListener("pointerup", onWindowUp);
+      window.removeEventListener("pointercancel", onWindowUp);
+    };
+  }, [isDraggingDrawing, pointFromCoords, onSendMessage]);
+
+  const canModifyDrawing = (d: SyncedChartDrawing): boolean =>
+    canDraw && (room.isHost || d.authorId === room.participantId);
+
+  const startDrawingDrag = (
+    e: React.PointerEvent<SVGElement>,
+    drawing: SyncedChartDrawing,
+    handle: DrawingDragHandle,
+  ) => {
+    if (e.button !== 0 || tool !== "POINTER" || !geom) return;
+    e.stopPropagation();
+    e.preventDefault();
+    setSelectedDrawingId(drawing.id);
+    if (!canModifyDrawing(drawing)) return;
+    const hit = pointFromEvent(e);
+    if (!hit) return;
+    setDragEdit({
+      origin: drawing,
+      current: drawing,
+      handle,
+      anchor: hit.pt,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      moved: false,
+    });
   };
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (e.button !== 0 || !geom) return;
+    if (e.button !== 0 || !geom || tool === "POINTER") return;
     const hit = pointFromEvent(e);
     if (!hit) return;
-
-    if (tool === "POINTER") {
-      const found = hitTestSyncedDrawing(room.drawings, geom, hit.x, hit.y, 11);
-      setSelectedDrawingId(found ? found.id : null);
-      return;
-    }
 
     if (tool === "LASER") {
       laserActiveRef.current = true;
@@ -269,6 +432,19 @@ export const RoomMiniChart: React.FC<RoomMiniChartProps> = ({
       });
       if (drawing) {
         void onSendMessage({ type: "UPSERT_DRAWING", drawing });
+        setSelectedDrawingId(drawing.id);
+        setTool("POINTER");
+        setHoverPoint(null);
+        // Allow immediate drag-adjustment right after placing without a second click
+        setDragEdit({
+          origin: drawing,
+          current: drawing,
+          handle: "body",
+          anchor: hit.pt,
+          startClientX: e.clientX,
+          startClientY: e.clientY,
+          moved: false,
+        });
       }
       return;
     }
@@ -278,9 +454,10 @@ export const RoomMiniChart: React.FC<RoomMiniChartProps> = ({
   };
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (!geom) return;
+    if (!geom || dragEdit) return;
     const hit = pointFromEvent(e);
     if (!hit) return;
+
     setHoverPoint(hit.pt);
 
     if (tool === "LASER") {
@@ -301,7 +478,9 @@ export const RoomMiniChart: React.FC<RoomMiniChartProps> = ({
     }
   };
 
-  const finishDraft = (e: React.PointerEvent<SVGSVGElement>) => {
+  const finishPointerGesture = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (dragEdit) return;
+
     if (!draft || !geom || tool === "POINTER" || tool === "LASER") return;
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
@@ -317,7 +496,11 @@ export const RoomMiniChart: React.FC<RoomMiniChartProps> = ({
     setDraft(null);
     if (drawing) {
       void onSendMessage({ type: "UPSERT_DRAWING", drawing });
+      setSelectedDrawingId(drawing.id);
     }
+    // Automatically fall back to Move/Select mode so the next drag moves the tool instead of stacking duplicates
+    setTool("POINTER");
+    setHoverPoint(null);
   };
 
   const handlePointerLeave = () => {
@@ -346,16 +529,45 @@ export const RoomMiniChart: React.FC<RoomMiniChartProps> = ({
   const canDeleteSelected =
     selectedDrawing !== null && (room.isHost || selectedDrawing.authorId === room.participantId);
 
-  const renderDrawing = (d: SyncedChartDrawing, isPreview = false) => {
+  const renderDrawing = (rawDrawing: SyncedChartDrawing, isPreview = false) => {
     if (!geom) return null;
+    const d =
+      !isPreview && dragEdit && dragEdit.origin.id === rawDrawing.id
+        ? dragEdit.current
+        : rawDrawing;
     const isSelected = !isPreview && d.id === selectedDrawingId;
+    const isDraggingThis = !isPreview && dragEdit?.origin.id === d.id;
     const dash = isPreview ? "4 3" : undefined;
+    const editable = !isPreview && tool === "POINTER" && canModifyDrawing(d);
+
+    const bindDrag = (handle: DrawingDragHandle, cursor: string) =>
+      !isPreview && tool === "POINTER"
+        ? {
+            style: {
+              pointerEvents: "all" as const,
+              cursor: isDraggingThis ? "grabbing" : editable ? cursor : "pointer",
+            },
+            onMouseDown: (e: React.MouseEvent<SVGElement>) => {
+              e.stopPropagation();
+            },
+            onPointerDown: (e: React.PointerEvent<SVGElement>) => startDrawingDrag(e, d, handle),
+          }
+        : {};
 
     if (d.type === "horizontal_level") {
       const y = geom.priceToY(d.price);
       if (y < geom.plotTop - 12 || y > geom.plotBottom + 12) return null;
+      const midX = (geom.plotLeft + geom.plotRight) / 2;
       return (
-        <g key={d.id} opacity={isPreview ? 0.8 : 1}>
+        <g key={d.id} opacity={isPreview ? 0.8 : 1} {...bindDrag("body", "ns-resize")}>
+          <line
+            x1={geom.plotLeft}
+            y1={y}
+            x2={geom.plotRight}
+            y2={y}
+            stroke="transparent"
+            strokeWidth={12}
+          />
           <line
             x1={geom.plotLeft}
             y1={y}
@@ -365,6 +577,9 @@ export const RoomMiniChart: React.FC<RoomMiniChartProps> = ({
             strokeWidth={isSelected ? 1.75 : 1.15}
             strokeDasharray="4 3"
           />
+          {isSelected && (
+            <circle cx={midX} cy={y} r={3.5} fill="#FFFFFF" stroke="#070A06" strokeWidth={1} />
+          )}
           <rect
             x={geom.plotRight + 2}
             y={y - 7}
@@ -397,25 +612,44 @@ export const RoomMiniChart: React.FC<RoomMiniChartProps> = ({
       const y2 = geom.priceToY(d.endPrice);
       const stroke = isSelected ? "#FFFFFF" : "#C4F564";
       return (
-        <g key={d.id} opacity={isPreview ? 0.8 : 1}>
-          <line
-            x1={x1}
-            y1={y1}
-            x2={x2}
-            y2={y2}
-            stroke={stroke}
-            strokeWidth={isSelected ? 2 : 1.5}
-            strokeDasharray={dash}
+        <g key={d.id} opacity={isPreview ? 0.8 : 1} clipPath={`url(#${clipId})`}>
+          <g {...bindDrag("body", "grab")}>
+            <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="transparent" strokeWidth={12} />
+            <line
+              x1={x1}
+              y1={y1}
+              x2={x2}
+              y2={y2}
+              stroke={stroke}
+              strokeWidth={isSelected ? 2 : 1.5}
+              strokeDasharray={dash}
+            />
+          </g>
+          <circle
+            cx={x1}
+            cy={y1}
+            r={isSelected ? 4.5 : 2.5}
+            fill={stroke}
+            stroke={isSelected ? "#070A06" : undefined}
+            strokeWidth={isSelected ? 1.2 : 0}
+            {...bindDrag("start", "move")}
           />
-          <circle cx={x1} cy={y1} r={2.5} fill={stroke} />
-          <circle cx={x2} cy={y2} r={2.5} fill={stroke} />
+          <circle
+            cx={x2}
+            cy={y2}
+            r={isSelected ? 4.5 : 2.5}
+            fill={stroke}
+            stroke={isSelected ? "#070A06" : undefined}
+            strokeWidth={isSelected ? 1.2 : 0}
+            {...bindDrag("end", "move")}
+          />
         </g>
       );
     }
 
     if (d.type === "position_setup") {
-      const x1 = Math.max(geom.plotLeft, Math.min(geom.timeToX(d.startTimeMs), geom.timeToX(d.endTimeMs)));
-      const x2 = Math.min(geom.plotRight, Math.max(geom.timeToX(d.startTimeMs), geom.timeToX(d.endTimeMs)));
+      const x1 = Math.min(geom.timeToX(d.startTimeMs), geom.timeToX(d.endTimeMs));
+      const x2 = Math.max(geom.timeToX(d.startTimeMs), geom.timeToX(d.endTimeMs));
       const boxW = Math.max(22, x2 - x1);
       const yEntry = geom.priceToY(d.entryPrice);
       const yTarget = geom.priceToY(d.targetPrice);
@@ -427,36 +661,90 @@ export const RoomMiniChart: React.FC<RoomMiniChartProps> = ({
       const risk = Math.abs(d.entryPrice - d.stopPrice);
       const reward = Math.abs(d.targetPrice - d.entryPrice);
       const rr = risk > 1e-9 ? `${(reward / risk).toFixed(1)}R` : "";
+      const midX = x1 + boxW / 2;
       return (
-        <g key={d.id} opacity={isPreview ? 0.82 : 1}>
-          <rect
-            x={x1}
-            y={rewardTop}
-            width={boxW}
-            height={rewardH}
-            fill="rgba(196,245,100,0.16)"
-            stroke="rgba(196,245,100,0.52)"
-            strokeWidth={isSelected ? 1.4 : 0.8}
-            strokeDasharray={dash}
-          />
-          <rect
-            x={x1}
-            y={riskTop}
-            width={boxW}
-            height={riskH}
-            fill="rgba(255,118,107,0.16)"
-            stroke="rgba(255,118,107,0.5)"
-            strokeWidth={isSelected ? 1.4 : 0.8}
-            strokeDasharray={dash}
+        <g key={d.id} opacity={isPreview ? 0.82 : 1} clipPath={`url(#${clipId})`}>
+          <g {...bindDrag("body", "grab")}>
+            <rect
+              x={x1}
+              y={rewardTop}
+              width={boxW}
+              height={rewardH}
+              fill="rgba(196,245,100,0.16)"
+              stroke="rgba(196,245,100,0.52)"
+              strokeWidth={isSelected ? 1.4 : 0.8}
+              strokeDasharray={dash}
+            />
+            <rect
+              x={x1}
+              y={riskTop}
+              width={boxW}
+              height={riskH}
+              fill="rgba(255,118,107,0.16)"
+              stroke="rgba(255,118,107,0.5)"
+              strokeWidth={isSelected ? 1.4 : 0.8}
+              strokeDasharray={dash}
+            />
+          </g>
+          {/* Independent Target / Entry / Stop drag edges */}
+          <line
+            x1={x1}
+            y1={yTarget}
+            x2={x1 + boxW}
+            y2={yTarget}
+            stroke="transparent"
+            strokeWidth={10}
+            {...bindDrag("target", "ns-resize")}
           />
           <line
             x1={x1}
-            y1={yEntry}
+            y1={yStop}
             x2={x1 + boxW}
-            y2={yEntry}
-            stroke="#F5F7FA"
-            strokeWidth={isSelected ? 1.6 : 1.1}
+            y2={yStop}
+            stroke="transparent"
+            strokeWidth={10}
+            {...bindDrag("stop", "ns-resize")}
           />
+          <g {...bindDrag("entry", "ns-resize")}>
+            <line
+              x1={x1}
+              y1={yEntry}
+              x2={x1 + boxW}
+              y2={yEntry}
+              stroke="transparent"
+              strokeWidth={10}
+            />
+            <line
+              x1={x1}
+              y1={yEntry}
+              x2={x1 + boxW}
+              y2={yEntry}
+              stroke="#F5F7FA"
+              strokeWidth={isSelected ? 1.6 : 1.1}
+            />
+          </g>
+          {isSelected && (
+            <>
+              <circle
+                cx={midX}
+                cy={yTarget}
+                r={3.8}
+                fill="#C4F564"
+                stroke="#070A06"
+                strokeWidth={1}
+                {...bindDrag("target", "ns-resize")}
+              />
+              <circle
+                cx={midX}
+                cy={yStop}
+                r={3.8}
+                fill="#FF766B"
+                stroke="#070A06"
+                strokeWidth={1}
+                {...bindDrag("stop", "ns-resize")}
+              />
+            </>
+          )}
           {rr && (
             <text
               x={x1 + boxW - 4}
@@ -466,6 +754,7 @@ export const RoomMiniChart: React.FC<RoomMiniChartProps> = ({
               fontSize={8.5}
               fontWeight={700}
               fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+              pointerEvents="none"
             >
               {rr}
             </text>
@@ -475,120 +764,203 @@ export const RoomMiniChart: React.FC<RoomMiniChartProps> = ({
     }
 
     if (d.type === "rectangle") {
-      const x1 = Math.min(geom.timeToX(d.startTimeMs), geom.timeToX(d.endTimeMs));
-      const x2 = Math.max(geom.timeToX(d.startTimeMs), geom.timeToX(d.endTimeMs));
-      const y1 = Math.min(geom.priceToY(d.startPrice), geom.priceToY(d.endPrice));
-      const y2 = Math.max(geom.priceToY(d.startPrice), geom.priceToY(d.endPrice));
+      const xStart = geom.timeToX(d.startTimeMs);
+      const yStart = geom.priceToY(d.startPrice);
+      const xEnd = geom.timeToX(d.endTimeMs);
+      const yEnd = geom.priceToY(d.endPrice);
+      const x1 = Math.min(xStart, xEnd);
+      const x2 = Math.max(xStart, xEnd);
+      const y1 = Math.min(yStart, yEnd);
+      const y2 = Math.max(yStart, yEnd);
       return (
-        <rect
-          key={d.id}
-          x={x1}
-          y={y1}
-          width={Math.max(8, x2 - x1)}
-          height={Math.max(4, y2 - y1)}
-          rx={3}
-          fill="rgba(100,217,231,0.12)"
-          stroke={isSelected ? "#FFFFFF" : "rgba(100,217,231,0.55)"}
-          strokeWidth={isSelected ? 1.5 : 1}
-          strokeDasharray={dash}
-          opacity={isPreview ? 0.8 : 1}
-        />
+        <g key={d.id} clipPath={`url(#${clipId})`}>
+          <rect
+            x={x1}
+            y={y1}
+            width={Math.max(8, x2 - x1)}
+            height={Math.max(4, y2 - y1)}
+            rx={3}
+            fill="rgba(100,217,231,0.12)"
+            stroke={isSelected ? "#FFFFFF" : "rgba(100,217,231,0.55)"}
+            strokeWidth={isSelected ? 1.5 : 1}
+            strokeDasharray={dash}
+            opacity={isPreview ? 0.8 : 1}
+            {...bindDrag("body", "grab")}
+          />
+          {isSelected && (
+            <>
+              <circle
+                cx={xStart}
+                cy={yStart}
+                r={4}
+                fill="#64D9E7"
+                stroke="#070A06"
+                strokeWidth={1}
+                {...bindDrag("start", "move")}
+              />
+              <circle
+                cx={xEnd}
+                cy={yEnd}
+                r={4}
+                fill="#64D9E7"
+                stroke="#070A06"
+                strokeWidth={1}
+                {...bindDrag("end", "move")}
+              />
+            </>
+          )}
+        </g>
       );
     }
 
     if (d.type === "fib_retracement") {
-      const x1 = Math.min(geom.timeToX(d.startTimeMs), geom.timeToX(d.endTimeMs));
-      const x2 = Math.max(geom.timeToX(d.startTimeMs), geom.timeToX(d.endTimeMs));
+      const xStart = geom.timeToX(d.startTimeMs);
+      const yStart = geom.priceToY(d.startPrice);
+      const xEnd = geom.timeToX(d.endTimeMs);
+      const yEnd = geom.priceToY(d.endPrice);
+      const x1 = Math.min(xStart, xEnd);
+      const x2 = Math.max(xStart, xEnd);
       const span = d.endPrice - d.startPrice;
       return (
-        <g key={d.id} opacity={isPreview ? 0.8 : 1}>
-          {FIB_RATIOS.map((ratio) => {
-            const p = d.startPrice + span * ratio;
-            const y = geom.priceToY(p);
-            const highlight = ratio === 0.5 || ratio === 0.618;
-            return (
-              <g key={ratio}>
-                <line
-                  x1={x1}
-                  y1={y}
-                  x2={Math.max(x1 + 24, x2)}
-                  y2={y}
-                  stroke={
-                    isSelected
-                      ? "#FFFFFF"
-                      : highlight
-                        ? "rgba(245,185,66,0.85)"
-                        : "rgba(100,217,231,0.5)"
-                  }
-                  strokeWidth={highlight ? 1.15 : 0.85}
-                  strokeDasharray={ratio === 0 || ratio === 1 ? undefined : "3 2"}
-                />
-                <text
-                  x={x1 + 2}
-                  y={y - 2}
-                  fill={highlight ? "#F5B942" : "#8B93A1"}
-                  fontSize={7.5}
-                  fontWeight={600}
-                  fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-                >
-                  {ratio}
-                </text>
-              </g>
-            );
-          })}
+        <g key={d.id} opacity={isPreview ? 0.8 : 1} clipPath={`url(#${clipId})`}>
+          <g {...bindDrag("body", "grab")}>
+            {FIB_RATIOS.map((ratio) => {
+              const p = d.startPrice + span * ratio;
+              const y = geom.priceToY(p);
+              const highlight = ratio === 0.5 || ratio === 0.618;
+              return (
+                <g key={ratio}>
+                  <line
+                    x1={x1}
+                    y1={y}
+                    x2={Math.max(x1 + 24, x2)}
+                    y2={y}
+                    stroke="transparent"
+                    strokeWidth={8}
+                  />
+                  <line
+                    x1={x1}
+                    y1={y}
+                    x2={Math.max(x1 + 24, x2)}
+                    y2={y}
+                    stroke={
+                      isSelected
+                        ? "#FFFFFF"
+                        : highlight
+                          ? "rgba(245,185,66,0.85)"
+                          : "rgba(100,217,231,0.5)"
+                    }
+                    strokeWidth={highlight ? 1.15 : 0.85}
+                    strokeDasharray={ratio === 0 || ratio === 1 ? undefined : "3 2"}
+                  />
+                  <text
+                    x={x1 + 2}
+                    y={y - 2}
+                    fill={highlight ? "#F5B942" : "#8B93A1"}
+                    fontSize={7.5}
+                    fontWeight={600}
+                    fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                    pointerEvents="none"
+                  >
+                    {ratio}
+                  </text>
+                </g>
+              );
+            })}
+          </g>
+          {isSelected && (
+            <>
+              <circle
+                cx={xStart}
+                cy={yStart}
+                r={4}
+                fill="#F5B942"
+                stroke="#070A06"
+                strokeWidth={1}
+                {...bindDrag("start", "move")}
+              />
+              <circle
+                cx={xEnd}
+                cy={yEnd}
+                r={4}
+                fill="#F5B942"
+                stroke="#070A06"
+                strokeWidth={1}
+                {...bindDrag("end", "move")}
+              />
+            </>
+          )}
         </g>
       );
     }
 
     // price_range
-    const x1 = Math.min(geom.timeToX(d.startTimeMs), geom.timeToX(d.endTimeMs));
-    const x2 = Math.max(geom.timeToX(d.startTimeMs), geom.timeToX(d.endTimeMs));
-    const y1 = Math.min(geom.priceToY(d.startPrice), geom.priceToY(d.endPrice));
-    const y2 = Math.max(geom.priceToY(d.startPrice), geom.priceToY(d.endPrice));
+    const xStart = geom.timeToX(d.startTimeMs);
+    const yStart = geom.priceToY(d.startPrice);
+    const xEnd = geom.timeToX(d.endTimeMs);
+    const yEnd = geom.priceToY(d.endPrice);
+    const x1 = Math.min(xStart, xEnd);
+    const x2 = Math.max(xStart, xEnd);
+    const y1 = Math.min(yStart, yEnd);
+    const y2 = Math.max(yStart, yEnd);
     const diff = d.endPrice - d.startPrice;
     const pct = d.startPrice > 0 ? (diff / d.startPrice) * 100 : 0;
     const positive = diff >= 0;
     const accent = positive ? "#C4F564" : "#FF766B";
     return (
-      <g key={d.id} opacity={isPreview ? 0.85 : 1}>
-        <rect
-          x={x1}
-          y={y1}
-          width={Math.max(12, x2 - x1)}
-          height={Math.max(6, y2 - y1)}
-          rx={3}
-          fill={positive ? "rgba(196,245,100,0.12)" : "rgba(255,118,107,0.12)"}
-          stroke={isSelected ? "#FFFFFF" : accent}
-          strokeWidth={isSelected ? 1.5 : 1}
-          strokeDasharray={dash ?? "3 2"}
-        />
-        <text
-          x={(x1 + Math.max(x1 + 12, x2)) / 2}
-          y={(y1 + y2) / 2 + 3}
-          textAnchor="middle"
-          fill={accent}
-          fontSize={8.5}
-          fontWeight={700}
-          fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-        >
-          {pct >= 0 ? "+" : ""}
-          {pct.toFixed(2)}%
-        </text>
+      <g key={d.id} opacity={isPreview ? 0.85 : 1} clipPath={`url(#${clipId})`}>
+        <g {...bindDrag("body", "grab")}>
+          <rect
+            x={x1}
+            y={y1}
+            width={Math.max(12, x2 - x1)}
+            height={Math.max(6, y2 - y1)}
+            rx={3}
+            fill={positive ? "rgba(196,245,100,0.12)" : "rgba(255,118,107,0.12)"}
+            stroke={isSelected ? "#FFFFFF" : accent}
+            strokeWidth={isSelected ? 1.5 : 1}
+            strokeDasharray={dash ?? "3 2"}
+          />
+          <text
+            x={(x1 + Math.max(x1 + 12, x2)) / 2}
+            y={(y1 + y2) / 2 + 3}
+            textAnchor="middle"
+            fill={accent}
+            fontSize={8.5}
+            fontWeight={700}
+            fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+            pointerEvents="none"
+          >
+            {pct >= 0 ? "+" : ""}
+            {pct.toFixed(2)}%
+          </text>
+        </g>
+        {isSelected && (
+          <>
+            <circle
+              cx={xStart}
+              cy={yStart}
+              r={4}
+              fill={accent}
+              stroke="#070A06"
+              strokeWidth={1}
+              {...bindDrag("start", "move")}
+            />
+            <circle
+              cx={xEnd}
+              cy={yEnd}
+              r={4}
+              fill={accent}
+              stroke="#070A06"
+              strokeWidth={1}
+              {...bindDrag("end", "move")}
+            />
+          </>
+        )}
       </g>
     );
   };
 
-  const priceTicks = useMemo(() => {
-    if (!geom) return [];
-    const count = 4;
-    const ticks: number[] = [];
-    for (let i = 0; i < count; i++) {
-      ticks.push(geom.maxPrice - ((geom.maxPrice - geom.minPrice) * i) / (count - 1));
-    }
-    return ticks;
-  }, [geom]);
-
-  const activeToolMeta = TOOL_ITEMS.find((t) => t.id === tool);
   const livePointers = Object.values(room.laserPointers).filter(
     (p) => Date.now() - p.updatedAtMs < 8_000,
   );
@@ -689,400 +1061,191 @@ export const RoomMiniChart: React.FC<RoomMiniChartProps> = ({
         </div>
       </div>
 
-      {/* 2. Interactive Candlestick + Synced Drawings SVG Canvas */}
-      <div
-        ref={canvasBoxRef}
-        style={{
-          position: "relative",
-          width: "100%",
-          height: chartHeight,
-          borderRadius: 11,
-          background: "rgba(0, 0, 0, 0.42)",
-          border: "1px solid rgba(255, 255, 255, 0.06)",
-          overflow: "hidden",
-        }}
-      >
-        {!geom ? (
-          <div
-            role="status"
-            aria-label={
-              loadingCandles ? `Loading ${room.marketSymbol} chart` : "Waiting for live candles"
-            }
-            style={{
-              position: "relative",
-              width: "100%",
-              height: "100%",
-              display: "flex",
-            }}
-          >
-            {/* Horizontal Price Grid matching the 4 real price ticks */}
-            {[14, 38, 62, 86].map((topPct) => (
-              <div
-                key={topPct}
-                aria-hidden="true"
+      {/* 2. Interactive KLineCharts Canvas + Synced Room Drawings Overlay */}
+      <KLineCandlestickCanvas
+        symbol={room.marketSymbol}
+        timeframe={timeframe}
+        candles={candles}
+        loadingCandles={loadingCandles}
+        markPrice={markPrice}
+        height={chartHeight}
+        interactive={tool === "POINTER" && dragEdit === null}
+        showTooltip={tool === "POINTER" && dragEdit === null}
+        onChartReady={handleChartReady}
+        onViewportChange={handleViewportChange}
+        overlay={
+          <>
+            {geom && (
+              <svg
+                ref={svgRef}
+                width={geom.width}
+                height={geom.height}
+                viewBox={`0 0 ${geom.width} ${geom.height}`}
+                onPointerDown={handlePointerDown}
+                onPointerMove={handlePointerMove}
+                onPointerUp={finishPointerGesture}
+                onPointerCancel={finishPointerGesture}
+                onPointerLeave={handlePointerLeave}
                 style={{
                   position: "absolute",
-                  left: 6,
-                  right: 56,
-                  top: `${topPct}%`,
-                  height: 1,
-                  background: "rgba(255,255,255,0.045)",
+                  top: geom.paneTop,
+                  left: geom.paneLeft,
+                  width: geom.width,
+                  height: geom.height,
+                  zIndex: 3,
+                  pointerEvents: tool === "POINTER" && !dragEdit ? "none" : "all",
+                  touchAction: tool === "POINTER" && !dragEdit ? "auto" : "none",
+                  cursor: dragEdit
+                    ? dragEdit.origin.type === "horizontal_level" ||
+                      dragEdit.handle === "target" ||
+                      dragEdit.handle === "stop" ||
+                      dragEdit.handle === "entry"
+                      ? "ns-resize"
+                      : "grabbing"
+                    : tool === "POINTER"
+                      ? "default"
+                      : "crosshair",
+                  userSelect: "none",
                 }}
-              />
-            ))}
+              >
+                <defs>
+                  <clipPath id={clipId}>
+                    <rect
+                      x={geom.plotLeft}
+                      y={geom.plotTop}
+                      width={Math.max(0, geom.plotRight - geom.plotLeft)}
+                      height={Math.max(0, geom.plotBottom - geom.plotTop)}
+                    />
+                  </clipPath>
+                </defs>
 
-            {/* Exact-Shape OHLC Candlestick Shimmer Columns */}
-            <div
-              aria-hidden="true"
-              style={{
-                flex: 1,
-                position: "relative",
-                display: "flex",
-                alignItems: "stretch",
-                justifyContent: "space-between",
-                padding: "10px 8px 10px 8px",
-                gap: 4,
-              }}
-            >
-              {[
-                { wickTop: 52, wickH: 28, bodyTop: 58, bodyH: 15 },
-                { wickTop: 46, wickH: 30, bodyTop: 53, bodyH: 16 },
-                { wickTop: 50, wickH: 26, bodyTop: 56, bodyH: 14 },
-                { wickTop: 42, wickH: 32, bodyTop: 48, bodyH: 18 },
-                { wickTop: 38, wickH: 28, bodyTop: 44, bodyH: 14 },
-                { wickTop: 44, wickH: 26, bodyTop: 50, bodyH: 13 },
-                { wickTop: 48, wickH: 30, bodyTop: 54, bodyH: 17 },
-                { wickTop: 54, wickH: 24, bodyTop: 60, bodyH: 12 },
-                { wickTop: 44, wickH: 32, bodyTop: 50, bodyH: 19 },
-                { wickTop: 34, wickH: 30, bodyTop: 40, bodyH: 18 },
-                { wickTop: 28, wickH: 26, bodyTop: 34, bodyH: 14 },
-                { wickTop: 32, wickH: 28, bodyTop: 39, bodyH: 15 },
-                { wickTop: 38, wickH: 24, bodyTop: 43, bodyH: 13 },
-                { wickTop: 26, wickH: 30, bodyTop: 33, bodyH: 17 },
-                { wickTop: 20, wickH: 28, bodyTop: 26, bodyH: 16 },
-                { wickTop: 24, wickH: 26, bodyTop: 30, bodyH: 14 },
-                { wickTop: 30, wickH: 24, bodyTop: 36, bodyH: 13 },
-                { wickTop: 22, wickH: 30, bodyTop: 28, bodyH: 17 },
-                { wickTop: 18, wickH: 26, bodyTop: 24, bodyH: 15 },
-                { wickTop: 24, wickH: 24, bodyTop: 30, bodyH: 12 },
-              ].map((c, idx) => (
-                <div
-                  key={idx}
+                {/* Synced Room Drawings (Calovan Mobile + Phoenix TV) */}
+                {room.drawings.map((d) => renderDrawing(d, false))}
+
+                {/* Live Drag Preview */}
+                {draftDrawing && renderDrawing(draftDrawing, true)}
+
+                {/* Hover Crosshair Guide when actively drawing */}
+                {hoverPoint &&
+                  tool !== "POINTER" &&
+                  (() => {
+                    const hx = geom.timeToX(hoverPoint.timeMs);
+                    const hy = geom.priceToY(hoverPoint.price);
+                    return (
+                      <g pointerEvents="none" clipPath={`url(#${clipId})`}>
+                        <line
+                          x1={geom.plotLeft}
+                          y1={hy}
+                          x2={geom.plotRight}
+                          y2={hy}
+                          stroke="rgba(255,255,255,0.16)"
+                          strokeWidth={0.75}
+                          strokeDasharray="2 2"
+                        />
+                        {tool === "LASER" && (
+                          <circle
+                            cx={hx}
+                            cy={hy}
+                            r={4}
+                            fill="#C4F564"
+                            stroke="#000000"
+                            strokeWidth={1.2}
+                          />
+                        )}
+                      </g>
+                    );
+                  })()}
+
+                {/* Remote Teammate Live Laser Pointers */}
+                {livePointers.map((lp) => {
+                  if (lp.participantId === room.participantId) return null;
+                  const px = geom.timeToX(lp.timeMs);
+                  const py = geom.priceToY(lp.price);
+                  if (px < geom.plotLeft - 8 || px > geom.plotRight + 8) return null;
+                  const owner = room.participants.find((p) => p.id === lp.participantId);
+                  const label = roomParticipantDisplayLabel(owner, lp.participantId).slice(0, 10);
+                  return (
+                    <g key={lp.participantId} pointerEvents="none" clipPath={`url(#${clipId})`}>
+                      <circle cx={px} cy={py} r={7} fill="rgba(100,217,231,0.22)" />
+                      <circle
+                        cx={px}
+                        cy={py}
+                        r={3.2}
+                        fill="#64D9E7"
+                        stroke="#000000"
+                        strokeWidth={1}
+                      />
+                      <text x={px + 7} y={py + 3} fill="#64D9E7" fontSize={8.5} fontWeight={700}>
+                        {label}
+                      </text>
+                    </g>
+                  );
+                })}
+              </svg>
+            )}
+
+            {/* Selected Drawing Delete Pill Overlay */}
+            {selectedDrawing && canDeleteSelected && (
+              <div
+                style={{
+                  position: "absolute",
+                  bottom: 26,
+                  left: 8,
+                  zIndex: 6,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 4,
+                  padding: "2px 4px 2px 8px",
+                  borderRadius: 999,
+                  background: "rgba(12,14,18,0.92)",
+                  border: "1px solid rgba(255,255,255,0.18)",
+                  fontSize: 10,
+                  color: "#D6DCE6",
+                }}
+              >
+                <span>{selectedDrawing.type.replace("_", " ")}</span>
+                <button
+                  type="button"
+                  title="Delete selected drawing"
+                  onClick={() => {
+                    void onSendMessage({ type: "REMOVE_DRAWING", drawingId: selectedDrawing.id });
+                    setSelectedDrawingId(null);
+                  }}
                   style={{
-                    flex: 1,
-                    position: "relative",
-                    minWidth: 5,
+                    border: "none",
+                    background: "rgba(255,118,107,0.18)",
+                    color: "#FF766B",
+                    borderRadius: 999,
+                    height: 18,
+                    padding: "0 6px",
+                    fontSize: 10,
+                    fontWeight: 700,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 3,
                   }}
                 >
-                  <span
-                    className="cal-shimmer cal-shimmer--soft"
-                    style={{
-                      position: "absolute",
-                      left: "50%",
-                      transform: "translateX(-50%)",
-                      top: `${c.wickTop}%`,
-                      width: 1.5,
-                      height: `${c.wickH}%`,
-                      borderRadius: 1,
-                    }}
-                  />
-                  <span
-                    className="cal-shimmer"
-                    style={{
-                      position: "absolute",
-                      left: "50%",
-                      transform: "translateX(-50%)",
-                      top: `${c.bodyTop}%`,
-                      width: 6,
-                      height: `${c.bodyH}%`,
-                      borderRadius: 1.5,
-                    }}
-                  />
-                </div>
-              ))}
-            </div>
-
-            {/* Right Price Axis Shimmer Ticks + Active Mark Pill */}
-            <div
-              aria-hidden="true"
-              style={{
-                width: 56,
-                position: "relative",
-                flexShrink: 0,
-                borderLeft: "1px solid rgba(255,255,255,0.04)",
-              }}
-            >
-              {[14, 38, 62, 86].map((topPct) => (
-                <span
-                  key={topPct}
-                  className="cal-shimmer cal-shimmer--soft"
+                  <Trash2 size={9} />
+                  Delete
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedDrawingId(null)}
                   style={{
-                    position: "absolute",
-                    left: 6,
-                    top: `calc(${topPct}% - 4px)`,
-                    width: 38,
-                    height: 8,
-                    borderRadius: 3,
+                    border: "none",
+                    background: "transparent",
+                    color: "#8B93A1",
+                    display: "inline-flex",
+                    padding: 2,
                   }}
-                />
-              ))}
-              <span
-                className="cal-shimmer cal-shimmer--lime"
-                style={{
-                  position: "absolute",
-                  left: 3,
-                  top: "calc(27% - 7px)",
-                  width: 48,
-                  height: 14,
-                  borderRadius: 4,
-                }}
-              />
-            </div>
-          </div>
-        ) : (
-          <svg
-            ref={svgRef}
-            width="100%"
-            height={chartHeight}
-            viewBox={`0 0 ${geom.width} ${geom.height}`}
-            onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMove}
-            onPointerUp={finishDraft}
-            onPointerCancel={finishDraft}
-            onPointerLeave={handlePointerLeave}
-            style={{
-              display: "block",
-              touchAction: "none",
-              cursor: tool === "POINTER" ? "default" : "crosshair",
-              userSelect: "none",
-            }}
-          >
-            {/* Horizontal Price Grid + Right Axis */}
-            {priceTicks.map((tick, i) => {
-              const y = geom.priceToY(tick);
-              return (
-                <g key={i}>
-                  <line
-                    x1={geom.plotLeft}
-                    y1={y}
-                    x2={geom.plotRight}
-                    y2={y}
-                    stroke="rgba(255,255,255,0.05)"
-                    strokeWidth={1}
-                  />
-                  <text
-                    x={geom.plotRight + 4}
-                    y={y + 3}
-                    fill="#6E7582"
-                    fontSize={8.5}
-                    fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-                  >
-                    {formatAxisPrice(tick)}
-                  </text>
-                </g>
-              );
-            })}
-
-            {/* OHLC Candlesticks */}
-            {visibleCandles.map((c) => {
-              const x = geom.timeToX(c.openTimeMs);
-              const yHigh = geom.priceToY(c.high);
-              const yLow = geom.priceToY(c.low);
-              const yOpen = geom.priceToY(c.open);
-              const yClose = geom.priceToY(c.close);
-              const bull = c.close >= c.open;
-              const color = bull ? "#C4F564" : "#FF766B";
-              const bodyTop = Math.min(yOpen, yClose);
-              const bodyH = Math.max(1.2, Math.abs(yClose - yOpen));
-              return (
-                <g key={c.openTimeMs}>
-                  <line
-                    x1={x}
-                    y1={yHigh}
-                    x2={x}
-                    y2={yLow}
-                    stroke={color}
-                    strokeWidth={1}
-                    opacity={0.78}
-                  />
-                  <rect
-                    x={x - geom.candleWidth / 2}
-                    y={bodyTop}
-                    width={geom.candleWidth}
-                    height={bodyH}
-                    rx={0.6}
-                    fill={color}
-                  />
-                </g>
-              );
-            })}
-
-            {/* Synced Room Drawings (Calovan Mobile + Phoenix TV) */}
-            {room.drawings.map((d) => renderDrawing(d, false))}
-
-            {/* Live Drag Preview */}
-            {draftDrawing && renderDrawing(draftDrawing, true)}
-
-            {/* Live Mark Price Line + Pill (rendered above level badges so live price stays readable) */}
-            {markPrice > 0 && (() => {
-              const y = geom.priceToY(markPrice);
-              if (y < geom.plotTop - 4 || y > geom.plotBottom + 4) return null;
-              const lastBull =
-                visibleCandles.length > 0
-                  ? visibleCandles[visibleCandles.length - 1].close >=
-                    visibleCandles[visibleCandles.length - 1].open
-                  : true;
-              const pillColor = lastBull ? "#C4F564" : "#FF766B";
-              return (
-                <g pointerEvents="none">
-                  <line
-                    x1={geom.plotLeft}
-                    y1={y}
-                    x2={geom.plotRight}
-                    y2={y}
-                    stroke={pillColor}
-                    strokeWidth={0.85}
-                    strokeDasharray="2 2"
-                    opacity={0.65}
-                  />
-                  <rect
-                    x={geom.plotRight + 2}
-                    y={y - 7}
-                    width={50}
-                    height={14}
-                    rx={4}
-                    fill={pillColor}
-                  />
-                  <text
-                    x={geom.plotRight + 27}
-                    y={y + 3}
-                    textAnchor="middle"
-                    fill="#070A06"
-                    fontSize={8.5}
-                    fontWeight={700}
-                    fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-                  >
-                    {formatAxisPrice(markPrice)}
-                  </text>
-                </g>
-              );
-            })()}
-
-            {/* Hover Crosshair Guide when actively drawing */}
-            {hoverPoint && tool !== "POINTER" && (() => {
-              const hx = geom.timeToX(hoverPoint.timeMs);
-              const hy = geom.priceToY(hoverPoint.price);
-              return (
-                <g pointerEvents="none">
-                  <line
-                    x1={geom.plotLeft}
-                    y1={hy}
-                    x2={geom.plotRight}
-                    y2={hy}
-                    stroke="rgba(255,255,255,0.16)"
-                    strokeWidth={0.75}
-                    strokeDasharray="2 2"
-                  />
-                  {tool === "LASER" && (
-                    <circle
-                      cx={hx}
-                      cy={hy}
-                      r={4}
-                      fill="#C4F564"
-                      stroke="#000000"
-                      strokeWidth={1.2}
-                    />
-                  )}
-                </g>
-              );
-            })()}
-
-            {/* Remote Teammate Live Laser Pointers */}
-            {livePointers.map((lp) => {
-              if (lp.participantId === room.participantId) return null;
-              const px = geom.timeToX(lp.timeMs);
-              const py = geom.priceToY(lp.price);
-              if (px < geom.plotLeft - 8 || px > geom.plotRight + 8) return null;
-              const owner = room.participants.find((p) => p.id === lp.participantId);
-              const label = roomParticipantDisplayLabel(owner, lp.participantId).slice(0, 10);
-              return (
-                <g key={lp.participantId} pointerEvents="none">
-                  <circle cx={px} cy={py} r={7} fill="rgba(100,217,231,0.22)" />
-                  <circle cx={px} cy={py} r={3.2} fill="#64D9E7" stroke="#000000" strokeWidth={1} />
-                  <text
-                    x={px + 7}
-                    y={py + 3}
-                    fill="#64D9E7"
-                    fontSize={8.5}
-                    fontWeight={700}
-                  >
-                    {label}
-                  </text>
-                </g>
-              );
-            })}
-          </svg>
-        )}
-
-        {/* Selected Drawing Delete Pill Overlay */}
-        {selectedDrawing && canDeleteSelected && (
-          <div
-            style={{
-              position: "absolute",
-              top: 6,
-              left: 6,
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 4,
-              padding: "2px 4px 2px 8px",
-              borderRadius: 999,
-              background: "rgba(12,14,18,0.92)",
-              border: "1px solid rgba(255,255,255,0.18)",
-              fontSize: 10,
-              color: "#D6DCE6",
-            }}
-          >
-            <span>{selectedDrawing.type.replace("_", " ")}</span>
-            <button
-              type="button"
-              title="Delete selected drawing"
-              onClick={() => {
-                void onSendMessage({ type: "REMOVE_DRAWING", drawingId: selectedDrawing.id });
-                setSelectedDrawingId(null);
-              }}
-              style={{
-                border: "none",
-                background: "rgba(255,118,107,0.18)",
-                color: "#FF766B",
-                borderRadius: 999,
-                height: 18,
-                padding: "0 6px",
-                fontSize: 10,
-                fontWeight: 700,
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 3,
-              }}
-            >
-              <Trash2 size={9} />
-              Delete
-            </button>
-            <button
-              type="button"
-              onClick={() => setSelectedDrawingId(null)}
-              style={{
-                border: "none",
-                background: "transparent",
-                color: "#8B93A1",
-                display: "inline-flex",
-                padding: 2,
-              }}
-            >
-              <X size={10} />
-            </button>
-          </div>
-        )}
-      </div>
+                >
+                  <X size={10} />
+                </button>
+              </div>
+            )}
+          </>
+        }
+      />
 
       {/* 3. Slim Mobile-Synced Drawing Toolbar */}
       <div
@@ -1108,6 +1271,7 @@ export const RoomMiniChart: React.FC<RoomMiniChartProps> = ({
                 onClick={() => {
                   setSelectedDrawingId(null);
                   setDraft(null);
+                  setDragEdit(null);
                   setTool(item.id);
                 }}
                 className={`cal-lg-icon-btn ${active ? "cal-lg-icon-btn--active" : ""}`}
@@ -1167,33 +1331,6 @@ export const RoomMiniChart: React.FC<RoomMiniChartProps> = ({
           )}
         </div>
       </div>
-
-      {/* Contextual 1-line micro-hint only when a drawing/laser tool is actively selected */}
-      {tool !== "POINTER" && activeToolMeta && (
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            fontSize: 10,
-            color: "#8B93A1",
-            padding: "0 2px",
-          }}
-        >
-          <span>{activeToolMeta.hint}</span>
-          <button
-            type="button"
-            className="cal-btn-ghost"
-            style={{ padding: "0 4px", fontSize: 10, color: "#64D9E7" }}
-            onClick={() => {
-              setDraft(null);
-              setTool("POINTER");
-            }}
-          >
-            Done
-          </button>
-        </div>
-      )}
     </div>
   );
 };

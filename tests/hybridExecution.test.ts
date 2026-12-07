@@ -6,8 +6,10 @@ import {
   checkJupiterTopUpReadiness,
   checkJupiterWithdrawReadiness,
   checkPhoenixAuthorizationReadiness,
+  resolveEffectivePhoenixOwner,
   resolveJupiterAccountStatus,
   resolveJupiterExecutionRoute,
+  resolvePhoenixAccountStatus,
   resolvePhoenixExecutionRoute,
 } from "../src/background/hybridExecutionPolicy";
 import {
@@ -473,5 +475,94 @@ describe("hybridExecutionPolicy (strict Option 1 fallback unless Option 2 is ful
         MAIN_WALLET,
       ).state,
     ).toBe("needs_funding");
+
+    // Without a connected Main Wallet, Jupiter hides Top Up / Withdraw (no source/destination)
+    const noMainJup = resolveJupiterAccountStatus({ ...readyStatus, phoenixOwnerWallet: null }, "");
+    expect(noMainJup.state).toBe("one_click_ready");
+    expect(noMainJup.canTopUp).toBe(false);
+    expect(noMainJup.canWithdraw).toBe(false);
+  });
+
+  it("supports standalone imported Phoenix trader keypairs without a connected Main Wallet and resolves Phoenix venue status", () => {
+    const standaloneKeyStatus: PipWalletStatusSnapshot = {
+      ...readyStatus,
+      phoenixOwnerWallet: null,
+      phoenixTraderExists: null,
+      phoenixKeySelfTraderExists: true,
+      phoenixPositionAuthority: null,
+      phoenixDelegated: false,
+    };
+
+    // Effective owner falls back to standalone imported key when Main Wallet is empty
+    expect(resolveEffectivePhoenixOwner(standaloneKeyStatus, "")).toBe(PIP_WALLET);
+    expect(resolveEffectivePhoenixOwner(standaloneKeyStatus, MAIN_WALLET)).toBe(MAIN_WALLET);
+    expect(
+      resolveEffectivePhoenixOwner(
+        { ...standaloneKeyStatus, phoenixKeySelfTraderExists: false },
+        "",
+      ),
+    ).toBeNull();
+
+    // Standalone imported Phoenix key executes via Option 2 when unlocked + funded with SOL gas
+    expect(resolvePhoenixExecutionRoute(standaloneKeyStatus, "").route).toBe("option2_local");
+    expect(
+      resolvePhoenixExecutionRoute({ ...standaloneKeyStatus, unlocked: false }, "").route,
+    ).toBe("option1_wallet");
+    expect(
+      resolvePhoenixExecutionRoute({ ...standaloneKeyStatus, solBalance: 0.0001 }, "").route,
+    ).toBe("option1_wallet");
+    expect(
+      resolvePhoenixExecutionRoute(
+        { ...standaloneKeyStatus, phoenixKeySelfTraderExists: false },
+        "",
+      ).route,
+    ).toBe("option1_wallet");
+
+    // Same key imported & linked as Main Wallet also trades directly via Option 2
+    expect(
+      resolvePhoenixExecutionRoute(
+        {
+          ...readyStatus,
+          phoenixOwnerWallet: PIP_WALLET,
+          phoenixTraderExists: true,
+          phoenixDelegated: false,
+        },
+        PIP_WALLET,
+      ).route,
+    ).toBe("option2_local");
+
+    // Phoenix venue status summaries for Settings -> Venues -> Phoenix
+    expect(resolvePhoenixAccountStatus(standaloneKeyStatus, "").state).toBe("one_click_standalone");
+    expect(resolvePhoenixAccountStatus({ ...standaloneKeyStatus, unlocked: false }, "").state).toBe(
+      "locked_ready",
+    );
+    expect(
+      resolvePhoenixAccountStatus({ ...standaloneKeyStatus, phoenixKeySelfTraderExists: false }, "")
+        .state,
+    ).toBe("needs_owner_link");
+    expect(resolvePhoenixAccountStatus(readyStatus, MAIN_WALLET).state).toBe("one_click_delegated");
+    expect(
+      resolvePhoenixAccountStatus({ ...readyStatus, phoenixDelegated: false }, MAIN_WALLET).state,
+    ).toBe("needs_authorization");
+    expect(
+      resolvePhoenixAccountStatus(
+        {
+          ...DEFAULT_PIP_WALLET_STATUS,
+          phoenixOwnerWallet: MAIN_WALLET,
+          phoenixTraderExists: true,
+        },
+        MAIN_WALLET,
+      ).state,
+    ).toBe("wallet_confirm");
+    expect(
+      resolvePhoenixAccountStatus(
+        {
+          ...DEFAULT_PIP_WALLET_STATUS,
+          phoenixOwnerWallet: MAIN_WALLET,
+          phoenixTraderExists: false,
+        },
+        MAIN_WALLET,
+      ).state,
+    ).toBe("needs_account");
   });
 });

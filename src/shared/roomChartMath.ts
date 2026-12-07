@@ -53,9 +53,10 @@ export function buildRoomChartGeometry(params: {
   const plotHeight = plotBottom - plotTop;
 
   const stepMs =
-    candles.length >= 2 && candles[candles.length - 1].openTimeMs > candles[candles.length - 2].openTimeMs
+    candles.length >= 2 &&
+    candles[candles.length - 1].openTimeMs > candles[candles.length - 2].openTimeMs
       ? candles[candles.length - 1].openTimeMs - candles[candles.length - 2].openTimeMs
-      : TIMEFRAME_MS[timeframe] ?? 300_000;
+      : (TIMEFRAME_MS[timeframe] ?? 300_000);
 
   const firstTime = candles[0].openTimeMs;
   const lastTime = candles[candles.length - 1].openTimeMs;
@@ -183,7 +184,8 @@ export function createSyncedDrawingFromGesture(params: {
       type: "trend_line",
       startTimeMs: start.timeMs,
       startPrice: start.price,
-      endTimeMs: Math.abs(end.timeMs - start.timeMs) >= stepMs * 0.5 ? end.timeMs : start.timeMs + minSpanMs,
+      endTimeMs:
+        Math.abs(end.timeMs - start.timeMs) >= stepMs * 0.5 ? end.timeMs : start.timeMs + minSpanMs,
       endPrice,
     };
   }
@@ -242,7 +244,9 @@ export function createSyncedDrawingFromGesture(params: {
   // PRICE_RANGE
   const fallbackSpread = Math.max(start.price * 0.01, 1e-6);
   const adjustedEnd =
-    Math.abs(endPrice - start.price) >= start.price * 0.0005 ? endPrice : start.price + fallbackSpread;
+    Math.abs(endPrice - start.price) >= start.price * 0.0005
+      ? endPrice
+      : start.price + fallbackSpread;
   return {
     ...base,
     type: "price_range",
@@ -322,4 +326,107 @@ export function hitTestSyncedDrawing(
   }
 
   return best;
+}
+
+export type DrawingDragHandle = "body" | "start" | "end" | "target" | "stop" | "entry";
+
+/**
+ * Translates or resizes an existing `SyncedChartDrawing` in response to a pointer drag
+ * in Move/Select mode.
+ */
+export function moveSyncedDrawing(params: {
+  origin: SyncedChartDrawing;
+  handle: DrawingDragHandle;
+  anchor: ChartPoint;
+  current: ChartPoint;
+  nowMs?: number;
+  bumpRevision?: boolean;
+}): SyncedChartDrawing {
+  const { origin, handle, anchor, current } = params;
+  const nowMs = params.nowMs ?? Date.now();
+  const revision = params.bumpRevision ? origin.revision + 1 : origin.revision;
+  const dTimeMs = Math.round(current.timeMs - anchor.timeMs);
+  const dPrice = current.price - anchor.price;
+  const clampPrice = (p: number) => Math.max(1e-8, p);
+
+  if (origin.type === "horizontal_level") {
+    return {
+      ...origin,
+      price: clampPrice(origin.price + dPrice),
+      updatedAtMs: nowMs,
+      revision,
+    };
+  }
+
+  if (origin.type === "position_setup") {
+    if (handle === "target") {
+      return {
+        ...origin,
+        targetPrice: clampPrice(origin.targetPrice + dPrice),
+        updatedAtMs: nowMs,
+        revision,
+      };
+    }
+    if (handle === "stop") {
+      return {
+        ...origin,
+        stopPrice: clampPrice(origin.stopPrice + dPrice),
+        updatedAtMs: nowMs,
+        revision,
+      };
+    }
+    if (handle === "entry") {
+      return {
+        ...origin,
+        entryPrice: clampPrice(origin.entryPrice + dPrice),
+        updatedAtMs: nowMs,
+        revision,
+      };
+    }
+    if (handle === "start") {
+      return { ...origin, startTimeMs: origin.startTimeMs + dTimeMs, updatedAtMs: nowMs, revision };
+    }
+    if (handle === "end") {
+      return { ...origin, endTimeMs: origin.endTimeMs + dTimeMs, updatedAtMs: nowMs, revision };
+    }
+    return {
+      ...origin,
+      startTimeMs: origin.startTimeMs + dTimeMs,
+      endTimeMs: origin.endTimeMs + dTimeMs,
+      entryPrice: clampPrice(origin.entryPrice + dPrice),
+      targetPrice: clampPrice(origin.targetPrice + dPrice),
+      stopPrice: clampPrice(origin.stopPrice + dPrice),
+      updatedAtMs: nowMs,
+      revision,
+    };
+  }
+
+  // trend_line | rectangle | fib_retracement | price_range
+  if (handle === "start") {
+    return {
+      ...origin,
+      startTimeMs: origin.startTimeMs + dTimeMs,
+      startPrice: clampPrice(origin.startPrice + dPrice),
+      updatedAtMs: nowMs,
+      revision,
+    };
+  }
+  if (handle === "end") {
+    return {
+      ...origin,
+      endTimeMs: origin.endTimeMs + dTimeMs,
+      endPrice: clampPrice(origin.endPrice + dPrice),
+      updatedAtMs: nowMs,
+      revision,
+    };
+  }
+  return {
+    ...origin,
+    startTimeMs: origin.startTimeMs + dTimeMs,
+    startPrice: clampPrice(origin.startPrice + dPrice),
+    endTimeMs: origin.endTimeMs + dTimeMs,
+    endPrice: clampPrice(origin.endPrice + dPrice),
+    updatedAtMs: nowMs,
+    revision,
+  };
 }
