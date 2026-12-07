@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  Fingerprint,
   KeyRound,
   Lock,
   RefreshCw,
@@ -16,12 +17,14 @@ import {
 } from "lucide-react";
 import { MIN_OPTION2_SOL_GAS } from "../background/hybridExecutionPolicy";
 import type { BackgroundResponse, UiToBackgroundMessage } from "../shared/extensionMessages";
+import { createVaultPasskey, verifyVaultPasskey } from "../shared/passkeyClient";
 import type { ExtensionStateSnapshot } from "../shared/roomTypes";
 import { isValidSolanaAddress } from "../venues/phoenix/phoenixApi";
 import { GlassSwitch } from "./liquidGlass/components";
 
 interface SettingsSheetProps {
   snapshot: ExtensionStateSnapshot;
+  surface?: "popup" | "sidepanel" | "pip" | "overlay";
   onSendMessage: (
     msg: UiToBackgroundMessage,
   ) => Promise<BackgroundResponse | undefined> | Promise<unknown> | void;
@@ -43,16 +46,25 @@ function shortAddr(addr: string | null | undefined): string {
  */
 export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   snapshot,
+  surface = "popup",
   onSendMessage,
   onDetectWallet,
   onClose,
 }) => {
   const { preferences, pipWallet } = snapshot;
 
+  // Popup closes on OS Touch ID focus shift & overlay runs on phoenix.trade origin -> delegate to dedicated extension Passkey window.
+  // Side Panel & Standalone PiP stay open on chrome-extension:// -> run WebAuthn inline in 1 tap!
+  const canRunPasskeyInline =
+    (surface === "sidepanel" || surface === "pip") &&
+    typeof window !== "undefined" &&
+    window.location.protocol === "chrome-extension:";
+  const isLegacyPassphraseVault = pipWallet.configured && pipWallet.unlockMethod === "passphrase";
+
   const [createMode, setCreateMode] = useState<"generate" | "import">("generate");
-  const [passphrase, setPassphrase] = useState("");
+  const [legacyPassphrase, setLegacyPassphrase] = useState("");
   const [importSecret, setImportSecret] = useState("");
-  const [exportPassphrase, setExportPassphrase] = useState("");
+  const [legacyExportPassphrase, setLegacyExportPassphrase] = useState("");
   const [showExportBox, setShowExportBox] = useState(false);
   const [exportedSecret, setExportedSecret] = useState<string | null>(null);
   const [confirmWipe, setConfirmWipe] = useState(false);
@@ -116,6 +128,132 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
       setCopiedKey(kind);
       setTimeout(() => setCopiedKey(null), 1_600);
     } catch {}
+  };
+
+  const handlePasskeyCreateOrImport = async () => {
+    if (busyAction !== null) return;
+    if (createMode === "import" && !importSecret.trim()) {
+      setError("Paste a Solana private key to import.");
+      return;
+    }
+
+    const walletLabel = preferences.walletAddress.trim()
+      ? shortAddr(preferences.walletAddress.trim())
+      : undefined;
+
+    if (!canRunPasskeyInline) {
+      await runAction(
+        "create",
+        {
+          type: "OPEN_PASSKEY_AUTH",
+          action: createMode === "import" ? "import" : "create",
+          ...(createMode === "import" ? { secretKeyRaw: importSecret.trim() } : {}),
+          ...(walletLabel ? { walletLabel } : {}),
+        },
+        () => {
+          setImportSecret("");
+          setNotice("Complete the Passkey prompt in the Calovan verification window.");
+        },
+      );
+      return;
+    }
+
+    setBusyAction("create");
+    setError(null);
+    setNotice(null);
+    try {
+      const passkey = await createVaultPasskey({ walletLabel });
+      const res = (await onSendMessage({
+        type: "PIP_WALLET_CREATE_OR_IMPORT_PASSKEY",
+        passkey,
+        ...(createMode === "import" ? { secretKeyRaw: importSecret.trim() } : {}),
+      })) as BackgroundResponse | undefined;
+      if (!res || !res.ok) {
+        setError(!res ? "Extension background did not respond." : res.error);
+        return;
+      }
+      setImportSecret("");
+      setNotice(`1-Click key ready with Passkey: ${shortAddr(res.pipWallet?.publicKey)}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Passkey setup failed.");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handlePasskeyUnlock = async () => {
+    if (busyAction !== null) return;
+    if (!canRunPasskeyInline) {
+      await runAction("unlock", { type: "OPEN_PASSKEY_AUTH", action: "unlock" }, () => {
+        setNotice("Complete the Passkey prompt to unlock 1-Click trading.");
+      });
+      return;
+    }
+
+    setBusyAction("unlock");
+    setError(null);
+    setNotice(null);
+    try {
+      const prep = (await onSendMessage({
+        type: "PIP_WALLET_PASSKEY_PREPARE",
+      })) as BackgroundResponse | undefined;
+      if (!prep || !prep.ok || !prep.passkeyChallenge) {
+        setError(!prep ? "Extension background did not respond." : !prep.ok ? prep.error : "Could not start Passkey unlock.");
+        return;
+      }
+      const proof = await verifyVaultPasskey(prep.passkeyChallenge);
+      const res = (await onSendMessage({
+        type: "PIP_WALLET_UNLOCK_PASSKEY",
+        proof,
+      })) as BackgroundResponse | undefined;
+      if (!res || !res.ok) {
+        setError(!res ? "Extension background did not respond." : res.error);
+        return;
+      }
+      setNotice("1-Click key unlocked with Passkey.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Passkey unlock failed.");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handlePasskeyExport = async () => {
+    if (busyAction !== null) return;
+    if (!canRunPasskeyInline) {
+      await runAction("export", { type: "OPEN_PASSKEY_AUTH", action: "export" }, () => {
+        setShowExportBox(false);
+        setNotice("Verify your Passkey in the Calovan window to reveal your key.");
+      });
+      return;
+    }
+
+    setBusyAction("export");
+    setError(null);
+    setNotice(null);
+    try {
+      const prep = (await onSendMessage({
+        type: "PIP_WALLET_PASSKEY_PREPARE",
+      })) as BackgroundResponse | undefined;
+      if (!prep || !prep.ok || !prep.passkeyChallenge) {
+        setError(!prep ? "Extension background did not respond." : !prep.ok ? prep.error : "Could not start Passkey verification.");
+        return;
+      }
+      const proof = await verifyVaultPasskey(prep.passkeyChallenge);
+      const res = (await onSendMessage({
+        type: "PIP_WALLET_EXPORT_PASSKEY",
+        proof,
+      })) as BackgroundResponse | undefined;
+      if (!res || !res.ok || !res.exportedSecret) {
+        setError(!res ? "Extension background did not respond." : !res.ok ? res.error : "Could not reveal secret key.");
+        return;
+      }
+      setExportedSecret(res.exportedSecret.secretKeyBase58);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Passkey verification failed.");
+    } finally {
+      setBusyAction(null);
+    }
   };
 
   const handleSaveManualWallet = async () => {
@@ -348,7 +486,15 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                     : "#F5B942",
               }}
             >
-              {!pipWallet.configured ? "Off" : pipWallet.unlocked ? "Active" : "Locked"}
+              {!pipWallet.configured
+                ? "Off"
+                : isLegacyPassphraseVault
+                  ? pipWallet.unlocked
+                    ? "Active"
+                    : "Locked"
+                  : pipWallet.unlocked
+                    ? "Passkey · Active"
+                    : "Passkey · Locked"}
             </span>
           </div>
 
@@ -379,41 +525,23 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                 />
               )}
 
-              <input
-                type="password"
-                className="cal-input"
-                style={{ height: 32, fontSize: 11 }}
-                placeholder="Passphrase (min 6 chars)"
-                value={passphrase}
-                onChange={(e) => setPassphrase(e.target.value)}
-              />
+              <div style={{ fontSize: 10.5, color: "#8B93A1", lineHeight: 1.4 }}>
+                Protected with your device Passkey (Touch ID, Face ID, or Windows Hello) — no passphrase to remember.
+              </div>
 
               <button
                 type="button"
                 className="cal-pill-btn cal-btn-primary"
-                style={{ height: 32, fontSize: 12 }}
-                disabled={busyAction !== null || passphrase.length < 6}
-                onClick={() =>
-                  void runAction(
-                    "create",
-                    {
-                      type: "PIP_WALLET_CREATE_OR_IMPORT",
-                      passphrase,
-                      ...(createMode === "import" ? { secretKeyRaw: importSecret } : {}),
-                    },
-                    (res) => {
-                      setPassphrase("");
-                      setImportSecret("");
-                      setNotice(`Session key ready: ${shortAddr(res.pipWallet?.publicKey)}.`);
-                    },
-                  )
-                }
+                style={{ height: 34, fontSize: 12 }}
+                disabled={busyAction !== null || (createMode === "import" && !importSecret.trim())}
+                onClick={() => void handlePasskeyCreateOrImport()}
               >
+                <Fingerprint size={14} />
                 {busyAction === "create"
-                  ? "Encrypting…"
+                  ? "Waiting for Passkey…"
                   : createMode === "generate"
-                    ? "Enable 1-Click Key"
-                    : "Import & Unlock"}
+                    ? "Create with Passkey"
+                    : "Import with Passkey"}
               </button>
             </div>
           ) : (
@@ -468,39 +596,65 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
               </div>
 
               {!pipWallet.unlocked ? (
-                <div style={{ display: "flex", gap: 6 }}>
-                  <input
-                    type="password"
-                    className="cal-input"
-                    style={{ flex: 1, height: 32, fontSize: 11 }}
-                    placeholder="Passphrase to unlock"
-                    value={passphrase}
-                    onChange={(e) => setPassphrase(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && passphrase) {
-                        void runAction("unlock", { type: "PIP_WALLET_UNLOCK", passphrase }, () => {
-                          setPassphrase("");
-                          setNotice("1-Click key unlocked.");
-                        });
-                      }
-                    }}
-                  />
+                isLegacyPassphraseVault ? (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                    <div style={{ display: "flex", gap: 6 }}>
+                      <input
+                        type="password"
+                        className="cal-input"
+                        style={{ flex: 1, height: 32, fontSize: 11 }}
+                        placeholder="Legacy passphrase to unlock"
+                        value={legacyPassphrase}
+                        onChange={(e) => setLegacyPassphrase(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && legacyPassphrase) {
+                            void runAction(
+                              "unlock",
+                              { type: "PIP_WALLET_UNLOCK", passphrase: legacyPassphrase },
+                              () => {
+                                setLegacyPassphrase("");
+                                setNotice("1-Click key unlocked.");
+                              },
+                            );
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="cal-pill-btn cal-btn-primary"
+                        style={{ height: 32, padding: "0 12px", fontSize: 11 }}
+                        disabled={busyAction !== null || !legacyPassphrase}
+                        onClick={() =>
+                          void runAction(
+                            "unlock",
+                            { type: "PIP_WALLET_UNLOCK", passphrase: legacyPassphrase },
+                            () => {
+                              setLegacyPassphrase("");
+                              setNotice("1-Click key unlocked.");
+                            },
+                          )
+                        }
+                      >
+                        <Unlock size={11} />
+                        Unlock
+                      </button>
+                    </div>
+                    <div style={{ fontSize: 10, color: "#7C8594" }}>
+                      Legacy passphrase key. Wipe below to switch to Passkey.
+                    </div>
+                  </div>
+                ) : (
                   <button
                     type="button"
                     className="cal-pill-btn cal-btn-primary"
-                    style={{ height: 32, padding: "0 12px", fontSize: 11 }}
-                    disabled={busyAction !== null || !passphrase}
-                    onClick={() =>
-                      void runAction("unlock", { type: "PIP_WALLET_UNLOCK", passphrase }, () => {
-                        setPassphrase("");
-                        setNotice("1-Click key unlocked.");
-                      })
-                    }
+                    style={{ width: "100%", height: 34, fontSize: 12 }}
+                    disabled={busyAction !== null}
+                    onClick={() => void handlePasskeyUnlock()}
                   >
-                    <Unlock size={11} />
-                    Unlock
+                    <Fingerprint size={14} />
+                    {busyAction === "unlock" ? "Waiting for Passkey…" : "Unlock with Passkey"}
                   </button>
-                </div>
+                )
               ) : (
                 <div
                   style={{
@@ -588,7 +742,12 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                 <button
                   type="button"
                   className="cal-lg-chip"
+                  disabled={busyAction !== null}
                   onClick={() => {
+                    if (!isLegacyPassphraseVault && !canRunPasskeyInline) {
+                      void handlePasskeyExport();
+                      return;
+                    }
                     setShowExportBox((v) => !v);
                     setExportedSecret(null);
                   }}
@@ -637,35 +796,48 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                   }}
                 >
                   {!exportedSecret ? (
-                    <div style={{ display: "flex", gap: 6 }}>
-                      <input
-                        type="password"
-                        className="cal-input"
-                        style={{ flex: 1, height: 28, fontSize: 11 }}
-                        placeholder="Passphrase to reveal"
-                        value={exportPassphrase}
-                        onChange={(e) => setExportPassphrase(e.target.value)}
-                      />
+                    isLegacyPassphraseVault ? (
+                      <div style={{ display: "flex", gap: 6 }}>
+                        <input
+                          type="password"
+                          className="cal-input"
+                          style={{ flex: 1, height: 28, fontSize: 11 }}
+                          placeholder="Legacy passphrase to reveal"
+                          value={legacyExportPassphrase}
+                          onChange={(e) => setLegacyExportPassphrase(e.target.value)}
+                        />
+                        <button
+                          type="button"
+                          className="cal-lg-chip cal-lg-chip--lime"
+                          disabled={busyAction !== null || !legacyExportPassphrase}
+                          onClick={() =>
+                            void runAction(
+                              "export",
+                              { type: "PIP_WALLET_EXPORT", passphrase: legacyExportPassphrase },
+                              (res) => {
+                                setLegacyExportPassphrase("");
+                                if (res.exportedSecret) {
+                                  setExportedSecret(res.exportedSecret.secretKeyBase58);
+                                }
+                              },
+                            )
+                          }
+                        >
+                          Reveal
+                        </button>
+                      </div>
+                    ) : (
                       <button
                         type="button"
-                        className="cal-lg-chip cal-lg-chip--lime"
-                        disabled={busyAction !== null || !exportPassphrase}
-                        onClick={() =>
-                          void runAction(
-                            "export",
-                            { type: "PIP_WALLET_EXPORT", passphrase: exportPassphrase },
-                            (res) => {
-                              setExportPassphrase("");
-                              if (res.exportedSecret) {
-                                setExportedSecret(res.exportedSecret.secretKeyBase58);
-                              }
-                            },
-                          )
-                        }
+                        className="cal-pill-btn cal-btn-primary"
+                        style={{ width: "100%", height: 32, fontSize: 11.5 }}
+                        disabled={busyAction !== null}
+                        onClick={() => void handlePasskeyExport()}
                       >
-                        Reveal
+                        <Fingerprint size={13} />
+                        {busyAction === "export" ? "Waiting for Passkey…" : "Verify Passkey to Reveal"}
                       </button>
-                    </div>
+                    )
                   ) : (
                     <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
                       <div

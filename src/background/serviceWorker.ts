@@ -16,6 +16,7 @@ import type {
   OrderPrefillRequest,
   OrderPrefillResult,
   PendingCompanionSignRequest,
+  PendingPasskeyAuthRequest,
   UiToBackgroundMessage,
 } from "../shared/extensionMessages";
 import { javaHashCode } from "../shared/identicon";
@@ -73,13 +74,19 @@ import {
   resolvePhoenixExecutionRoute,
 } from "./hybridExecutionPolicy";
 import {
+  bytesToBase64,
   createOrImportPipWallet,
+  createOrImportPipWalletWithPasskey,
   exportPipWalletSecret,
+  exportPipWalletSecretWithPasskey,
+  getVaultUnlockMethod,
   lockPipWallet,
+  parseSolanaSecretKey,
   readEncryptedVaultRecord,
   readUnlockedVaultSeed,
   signWireTransactionWithSeed,
   unlockPipWallet,
+  unlockPipWalletWithPasskey,
   wipePipWallet,
 } from "./pipWalletVault";
 import {
@@ -102,6 +109,9 @@ const STORAGE_PIP_TRACKER_KEY = "calovan_pip_tracker_v1";
 const VOICE_REFRESH_ALARM = "calovan_voice_refresh";
 const OFFSCREEN_URL = "offscreen.html";
 const PIP_PAGE_PATH = "pip.html";
+const PASSKEY_AUTH_PAGE_PATH = "passkey-auth.html";
+const PASSKEY_CHALLENGE_TTL_MS = 2 * 60_000;
+const PASSKEY_AUTH_REQ_TTL_MS = 5 * 60_000;
 
 const DEFAULT_VOICE_STATE: VoiceStateSnapshot = {
   status: "IDLE",
@@ -135,6 +145,31 @@ const pendingCompanionSigns = new Map<string, ActiveCompanionSignEntry>();
 const ephemeralSignerWindowIds = new Set<number>();
 const ephemeralSignerTabIds = new Set<number>();
 let hostedSignerProbeCache: { origin: string; ok: boolean; checkedAtMs: number } | null = null;
+
+const pendingPasskeyChallenges = new Map<string, { challenge: Uint8Array; expiresAtMs: number }>();
+const pendingPasskeyAuthRequests = new Map<string, PendingPasskeyAuthRequest>();
+
+function prunePasskeyPending(): void {
+  const now = Date.now();
+  for (const [key, entry] of pendingPasskeyChallenges.entries()) {
+    if (entry.expiresAtMs <= now) pendingPasskeyChallenges.delete(key);
+  }
+  for (const [key, entry] of pendingPasskeyAuthRequests.entries()) {
+    if (now - entry.createdAtMs > PASSKEY_AUTH_REQ_TTL_MS) {
+      pendingPasskeyAuthRequests.delete(key);
+    }
+  }
+}
+
+function consumePasskeyChallenge(challengeB64: string): Uint8Array {
+  prunePasskeyPending();
+  const entry = pendingPasskeyChallenges.get(challengeB64);
+  if (!entry) {
+    throw new Error("Passkey challenge expired. Please try again.");
+  }
+  pendingPasskeyChallenges.delete(challengeB64);
+  return entry.challenge;
+}
 
 interface PipTrackerState {
   phoenixTabs: Record<string, { symbol: string; windowId: number }>;
@@ -982,6 +1017,7 @@ async function refreshPipWalletStatus(queryRpc = true): Promise<PipWalletStatusS
   const nextStatus: PipWalletStatusSnapshot = {
     configured: Boolean(encrypted),
     unlocked: Boolean(encrypted && unlocked && unlocked.publicKey === encrypted.publicKey),
+    unlockMethod: getVaultUnlockMethod(encrypted),
     publicKey,
     solBalance,
     usdcBalance,
@@ -2287,8 +2323,63 @@ chrome.runtime.onMessage.addListener(
             return;
           }
 
+          case "PIP_WALLET_CREATE_OR_IMPORT_PASSKEY": {
+            await createOrImportPipWalletWithPasskey({
+              passkey: msg.passkey,
+              secretKeyRaw: msg.secretKeyRaw,
+            });
+            pendingPasskeyAuthRequests.clear();
+            const pipWallet = await refreshPipWalletStatus(true);
+            const state = await getFullSnapshot();
+            sendResponse({ ok: true, pipWallet, state });
+            return;
+          }
+
+          case "PIP_WALLET_PASSKEY_PREPARE": {
+            prunePasskeyPending();
+            const encrypted = await readEncryptedVaultRecord();
+            if (!encrypted) {
+              sendResponse({ ok: false, error: "No 1-Click Session Key configured yet." });
+              return;
+            }
+            if (encrypted.version !== 2) {
+              sendResponse({
+                ok: false,
+                error: "This legacy session key uses a passphrase. Unlock it with your passphrase or wipe it to use a Passkey.",
+              });
+              return;
+            }
+            const challenge = crypto.getRandomValues(new Uint8Array(32));
+            const challengeB64 = bytesToBase64(challenge);
+            pendingPasskeyChallenges.set(challengeB64, {
+              challenge,
+              expiresAtMs: Date.now() + PASSKEY_CHALLENGE_TTL_MS,
+            });
+            sendResponse({
+              ok: true,
+              passkeyChallenge: {
+                challengeB64,
+                credentialIdB64: encrypted.credentialIdB64,
+                rpId: encrypted.rpId,
+                prfSaltB64: encrypted.unlockMethod === "passkey_prf" ? encrypted.prfSaltB64 : null,
+                unlockMethod: encrypted.unlockMethod,
+              },
+            });
+            return;
+          }
+
           case "PIP_WALLET_UNLOCK": {
             await unlockPipWallet(msg.passphrase);
+            const pipWallet = await refreshPipWalletStatus(true);
+            const state = await getFullSnapshot();
+            sendResponse({ ok: true, pipWallet, state });
+            return;
+          }
+
+          case "PIP_WALLET_UNLOCK_PASSKEY": {
+            const expectedChallenge = consumePasskeyChallenge(msg.proof.challengeB64);
+            await unlockPipWalletWithPasskey(msg.proof, expectedChallenge);
+            pendingPasskeyAuthRequests.clear();
             const pipWallet = await refreshPipWalletStatus(true);
             const state = await getFullSnapshot();
             sendResponse({ ok: true, pipWallet, state });
@@ -2305,6 +2396,8 @@ chrome.runtime.onMessage.addListener(
 
           case "PIP_WALLET_WIPE": {
             await wipePipWallet();
+            pendingPasskeyChallenges.clear();
+            pendingPasskeyAuthRequests.clear();
             const pipWallet = await refreshPipWalletStatus(false);
             const state = await getFullSnapshot();
             sendResponse({ ok: true, pipWallet, state });
@@ -2314,6 +2407,70 @@ chrome.runtime.onMessage.addListener(
           case "PIP_WALLET_EXPORT": {
             const exportedSecret = await exportPipWalletSecret(msg.passphrase);
             sendResponse({ ok: true, exportedSecret });
+            return;
+          }
+
+          case "PIP_WALLET_EXPORT_PASSKEY": {
+            const expectedChallenge = consumePasskeyChallenge(msg.proof.challengeB64);
+            const exportedSecret = await exportPipWalletSecretWithPasskey(
+              msg.proof,
+              expectedChallenge,
+            );
+            pendingPasskeyAuthRequests.clear();
+            sendResponse({ ok: true, exportedSecret });
+            return;
+          }
+
+          case "OPEN_PASSKEY_AUTH": {
+            prunePasskeyPending();
+            if (msg.action === "import") {
+              // Validate secret key immediately before opening the Passkey window
+              parseSolanaSecretKey(msg.secretKeyRaw ?? "");
+            }
+            const requestId = `pk_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
+            const entry: PendingPasskeyAuthRequest = {
+              requestId,
+              action: msg.action,
+              ...(msg.action === "import" && msg.secretKeyRaw
+                ? { secretKeyRaw: msg.secretKeyRaw }
+                : {}),
+              ...(msg.walletLabel ? { walletLabel: msg.walletLabel } : {}),
+              createdAtMs: Date.now(),
+            };
+            pendingPasskeyAuthRequests.set(requestId, entry);
+
+            const authUrl = chrome.runtime.getURL(
+              `${PASSKEY_AUTH_PAGE_PATH}?req=${encodeURIComponent(requestId)}`,
+            );
+            const lastWin = await chrome.windows.getLastFocused().catch(() => null);
+            const width = 420;
+            const height = msg.action === "export" ? 450 : 400;
+            const left =
+              lastWin && typeof lastWin.left === "number" && typeof lastWin.width === "number"
+                ? Math.max(0, Math.round(lastWin.left + (lastWin.width - width) / 2))
+                : undefined;
+            const top =
+              lastWin && typeof lastWin.top === "number" && typeof lastWin.height === "number"
+                ? Math.max(0, Math.round(lastWin.top + (lastWin.height - height) / 2))
+                : undefined;
+
+            await chrome.windows.create({
+              url: authUrl,
+              type: "popup",
+              width,
+              height,
+              ...(left !== undefined ? { left } : {}),
+              ...(top !== undefined ? { top } : {}),
+              focused: true,
+            });
+            sendResponse({ ok: true });
+            return;
+          }
+
+          case "PASSKEY_AUTH_GET_PENDING": {
+            prunePasskeyPending();
+            const req = pendingPasskeyAuthRequests.get(msg.requestId) ?? null;
+            sendResponse({ ok: true, pendingPasskeyAuth: req });
             return;
           }
 

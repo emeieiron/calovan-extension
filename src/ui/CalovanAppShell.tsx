@@ -464,6 +464,7 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
       {settingsOpen ? (
         <SettingsSheet
           snapshot={snapshot}
+          surface={surface}
           onSendMessage={onSendMessage}
           onDetectWallet={onDetectWallet}
           onClose={() => setSettingsOpen(false)}

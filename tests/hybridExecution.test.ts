@@ -6,12 +6,21 @@ import {
   resolvePhoenixExecutionRoute,
 } from "../src/background/hybridExecutionPolicy";
 import {
+  bytesToBase64,
+  bytesToBase64Url,
+  decryptSeedWithPasskeyAssertion,
+  decryptSeedWithPasskeyPrf,
   decryptSeedWithPassphrase,
+  derSignatureToP1363,
   deriveAddressFromSeed,
+  encryptSeedWithPasskeyAssertion,
+  encryptSeedWithPasskeyPrf,
   encryptSeedWithPassphrase,
   exportSolanaSecretKeyBase58,
+  getVaultUnlockMethod,
   parseSolanaSecretKey,
   signWireTransactionWithSeed,
+  verifyPasskeyAssertion,
 } from "../src/background/pipWalletVault";
 import {
   DEFAULT_PIP_WALLET_STATUS,
@@ -74,6 +83,138 @@ describe("pipWalletVault (PBKDF2 + AES-GCM encryption & local Ed25519 Solana sig
     expect(signed.signature).toMatch(/^[1-9A-HJ-NP-Za-km-z]{64,90}$/);
     expect(signed.signedTransactionBase64).not.toBe(unsignedB64);
   });
+
+  it("encrypts and decrypts via WebAuthn Passkey PRF (HKDF-SHA-256 + AES-256-GCM) and rejects wrong PRF secrets", async () => {
+    const seed = crypto.getRandomValues(new Uint8Array(32));
+    const expectedPubkey = await deriveAddressFromSeed(seed);
+    const prfSalt = crypto.getRandomValues(new Uint8Array(32));
+    const prfSecret = crypto.getRandomValues(new Uint8Array(32));
+    const wrongPrfSecret = crypto.getRandomValues(new Uint8Array(32));
+    const credIdB64 = bytesToBase64(crypto.getRandomValues(new Uint8Array(24)));
+
+    const encrypted = await encryptSeedWithPasskeyPrf(seed, {
+      credentialIdB64: credIdB64,
+      rpId: null,
+      prfSaltB64: bytesToBase64(prfSalt),
+      prfSecret,
+    });
+    expect(encrypted.version).toBe(2);
+    expect(encrypted.unlockMethod).toBe("passkey_prf");
+    expect(getVaultUnlockMethod(encrypted)).toBe("passkey_prf");
+    expect(encrypted.publicKey).toBe(expectedPubkey);
+    expect("deviceWrapKeyB64" in encrypted).toBe(false);
+
+    const decrypted = await decryptSeedWithPasskeyPrf(encrypted, prfSecret);
+    expect(Array.from(decrypted)).toEqual(Array.from(seed));
+
+    await expect(decryptSeedWithPasskeyPrf(encrypted, wrongPrfSecret)).rejects.toThrow(
+      /passkey verification/i,
+    );
+  });
+
+  it("verifies real ECDSA P-256 WebAuthn DER assertions for non-PRF passkey fallback and rejects tampered proofs", async () => {
+    const p1363ToDer = (raw64: Uint8Array): Uint8Array => {
+      const encodeInt = (bytes: Uint8Array): Uint8Array => {
+        let start = 0;
+        while (start < bytes.length - 1 && bytes[start] === 0) start++;
+        let trimmed = bytes.subarray(start);
+        if (trimmed[0] & 0x80) {
+          const prefixed = new Uint8Array(trimmed.length + 1);
+          prefixed[0] = 0x00;
+          prefixed.set(trimmed, 1);
+          trimmed = prefixed;
+        }
+        const out = new Uint8Array(2 + trimmed.length);
+        out[0] = 0x02;
+        out[1] = trimmed.length;
+        out.set(trimmed, 2);
+        return out;
+      };
+      const rDer = encodeInt(raw64.subarray(0, 32));
+      const sDer = encodeInt(raw64.subarray(32, 64));
+      const seq = new Uint8Array(2 + rDer.length + sDer.length);
+      seq[0] = 0x30;
+      seq[1] = rDer.length + sDer.length;
+      seq.set(rDer, 2);
+      seq.set(sDer, 2 + rDer.length);
+      return seq;
+    };
+
+    const seed = crypto.getRandomValues(new Uint8Array(32));
+    const ecKeyPair = await crypto.subtle.generateKey(
+      { name: "ECDSA", namedCurve: "P-256" },
+      true,
+      ["sign", "verify"],
+    );
+    const spkiBytes = new Uint8Array(await crypto.subtle.exportKey("spki", ecKeyPair.publicKey));
+    const credIdB64 = bytesToBase64(crypto.getRandomValues(new Uint8Array(24)));
+
+    const encrypted = await encryptSeedWithPasskeyAssertion(seed, {
+      credentialIdB64: credIdB64,
+      rpId: null,
+      publicKeySpkiB64: bytesToBase64(spkiBytes),
+      publicKeyAlg: -7,
+    });
+    expect(encrypted.version).toBe(2);
+    expect(getVaultUnlockMethod(encrypted)).toBe("passkey_assertion");
+
+    const challenge = crypto.getRandomValues(new Uint8Array(32));
+    const clientDataJSON = new TextEncoder().encode(
+      JSON.stringify({
+        type: "webauthn.get",
+        challenge: bytesToBase64Url(challenge),
+        origin: "chrome-extension://test",
+      }),
+    );
+    const authData = new Uint8Array(37);
+    authData[32] = 0x05; // UP + UV flags set
+
+    const clientDataHash = new Uint8Array(await crypto.subtle.digest("SHA-256", clientDataJSON));
+    const signedData = new Uint8Array(authData.length + clientDataHash.length);
+    signedData.set(authData, 0);
+    signedData.set(clientDataHash, authData.length);
+
+    const rawSig = new Uint8Array(
+      await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, ecKeyPair.privateKey, signedData),
+    );
+    const derSig = p1363ToDer(rawSig);
+    expect(Array.from(derSignatureToP1363(derSig))).toEqual(Array.from(rawSig));
+
+    const decrypted = await decryptSeedWithPasskeyAssertion(encrypted, {
+      expectedChallenge: challenge,
+      credentialIdB64: credIdB64,
+      authenticatorData: authData,
+      clientDataJSON,
+      signature: derSig,
+    });
+    expect(Array.from(decrypted)).toEqual(Array.from(seed));
+
+    // Wrong challenge must fail verification
+    const wrongChallenge = crypto.getRandomValues(new Uint8Array(32));
+    expect(
+      await verifyPasskeyAssertion({
+        record: encrypted,
+        expectedChallenge: wrongChallenge,
+        credentialIdB64: credIdB64,
+        authenticatorData: authData,
+        clientDataJSON,
+        signature: derSig,
+      }),
+    ).toBe(false);
+
+    // Missing User Presence (UP) flag must fail verification
+    const badFlagsAuthData = new Uint8Array(authData);
+    badFlagsAuthData[32] = 0x00;
+    await expect(
+      decryptSeedWithPasskeyAssertion(encrypted, {
+        expectedChallenge: challenge,
+        credentialIdB64: credIdB64,
+        authenticatorData: badFlagsAuthData,
+        clientDataJSON,
+        signature: derSig,
+      }),
+    ).rejects.toThrow(/passkey verification failed/i);
+  });
 });
 
 describe("hybridExecutionPolicy (strict Option 1 fallback unless Option 2 is fully configured & funded)", () => {
@@ -83,6 +224,7 @@ describe("hybridExecutionPolicy (strict Option 1 fallback unless Option 2 is ful
   const readyStatus: PipWalletStatusSnapshot = {
     configured: true,
     unlocked: true,
+    unlockMethod: "passkey_prf",
     publicKey: PIP_WALLET,
     solBalance: 0.02,
     usdcBalance: 25,

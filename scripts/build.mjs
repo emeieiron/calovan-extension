@@ -28,6 +28,7 @@ await viteBuild({
         sidepanel: path.join(root, "sidepanel.html"),
         offscreen: path.join(root, "offscreen.html"),
         "mic-permission": path.join(root, "mic-permission.html"),
+        "passkey-auth": path.join(root, "passkey-auth.html"),
         pip: path.join(root, "pip.html"),
       },
       output: {

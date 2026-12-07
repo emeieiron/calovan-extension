@@ -11,6 +11,7 @@ import type {
   ExtensionStateSnapshot,
   PhoenixCandle,
   PipWalletStatusSnapshot,
+  PipWalletUnlockMethod,
   RoomReactionKind,
   RoomSocketCommand,
   SyncedChartDrawing,
@@ -71,6 +72,43 @@ export interface PendingCompanionSignRequest {
   createdAtMs: number;
 }
 
+export interface PasskeyEnrollPayload {
+  mode: "passkey_prf" | "passkey_assertion";
+  credentialIdB64: string;
+  rpId: string | null;
+  prfSaltB64?: string;
+  prfSecretB64?: string;
+  publicKeySpkiB64?: string;
+  publicKeyAlg?: number;
+}
+
+export interface PasskeyUnlockPayload {
+  challengeB64: string;
+  credentialIdB64: string;
+  authenticatorDataB64: string;
+  clientDataJSONB64: string;
+  signatureB64: string;
+  prfSecretB64?: string;
+}
+
+export interface PasskeyPrepareChallenge {
+  challengeB64: string;
+  credentialIdB64: string;
+  rpId: string | null;
+  prfSaltB64: string | null;
+  unlockMethod: PipWalletUnlockMethod;
+}
+
+export type PasskeyAuthAction = "create" | "import" | "unlock" | "export";
+
+export interface PendingPasskeyAuthRequest {
+  requestId: string;
+  action: PasskeyAuthAction;
+  secretKeyRaw?: string;
+  walletLabel?: string;
+  createdAtMs: number;
+}
+
 /** Messages sent from UI surfaces (Content Script, Popup, Side Panel, Mic Helper, Companion Signer) to Background SW. */
 export type UiToBackgroundMessage =
   | { type: "GET_STATE" }
@@ -106,11 +144,26 @@ export type UiToBackgroundMessage =
   | { type: "PHOENIX_AUTHORIZE_DELEGATE"; revoke?: boolean }
   | { type: "CONNECT_WALLET_VIA_SIGNER" }
   | { type: "PIP_WALLET_CREATE_OR_IMPORT"; passphrase: string; secretKeyRaw?: string }
+  | {
+      type: "PIP_WALLET_CREATE_OR_IMPORT_PASSKEY";
+      passkey: PasskeyEnrollPayload;
+      secretKeyRaw?: string;
+    }
+  | { type: "PIP_WALLET_PASSKEY_PREPARE" }
   | { type: "PIP_WALLET_UNLOCK"; passphrase: string }
+  | { type: "PIP_WALLET_UNLOCK_PASSKEY"; proof: PasskeyUnlockPayload }
   | { type: "PIP_WALLET_LOCK" }
   | { type: "PIP_WALLET_WIPE" }
   | { type: "PIP_WALLET_EXPORT"; passphrase: string }
+  | { type: "PIP_WALLET_EXPORT_PASSKEY"; proof: PasskeyUnlockPayload }
   | { type: "PIP_WALLET_REFRESH_STATUS" }
+  | {
+      type: "OPEN_PASSKEY_AUTH";
+      action: PasskeyAuthAction;
+      secretKeyRaw?: string;
+      walletLabel?: string;
+    }
+  | { type: "PASSKEY_AUTH_GET_PENDING"; requestId: string }
   | { type: "SIGNER_GET_PENDING"; requestId: string }
   | {
       type: "SIGNER_COMPLETE";
@@ -219,6 +272,8 @@ export type BackgroundResponse =
       phoenixCollateral?: { freeCollateralUsd: number | null; effectiveCollateralUsd: number | null };
       phoenixExecution?: PhoenixOrderExecutionResult;
       pipWallet?: PipWalletStatusSnapshot;
+      passkeyChallenge?: PasskeyPrepareChallenge;
+      pendingPasskeyAuth?: PendingPasskeyAuthRequest | null;
       exportedSecret?: { publicKey: string; secretKeyBase58: string };
       walletAddress?: string | null;
       delegationResult?: {

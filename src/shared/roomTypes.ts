@@ -332,9 +332,12 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   roomBaseUrl: DEFAULT_ROOM_BASE_URL,
 };
 
+export type PipWalletUnlockMethod = "passkey_prf" | "passkey_assertion" | "passphrase";
+
 export interface PipWalletStatusSnapshot {
   configured: boolean;
   unlocked: boolean;
+  unlockMethod: PipWalletUnlockMethod | null;
   publicKey: string | null;
   solBalance: number | null;
   usdcBalance: number | null;
@@ -349,6 +352,7 @@ export interface PipWalletStatusSnapshot {
 export const DEFAULT_PIP_WALLET_STATUS: PipWalletStatusSnapshot = {
   configured: false,
   unlocked: false,
+  unlockMethod: null,
   publicKey: null,
   solBalance: null,
   usdcBalance: null,
