@@ -673,7 +673,7 @@ export const PipExecutionDrawer: React.FC<PipExecutionDrawerProps> = ({
           type="url"
           className="cal-input"
           style={{ flex: 1, height: 28, fontSize: 10, padding: "0 8px" }}
-          placeholder="Custom Solana RPC URL (optional, defaults to mainnet-beta)"
+          placeholder="Custom Solana RPC URL (defaults to Calovan RPC)"
           value={rpcDraft}
           onChange={(e) => setRpcDraft(e.target.value)}
         />
@@ -695,7 +695,7 @@ export const PipExecutionDrawer: React.FC<PipExecutionDrawerProps> = ({
       </div>
 
       {/* Status & Error */}
-      {(error || pipWallet.checkError) && (
+      {(error || (!busyAction && pipWallet.checkError)) && (
         <div
           style={{
             padding: "6px 8px",

@@ -402,15 +402,28 @@ export const PhoenixPipTerminal: React.FC<PhoenixPipTerminalProps> = ({
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          gap: 8,
-          padding: "8px 10px",
+          gap: 6,
+          padding: "7px 8px",
           background: "#0B0B0B",
           borderBottom: "1px solid #1C1C1C",
           flexShrink: 0,
+          overflow: "hidden",
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-          <span className={stream.connected ? "cal-dot-live" : "cal-dot-offline"} />
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
+            flex: 1,
+            minWidth: 0,
+            overflow: "hidden",
+          }}
+        >
+          <span
+            className={stream.connected ? "cal-dot-live" : "cal-dot-offline"}
+            style={{ flexShrink: 0 }}
+          />
           <select
             aria-label="Select Phoenix market"
             value={symbol}
@@ -424,32 +437,45 @@ export const PhoenixPipTerminal: React.FC<PhoenixPipTerminalProps> = ({
               background: "#161616",
               color: "#F5F5F5",
               border: "1px solid #2A2A2A",
-              borderRadius: 8,
-              padding: "3px 6px",
-              fontSize: 12,
+              borderRadius: 7,
+              padding: "2px 4px",
+              fontSize: 11,
               fontWeight: 700,
               cursor: "pointer",
               outline: "none",
+              flexShrink: 0,
+              maxWidth: 74,
             }}
           >
             {marketOptions.map((m) => (
               <option key={m} value={m} style={{ background: "#121212", color: "#F5F5F5" }}>
-                {m}-PERP
+                {m}
               </option>
             ))}
           </select>
 
-          <div style={{ display: "flex", alignItems: "baseline", gap: 6, minWidth: 0 }}>
-            <span className="cal-tabular" style={{ fontSize: 15, fontWeight: 700 }}>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "baseline",
+              gap: 4,
+              minWidth: 0,
+              overflow: "hidden",
+              whiteSpace: "nowrap",
+            }}
+          >
+            <span className="cal-tabular" style={{ fontSize: 13, fontWeight: 700, flexShrink: 0 }}>
               {markPrice > 0 ? formatPrice(markPrice) : "—"}
             </span>
             {change24h !== null && (
               <span
                 className="cal-tabular"
                 style={{
-                  fontSize: 11,
+                  fontSize: 10,
                   fontWeight: 600,
                   color: change24h >= 0 ? "#C4F564" : "#FF766B",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
                 }}
               >
                 {formatSignedPercent(change24h)}
@@ -458,7 +484,7 @@ export const PhoenixPipTerminal: React.FC<PhoenixPipTerminalProps> = ({
           </div>
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 5, flexShrink: 0 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 3, flexShrink: 0 }}>
           {room && (
             <>
               <span
@@ -467,17 +493,17 @@ export const PhoenixPipTerminal: React.FC<PhoenixPipTerminalProps> = ({
                 style={{
                   display: "inline-flex",
                   alignItems: "center",
-                  gap: 4,
-                  fontSize: 10,
+                  gap: 3,
+                  fontSize: 9,
                   fontWeight: 700,
                   color: "#C4F564",
                   background: "rgba(196, 245, 100, 0.12)",
                   border: "1px solid rgba(196, 245, 100, 0.3)",
-                  padding: "2px 6px",
+                  padding: "2px 5px",
                   borderRadius: 999,
                 }}
               >
-                <Radio size={10} />
+                <Radio size={9} />
                 {room.roomId}
               </span>
               <button
@@ -485,8 +511,8 @@ export const PhoenixPipTerminal: React.FC<PhoenixPipTerminalProps> = ({
                 title={voice.micMuted ? "Unmute room voice" : "Mute room voice"}
                 onClick={() => void onSendMessage({ type: "TOGGLE_MIC" })}
                 style={{
-                  width: 26,
-                  height: 26,
+                  width: 24,
+                  height: 24,
                   borderRadius: 999,
                   border: `1px solid ${voice.micMuted ? "#2A2A2A" : "#C4F564"}`,
                   background: voice.micMuted ? "#1A1A1A" : "#C4F564",
@@ -496,7 +522,7 @@ export const PhoenixPipTerminal: React.FC<PhoenixPipTerminalProps> = ({
                   justifyContent: "center",
                 }}
               >
-                {voice.micMuted ? <MicOff size={12} /> : <Mic size={12} />}
+                {voice.micMuted ? <MicOff size={11} /> : <Mic size={11} />}
               </button>
             </>
           )}
@@ -507,7 +533,7 @@ export const PhoenixPipTerminal: React.FC<PhoenixPipTerminalProps> = ({
               title="Pin as OS-level Always-On-Top Picture-in-Picture"
               onClick={onPinOnTop}
               style={{
-                padding: "3px 6px",
+                padding: room ? 4 : "3px 5px",
                 display: "inline-flex",
                 alignItems: "center",
                 gap: 3,
@@ -517,7 +543,7 @@ export const PhoenixPipTerminal: React.FC<PhoenixPipTerminalProps> = ({
               }}
             >
               <Pin size={11} />
-              Pin
+              {!room && <span>Pin</span>}
             </button>
           )}
           <button
@@ -526,7 +552,7 @@ export const PhoenixPipTerminal: React.FC<PhoenixPipTerminalProps> = ({
             title="Configure 1-Click Session Key & PiP Quick Wallet"
             onClick={() => setWalletDrawerOpen((v) => !v)}
             style={{
-              padding: "3px 6px",
+              padding: room ? 4 : "3px 5px",
               display: "inline-flex",
               alignItems: "center",
               gap: 3,
@@ -537,7 +563,7 @@ export const PhoenixPipTerminal: React.FC<PhoenixPipTerminalProps> = ({
             }}
           >
             <KeyRound size={11} />
-            {snapshot.pipWallet.unlocked ? "1-Click" : "Keys"}
+            {!room && <span>{snapshot.pipWallet.unlocked ? "1-Click" : "Keys"}</span>}
           </button>
           <button
             type="button"

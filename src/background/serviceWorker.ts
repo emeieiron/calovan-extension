@@ -40,6 +40,7 @@ import {
 import {
   fetchPhoenixOnChainDelegation,
   fetchSolAndUsdcBalances,
+  resetSolanaRpcCooldowns,
   sendSignedWireTransaction,
 } from "../venues/solanaRpc";
 import {
@@ -1890,6 +1891,9 @@ chrome.runtime.onMessage.addListener(
               });
             }
             const state = await updateSessionState((prev) => ({ ...prev }), { pushToTabs: true });
+            if (msg.patch.solanaRpcUrl !== undefined) {
+              resetSolanaRpcCooldowns();
+            }
             if (msg.patch.walletAddress !== undefined || msg.patch.solanaRpcUrl !== undefined) {
               void refreshPipWalletStatus(true);
             }
