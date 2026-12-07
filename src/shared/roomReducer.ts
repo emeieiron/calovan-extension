@@ -1,0 +1,281 @@
+import type {
+  ActiveRoomState,
+  RoomJoinResponseDto,
+  RoomSocketEvent,
+  SyncedChartDrawing,
+  SyncedRoomPosition,
+} from "./roomTypes";
+
+export const MAX_TRADE_CALLOUTS = 8;
+export const MAX_REACTIONS = 6;
+export const MAX_UNDO_ENTRIES = 30;
+
+export type RoomUndoEntry =
+  | { kind: "created"; drawing: SyncedChartDrawing }
+  | { kind: "modified"; previous: SyncedChartDrawing; current: SyncedChartDrawing }
+  | { kind: "deleted"; drawing: SyncedChartDrawing };
+
+export function normalizeBaseSymbol(raw: string): string {
+  return raw
+    .trim()
+    .toUpperCase()
+    .replace(/-PERP$/i, "")
+    .replace(/\/USD$/i, "")
+    .replace(/\/USDC$/i, "")
+    .split(/[-/_]/)[0]
+    ?.trim() ?? "";
+}
+
+export function computePositionRoePercent(
+  position: Pick<SyncedRoomPosition, "entryPrice" | "isLong" | "leverage">,
+  markPrice: number,
+): number | null {
+  if (
+    !Number.isFinite(markPrice) ||
+    markPrice <= 0 ||
+    !Number.isFinite(position.entryPrice) ||
+    position.entryPrice <= 0
+  ) {
+    return null;
+  }
+  const dir = position.isLong ? 1 : -1;
+  const move = ((markPrice - position.entryPrice) / position.entryPrice) * dir;
+  return move * Math.max(1, position.leverage) * 100;
+}
+
+export function createInitialRoomState(joined: RoomJoinResponseDto): ActiveRoomState {
+  const snap = joined.snapshot;
+  const isHost = joined.role === "owner" || snap.ownerId === joined.participantId;
+  const marketSymbol = normalizeBaseSymbol(joined.marketSymbol || joined.marketId) || joined.marketId;
+
+  return {
+    roomId: joined.roomId,
+    marketId: joined.marketId,
+    marketSymbol,
+    participantId: joined.participantId,
+    participantToken: joined.participantToken,
+    ownerId: snap.ownerId || (isHost ? joined.participantId : ""),
+    presenterId: snap.presenterId || snap.ownerId || joined.participantId,
+    isHost,
+    connected: false,
+    hostOnlyDraw: Boolean(snap.settings?.hostOnlyDraw),
+    locked: Boolean(snap.settings?.locked),
+    followingPresenter: !isHost,
+    viewport: snap.viewport ?? { timeframe: "FIVE_MINUTES", updatedAtMs: Date.now() },
+    participants: snap.participants ?? [],
+    drawings: snap.drawings ?? [],
+    positions: (snap.positions ?? []).map((p) => ({
+      ...p,
+      isSelf: p.participantId === joined.participantId,
+    })),
+    editingLocks: {},
+    laserPointers: {},
+    tradeCallouts: [],
+    activeCalloutBanner: null,
+    activeAlertBanner: null,
+    reactions: [],
+    notice: null,
+    endsAt: joined.endsAt,
+  };
+}
+
+export function upsertDrawingInList(
+  drawings: SyncedChartDrawing[],
+  incoming: SyncedChartDrawing,
+): SyncedChartDrawing[] {
+  const idx = drawings.findIndex((d) => d.id === incoming.id);
+  if (idx < 0) return [...drawings, incoming];
+  const existing = drawings[idx];
+  if (existing.revision > 0 && incoming.revision > 0 && incoming.revision < existing.revision) {
+    return drawings;
+  }
+  const next = drawings.slice();
+  next[idx] = incoming;
+  return next;
+}
+
+export interface RoomEventOptions {
+  localDraggingDrawingId?: string | null;
+}
+
+export function applyRoomSocketEvent(
+  state: ActiveRoomState,
+  event: RoomSocketEvent,
+  options: RoomEventOptions = {},
+): ActiveRoomState {
+  switch (event.type) {
+    case "pong":
+      return state;
+
+    case "snapshot": {
+      const isHost = event.ownerId === state.participantId;
+      let mergedDrawings = event.drawings ?? [];
+      if (options.localDraggingDrawingId) {
+        const localDrag = state.drawings.find((d) => d.id === options.localDraggingDrawingId);
+        if (localDrag) {
+          mergedDrawings = upsertDrawingInList(mergedDrawings, localDrag);
+        }
+      }
+      return {
+        ...state,
+        connected: true,
+        marketId: event.marketId || state.marketId,
+        marketSymbol:
+          normalizeBaseSymbol(event.marketSymbol || event.marketId || state.marketSymbol) ||
+          state.marketSymbol,
+        ownerId: event.ownerId,
+        presenterId: event.presenterId || event.ownerId,
+        isHost,
+        hostOnlyDraw: Boolean(event.settings?.hostOnlyDraw),
+        locked: Boolean(event.settings?.locked),
+        viewport: event.viewport ?? state.viewport,
+        participants: event.participants ?? [],
+        drawings: mergedDrawings,
+        positions: (event.positions ?? []).map((p) => ({
+          ...p,
+          isSelf: p.participantId === state.participantId,
+        })),
+      };
+    }
+
+    case "presence":
+      return { ...state, participants: event.participants };
+
+    case "drawing_upserted": {
+      if (event.drawing.id === options.localDraggingDrawingId) return state;
+      return {
+        ...state,
+        drawings: upsertDrawingInList(state.drawings, event.drawing),
+      };
+    }
+
+    case "drawing_removed": {
+      if (event.drawingId === options.localDraggingDrawingId) return state;
+      return {
+        ...state,
+        drawings: state.drawings.filter((d) => d.id !== event.drawingId),
+      };
+    }
+
+    case "drawings_cleared":
+      return {
+        ...state,
+        drawings: [],
+        notice: "Host cleared all drawings.",
+      };
+
+    case "positions_updated":
+      return {
+        ...state,
+        positions: event.positions.map((p) => ({
+          ...p,
+          isSelf: p.participantId === state.participantId,
+        })),
+      };
+
+    case "viewport_updated":
+      return {
+        ...state,
+        presenterId: event.presenterId || state.presenterId,
+        viewport: event.viewport,
+      };
+
+    case "room_meta_updated": {
+      const nextIsHost = event.ownerId === state.participantId;
+      const promoted = !state.isHost && nextIsHost;
+      return {
+        ...state,
+        ownerId: event.ownerId,
+        presenterId: event.presenterId || event.ownerId,
+        isHost: nextIsHost,
+        hostOnlyDraw: event.settings.hostOnlyDraw,
+        locked: event.settings.locked,
+        participants: state.participants.map((p) => ({
+          ...p,
+          role: p.id === event.ownerId ? "owner" : "editor",
+        })),
+        notice: promoted ? "You are now the host." : state.notice,
+      };
+    }
+
+    case "market_changed": {
+      const nextSymbol = normalizeBaseSymbol(event.marketSymbol || event.marketId) || event.marketId;
+      return {
+        ...state,
+        marketId: event.marketId,
+        marketSymbol: nextSymbol,
+        drawings: [],
+        positions: [],
+        editingLocks: {},
+        laserPointers: {},
+        viewport: event.viewport,
+        followingPresenter: state.presenterId !== state.participantId,
+        notice: `Moved room to ${nextSymbol}.`,
+      };
+    }
+
+    case "editing_lock": {
+      const nextLocks: Record<string, string> = {};
+      for (const [dId, pId] of Object.entries(state.editingLocks)) {
+        if (pId !== event.participantId) nextLocks[dId] = pId;
+      }
+      if (event.drawingId) {
+        nextLocks[event.drawingId] = event.participantId;
+      }
+      return { ...state, editingLocks: nextLocks };
+    }
+
+    case "force_mute":
+      return { ...state, notice: "Host muted your microphone." };
+
+    case "pointer_updated": {
+      const nextPointers = { ...state.laserPointers };
+      if (event.timeMs === null || event.price === null) {
+        delete nextPointers[event.participantId];
+      } else {
+        nextPointers[event.participantId] = {
+          participantId: event.participantId,
+          avatarSeed: event.avatarSeed,
+          displayName: event.displayName,
+          timeMs: event.timeMs,
+          price: event.price,
+          updatedAtMs: event.updatedAtMs,
+        };
+      }
+      return { ...state, laserPointers: nextPointers };
+    }
+
+    case "trade_callout":
+      return {
+        ...state,
+        tradeCallouts: [...state.tradeCallouts, event.callout].slice(-MAX_TRADE_CALLOUTS),
+        activeCalloutBanner: event.callout,
+      };
+
+    case "reaction_added":
+      return {
+        ...state,
+        reactions: [...state.reactions, event.reaction].slice(-MAX_REACTIONS),
+      };
+
+    case "price_alert_hit":
+      return {
+        ...state,
+        activeAlertBanner: event.alert,
+      };
+
+    case "room_ended":
+      return state;
+
+    case "error": {
+      if (event.code === "drawing_limit" && event.drawingId) {
+        return {
+          ...state,
+          drawings: state.drawings.filter((d) => d.id !== event.drawingId),
+          notice: event.message,
+        };
+      }
+      return { ...state, notice: event.message };
+    }
+  }
+}

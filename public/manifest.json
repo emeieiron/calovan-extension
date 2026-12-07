@@ -1,0 +1,59 @@
+{
+  "manifest_version": 3,
+  "name": "Calovan Live",
+  "version": "0.1.0",
+  "description": "Collaborate live on phoenix.trade with synced markets, chart annotations, verified positions, trade callouts, and voice rooms.",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_title": "Calovan Live",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": [
+    "storage",
+    "tabs",
+    "offscreen",
+    "sidePanel",
+    "alarms"
+  ],
+  "host_permissions": [
+    "https://www.phoenix.trade/*",
+    "https://phoenix.trade/*",
+    "https://live.mcxross.xyz/*",
+    "https://perp-api.phoenix.trade/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.phoenix.trade/*",
+        "https://phoenix.trade/*"
+      ],
+      "js": ["page-bridge.js"],
+      "world": "MAIN",
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.phoenix.trade/*",
+        "https://phoenix.trade/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

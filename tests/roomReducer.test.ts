@@ -1,0 +1,106 @@
+import { describe, expect, it } from "vitest";
+import {
+  applyRoomSocketEvent,
+  computePositionRoePercent,
+  createInitialRoomState,
+  normalizeBaseSymbol,
+} from "../src/shared/roomReducer";
+import type { RoomJoinResponseDto, SyncedChartDrawing } from "../src/shared/roomTypes";
+
+const baseJoin: RoomJoinResponseDto = {
+  roomId: "2XWXNU",
+  marketId: "SOL",
+  marketSymbol: "SOL",
+  participantId: "alice:1",
+  participantToken: "tok-123",
+  role: "owner",
+  endsAt: Date.now() + 3_600_000,
+  snapshot: {
+    roomId: "2XWXNU",
+    marketId: "SOL",
+    marketSymbol: "SOL",
+    ownerId: "alice:1",
+    presenterId: "alice:1",
+    settings: { hostOnlyDraw: false, locked: false },
+    viewport: { timeframe: "FIVE_MINUTES", updatedAtMs: 100 },
+    participants: [{ id: "alice:1", avatarSeed: 1, venue: "phoenix", role: "owner" }],
+    drawings: [],
+    positions: [],
+  },
+};
+
+describe("roomReducer", () => {
+  it("normalizes cross-venue market symbols cleanly", () => {
+    expect(normalizeBaseSymbol("SOL-PERP")).toBe("SOL");
+    expect(normalizeBaseSymbol("btc/usd")).toBe("BTC");
+    expect(normalizeBaseSymbol("SPCX")).toBe("SPCX");
+  });
+
+  it("computes leveraged ROE percent for longs and shorts", () => {
+    expect(computePositionRoePercent({ isLong: true, entryPrice: 100, leverage: 10 }, 105)).toBeCloseTo(50);
+    expect(computePositionRoePercent({ isLong: false, entryPrice: 100, leverage: 5 }, 96)).toBeCloseTo(20);
+  });
+
+  it("enforces monotonic drawing revisions and resets state on market_changed", () => {
+    let state = createInitialRoomState(baseJoin);
+    const v2: SyncedChartDrawing = {
+      type: "horizontal_level",
+      id: "lvl-1",
+      price: 185,
+      authorId: "bob:2",
+      updatedAtMs: 200,
+      revision: 2,
+    };
+    const staleV1: SyncedChartDrawing = { ...v2, price: 180, revision: 1 };
+
+    state = applyRoomSocketEvent(state, { type: "drawing_upserted", drawing: v2 });
+    expect(state.drawings).toHaveLength(1);
+    expect((state.drawings[0] as Extract<SyncedChartDrawing, { type: "horizontal_level" }>).price).toBe(185);
+
+    state = applyRoomSocketEvent(state, { type: "drawing_upserted", drawing: staleV1 });
+    expect((state.drawings[0] as Extract<SyncedChartDrawing, { type: "horizontal_level" }>).price).toBe(185);
+
+    state = applyRoomSocketEvent(state, {
+      type: "market_changed",
+      marketId: "BTC",
+      marketSymbol: "BTC",
+      viewport: { timeframe: "FIFTEEN_MINUTES", updatedAtMs: 300 },
+    });
+    expect(state.marketSymbol).toBe("BTC");
+    expect(state.drawings).toHaveLength(0);
+    expect(state.positions).toHaveLength(0);
+  });
+
+  it("tracks trade callouts and reactions", () => {
+    let state = createInitialRoomState(baseJoin);
+    state = applyRoomSocketEvent(state, {
+      type: "trade_callout",
+      callout: {
+        id: "c1",
+        participantId: "bob:2",
+        avatarSeed: 22,
+        action: "opened",
+        isLong: true,
+        price: 186.4,
+        leverage: 10,
+        marketSymbol: "SOL",
+        createdAtMs: 1000,
+      },
+    });
+    expect(state.activeCalloutBanner?.price).toBe(186.4);
+    expect(state.tradeCallouts).toHaveLength(1);
+
+    state = applyRoomSocketEvent(state, {
+      type: "reaction_added",
+      reaction: {
+        id: "r1",
+        participantId: "bob:2",
+        avatarSeed: 22,
+        kind: "fire",
+        createdAtMs: 1100,
+      },
+    });
+    expect(state.reactions).toHaveLength(1);
+    expect(state.reactions[0].kind).toBe("fire");
+  });
+});

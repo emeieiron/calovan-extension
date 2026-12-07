@@ -1,0 +1,813 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import {
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Crosshair,
+  GripVertical,
+  Mic,
+  MicOff,
+  Radio,
+  Sparkles,
+  X,
+} from "lucide-react";
+import type {
+  OrderPrefillRequest,
+  OrderPrefillResult,
+} from "../../shared/extensionMessages";
+import {
+  formatPrice,
+  formatSignedPercent,
+  roomParticipantDisplayLabel,
+} from "../../shared/identicon";
+import { parseRoomInvite } from "../../shared/roomInvite";
+import {
+  ROOM_REACTIONS,
+  type ChartTimeframe,
+  type RoomViewport,
+  type SyncedChartDrawing,
+} from "../../shared/roomTypes";
+import { RoomAvatarStack } from "../../ui/RoomAvatar";
+import { RoomPanel } from "../../ui/RoomPanel";
+import { useExtensionState } from "../../ui/useExtensionState";
+import { phoenixSiteAdapter } from "../../venues/phoenix/phoenixAdapter";
+import type { TvQuickToolAction, TvSyncStatePayload } from "../tradingViewBridge";
+
+function clampPosition(left: number, top: number, width: number, height: number) {
+  const maxLeft = Math.max(8, window.innerWidth - width - 8);
+  const maxTop = Math.max(8, window.innerHeight - height - 8);
+  return {
+    left: Math.max(8, Math.min(left, maxLeft)),
+    top: Math.max(8, Math.min(top, maxTop)),
+  };
+}
+
+export const PhoenixOverlayApp: React.FC = () => {
+  const [marketSymbol, setMarketSymbol] = useState<string>(
+    () => phoenixSiteAdapter.parseMarketFromUrl(window.location.href)?.marketSymbol ?? "SOL",
+  );
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [reactionsOpen, setReactionsOpen] = useState(false);
+  const [laserEnabled, setLaserEnabled] = useState(false);
+  const [tvStatus, setTvStatus] = useState<{ connected: boolean; chartSymbol: string | null }>({
+    connected: false,
+    chartSymbol: null,
+  });
+  const [prefillToast, setPrefillToast] = useState<OrderPrefillResult | null>(null);
+  const [urlInviteCode, setUrlInviteCode] = useState<string | null>(
+    () => parseRoomInvite(window.location.href)?.roomId ?? null,
+  );
+  const [liveAnnouncement, setLiveAnnouncement] = useState("");
+  const [viewportSize, setViewportSize] = useState(() => ({
+    width: window.innerWidth,
+    height: window.innerHeight,
+  }));
+
+  // Accessible draggable floating bar position (always clamped inside current viewport)
+  const [barPos, setBarPos] = useState<{ left: number; top: number }>(() => ({
+    left: Math.max(16, window.innerWidth - 360),
+    top: 14,
+  }));
+  const [dragging, setDragging] = useState(false);
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const pillRef = useRef<HTMLDivElement | null>(null);
+  const dragOffsetRef = useRef({ x: 0, y: 0 });
+
+  const runPrefill = useCallback(async (prefill: OrderPrefillRequest) => {
+    const result = await phoenixSiteAdapter.prefillOrderForm(prefill);
+    setPrefillToast(result);
+    setTimeout(() => {
+      setPrefillToast((prev) => (prev === result ? null : prev));
+    }, 6_500);
+  }, []);
+
+  const { snapshot, sendMessage } = useExtensionState("phoenix-overlay", {
+    onPrefillOrderForm: (prefill) => {
+      void runPrefill(prefill);
+    },
+  });
+
+  // Listen to MAIN-world page bridge (URL transitions + native TradingView chart events)
+  useEffect(() => {
+    const onWindowMessage = (event: MessageEvent) => {
+      if (event.source !== window) return;
+      const data = event.data as
+        | {
+            source?: string;
+            type?: string;
+            url?: string;
+            connected?: boolean;
+            chartSymbol?: string | null;
+            drawing?: SyncedChartDrawing;
+            drawingId?: string;
+            timeframe?: ChartTimeframe;
+            viewport?: RoomViewport;
+            timeMs?: number | null;
+            price?: number | null;
+          }
+        | null;
+      if (!data || data.source !== "calovan-page-bridge") return;
+
+      switch (data.type) {
+        case "URL_CHANGED": {
+          if (data.url) {
+            const ctx = phoenixSiteAdapter.parseMarketFromUrl(data.url);
+            if (ctx) setMarketSymbol(ctx.marketSymbol);
+            const invite = parseRoomInvite(data.url);
+            if (invite) setUrlInviteCode(invite.roomId);
+          }
+          break;
+        }
+        case "TV_BRIDGE_STATUS": {
+          setTvStatus({
+            connected: Boolean(data.connected),
+            chartSymbol: data.chartSymbol ?? null,
+          });
+          break;
+        }
+        case "TV_DRAWING_UPSERT": {
+          if (data.drawing) {
+            void sendMessage({ type: "UPSERT_DRAWING", drawing: data.drawing });
+          }
+          break;
+        }
+        case "TV_DRAWING_REMOVE": {
+          if (data.drawingId) {
+            void sendMessage({ type: "REMOVE_DRAWING", drawingId: data.drawingId });
+          }
+          break;
+        }
+        case "TV_VIEWPORT_CHANGED": {
+          if (data.viewport) {
+            void sendMessage({
+              type: "SEND_ROOM_COMMAND",
+              command: {
+                type: "sync_viewport",
+                viewport: data.viewport,
+              },
+            });
+          }
+          break;
+        }
+        case "TV_TIMEFRAME_CHANGED": {
+          if (data.timeframe) {
+            void sendMessage({
+              type: "SEND_ROOM_COMMAND",
+              command: {
+                type: "sync_viewport",
+                viewport: {
+                  timeframe: data.timeframe,
+                  updatedAtMs: Date.now(),
+                },
+              },
+            });
+          }
+          break;
+        }
+        case "TV_POINTER_MOVE": {
+          void sendMessage({
+            type: "SEND_ROOM_COMMAND",
+            command: {
+              type: "pointer_move",
+              timeMs: data.timeMs ?? null,
+              price: data.price ?? null,
+            },
+          });
+          break;
+        }
+      }
+    };
+
+    window.addEventListener("message", onWindowMessage);
+    window.postMessage({ source: "calovan-content", type: "TV_REQUEST_STATUS" }, "*");
+    return () => window.removeEventListener("message", onWindowMessage);
+  }, [sendMessage]);
+
+  // Turn off laser mode cleanly if leaving room
+  useEffect(() => {
+    if (!snapshot.room && laserEnabled) {
+      setLaserEnabled(false);
+    }
+  }, [snapshot.room, laserEnabled]);
+
+  // Push live room state into MAIN-world TradingView bridge whenever room/prices/laser change
+  useEffect(() => {
+    const room = snapshot.room;
+    const activeMark =
+      snapshot.markPrices[(room?.marketSymbol || marketSymbol).toUpperCase()] ?? 0;
+
+    const payload: TvSyncStatePayload = {
+      pageMarketSymbol: marketSymbol,
+      markPrice: activeMark,
+      laserEnabled: Boolean(room) && laserEnabled,
+      room: room
+        ? {
+            roomId: room.roomId,
+            marketSymbol: room.marketSymbol,
+            participantId: room.participantId,
+            presenterId: room.presenterId,
+            isHost: room.isHost,
+            hostOnlyDraw: room.hostOnlyDraw,
+            followingPresenter: room.followingPresenter,
+            viewport: room.viewport,
+            participants: room.participants,
+            drawings: room.drawings,
+            positions: room.positions,
+            laserPointers: room.laserPointers,
+          }
+        : null,
+    };
+
+    window.postMessage({ source: "calovan-content", type: "TV_SYNC_STATE", payload }, "*");
+  }, [snapshot.room, snapshot.markPrices, marketSymbol, laserEnabled]);
+
+  // Re-clamp bar on BOTH window resize AND bar/pill content resize (e.g., entering room or opening Side Panel)
+  const reclampBar = useCallback(() => {
+    setViewportSize({ width: window.innerWidth, height: window.innerHeight });
+    const pillEl = pillRef.current ?? barRef.current;
+    if (!pillEl) return;
+    const r = pillEl.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return;
+    setBarPos((prev) => clampPosition(prev.left, prev.top, r.width, r.height));
+  }, []);
+
+  useEffect(() => {
+    window.addEventListener("resize", reclampBar);
+    const obs =
+      typeof ResizeObserver === "function"
+        ? new ResizeObserver(() => reclampBar())
+        : null;
+    if (obs && pillRef.current) obs.observe(pillRef.current);
+    reclampBar();
+    return () => {
+      window.removeEventListener("resize", reclampBar);
+      obs?.disconnect();
+    };
+  }, [reclampBar]);
+
+  const detectWalletFromPage = useCallback((): Promise<string | null> => {
+    return new Promise((resolve) => {
+      const requestId = `w-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+      const timer = window.setTimeout(() => {
+        window.removeEventListener("message", onMsg);
+        resolve(null);
+      }, 1_000);
+      const onMsg = (event: MessageEvent) => {
+        if (event.source !== window) return;
+        const data = event.data as {
+          source?: string;
+          type?: string;
+          requestId?: string;
+          address?: string | null;
+        } | null;
+        if (
+          !data ||
+          data.source !== "calovan-page-bridge" ||
+          data.type !== "WALLET_RESULT" ||
+          data.requestId !== requestId
+        ) {
+          return;
+        }
+        window.clearTimeout(timer);
+        window.removeEventListener("message", onMsg);
+        resolve(data.address ?? null);
+      };
+      window.addEventListener("message", onMsg);
+      window.postMessage({ source: "calovan-content", type: "READ_WALLET", requestId }, "*");
+    });
+  }, []);
+
+  const sendQuickTool = useCallback((action: TvQuickToolAction) => {
+    window.postMessage({ source: "calovan-content", type: "TV_QUICK_TOOL", payload: action }, "*");
+  }, []);
+
+  // Pointer & keyboard drag handlers on dedicated drag handle button
+  const handleDragPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const el = pillRef.current ?? barRef.current;
+    if (e.button !== 0 || !el) return;
+    const rect = el.getBoundingClientRect();
+    dragOffsetRef.current = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setDragging(true);
+  };
+
+  const handleDragPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const el = pillRef.current ?? barRef.current;
+    if (!e.currentTarget.hasPointerCapture(e.pointerId) || !el) return;
+    const rect = el.getBoundingClientRect();
+    setBarPos(
+      clampPosition(
+        e.clientX - dragOffsetRef.current.x,
+        e.clientY - dragOffsetRef.current.y,
+        rect.width,
+        rect.height,
+      ),
+    );
+  };
+
+  const handleDragLostCapture = () => {
+    setDragging(false);
+  };
+
+  const handleDragKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    const el = pillRef.current ?? barRef.current;
+    if (!el) return;
+    const step = 18;
+    const rect = el.getBoundingClientRect();
+    let dx = 0;
+    let dy = 0;
+    let label = "";
+    if (e.key === "ArrowLeft") {
+      dx = -step;
+      label = "moved left";
+    } else if (e.key === "ArrowRight") {
+      dx = step;
+      label = "moved right";
+    } else if (e.key === "ArrowUp") {
+      dy = -step;
+      label = "moved up";
+    } else if (e.key === "ArrowDown") {
+      dy = step;
+      label = "moved down";
+    } else {
+      return;
+    }
+    e.preventDefault();
+    setBarPos((prev) => clampPosition(prev.left + dx, prev.top + dy, rect.width, rect.height));
+    setLiveAnnouncement(`Calovan bar ${label}`);
+    setTimeout(() => setLiveAnnouncement(""), 1_000);
+  };
+
+  const { room, voice } = snapshot;
+  const pillOnLeftHalf = barPos.left < viewportSize.width / 2 - 120;
+  const drawerMaxHeight = Math.max(240, Math.min(620, viewportSize.height - barPos.top - 72));
+  const responsivePanelWidth = Math.min(344, Math.max(260, viewportSize.width - 16));
+
+  return (
+    <>
+      {/* Visually hidden polite live region for keyboard drag announcements */}
+      <div
+        aria-live="polite"
+        style={{
+          position: "fixed",
+          width: 1,
+          height: 1,
+          overflow: "hidden",
+          clipPath: "inset(50%)",
+        }}
+      >
+        {liveAnnouncement}
+      </div>
+
+      {/* Floating Futari-Style Room Bar + Drawer */}
+      <div
+        ref={barRef}
+        style={{
+          position: "fixed",
+          left: barPos.left,
+          top: barPos.top,
+          zIndex: 2147483645,
+          display: "flex",
+          flexDirection: "column",
+          alignItems: pillOnLeftHalf ? "flex-start" : "flex-end",
+          gap: 8,
+          maxWidth: "calc(100vw - 16px)",
+        }}
+      >
+        {/* Main Floating Pill */}
+        <div
+          ref={pillRef}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            height: 44,
+            padding: "0 8px 0 6px",
+            borderRadius: 999,
+            background: "rgba(15, 15, 15, 0.96)",
+            border: `1px solid ${room?.connected ? "rgba(196, 245, 100, 0.35)" : "#2A2A2A"}`,
+            boxShadow: "0 10px 30px rgba(0, 0, 0, 0.65)",
+            backdropFilter: "blur(12px)",
+          }}
+        >
+          {/* Accessible Drag Handle */}
+          <button
+            type="button"
+            aria-label="Move Calovan bar. Use arrow keys to move."
+            onPointerDown={handleDragPointerDown}
+            onPointerMove={handleDragPointerMove}
+            onLostPointerCapture={handleDragLostCapture}
+            onKeyDown={handleDragKeyDown}
+            style={{
+              width: 24,
+              height: 28,
+              border: "none",
+              borderRadius: 999,
+              background: "transparent",
+              color: "#8B8D89",
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              cursor: dragging ? "grabbing" : "grab",
+              touchAction: "none",
+              WebkitUserSelect: "none",
+              userSelect: "none",
+              padding: 0,
+            }}
+          >
+            <GripVertical size={14} />
+          </button>
+
+          {!room ? (
+            <button
+              type="button"
+              onClick={() => setDrawerOpen((v) => !v)}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 8,
+                background: "transparent",
+                border: "none",
+                padding: "0 6px 0 0",
+                fontSize: 13,
+                fontWeight: 600,
+              }}
+            >
+              <span
+                style={{
+                  width: 20,
+                  height: 20,
+                  borderRadius: 999,
+                  background: "#C4F564",
+                  color: "#0A0A0A",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Radio size={12} />
+              </span>
+              <span>Calovan · {marketSymbol}</span>
+              <span style={{ color: "#8B8D89", fontWeight: 500, fontSize: 12 }}>Live Room</span>
+              {drawerOpen ? <ChevronUp size={14} color="#8B8D89" /> : <ChevronDown size={14} color="#8B8D89" />}
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => setDrawerOpen((v) => !v)}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 7,
+                  background: "transparent",
+                  border: "none",
+                  padding: "0 2px",
+                  fontSize: 13,
+                  fontWeight: 600,
+                }}
+              >
+                <span className={room.connected ? "cal-dot-live" : "cal-dot-offline"} />
+                <span className="cal-tabular">
+                  {room.marketSymbol} · {room.roomId}
+                </span>
+              </button>
+
+              <RoomAvatarStack
+                participants={room.participants}
+                activeSpeakerId={voice.activeSpeakerId}
+                size={22}
+              />
+
+              {/* Mic Toggle */}
+              <button
+                type="button"
+                title={voice.micMuted ? "Unmute voice" : "Mute voice"}
+                onClick={() => void sendMessage({ type: "TOGGLE_MIC" })}
+                style={{
+                  width: 30,
+                  height: 30,
+                  borderRadius: 999,
+                  border: `1px solid ${voice.micMuted ? "#2A2A2A" : "#C4F564"}`,
+                  background: voice.micMuted ? "#232323" : "#C4F564",
+                  color: voice.micMuted ? "#F5F5F5" : "#0A0A0A",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                {voice.micMuted ? <MicOff size={14} /> : <Mic size={14} />}
+              </button>
+
+              {/* Reactions Tray Button */}
+              <button
+                type="button"
+                title="Quick room reactions"
+                onClick={() => setReactionsOpen((v) => !v)}
+                style={{
+                  width: 30,
+                  height: 30,
+                  borderRadius: 999,
+                  border: `1px solid ${reactionsOpen ? "#C4F564" : "#2A2A2A"}`,
+                  background: reactionsOpen ? "#232323" : "transparent",
+                  color: reactionsOpen ? "#C4F564" : "#A3A3A3",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Sparkles size={14} />
+              </button>
+
+              {/* Live Laser Pointer Toggle (directly on Phoenix's TradingView chart) */}
+              <button
+                type="button"
+                title={
+                  laserEnabled
+                    ? "Disable laser pointer on TradingView"
+                    : "Share live laser pointer on TradingView (or hold Alt)"
+                }
+                onClick={() => setLaserEnabled((v) => !v)}
+                style={{
+                  width: 30,
+                  height: 30,
+                  borderRadius: 999,
+                  border: `1px solid ${laserEnabled ? "#C4F564" : "#2A2A2A"}`,
+                  background: laserEnabled ? "#232323" : "transparent",
+                  color: laserEnabled ? "#C4F564" : "#A3A3A3",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Crosshair size={14} />
+              </button>
+
+              {/* Drawer Expand */}
+              <button
+                type="button"
+                title={drawerOpen ? "Collapse room drawer" : "Open room drawer"}
+                onClick={() => setDrawerOpen((v) => !v)}
+                style={{
+                  width: 28,
+                  height: 28,
+                  borderRadius: 999,
+                  border: "none",
+                  background: "transparent",
+                  color: "#A3A3A3",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                {drawerOpen ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+              </button>
+            </>
+          )}
+        </div>
+
+        {/* Auto-detected Invite Banner from ?calovanRoom=CODE */}
+        {!room && urlInviteCode && (
+          <div
+            className="cal-card"
+            style={{
+              padding: "8px 12px",
+              display: "flex",
+              alignItems: "center",
+              gap: 10,
+              fontSize: 12,
+              borderColor: "#C4F564",
+            }}
+          >
+            <span>
+              Invite detected: <strong className="cal-tabular">{urlInviteCode}</strong>
+            </span>
+            <button
+              type="button"
+              className="cal-pill-btn cal-btn-primary"
+              style={{ height: 28, padding: "0 12px", fontSize: 12 }}
+              onClick={() => {
+                const code = urlInviteCode;
+                setUrlInviteCode(null);
+                void sendMessage({ type: "JOIN_ROOM", rawInvite: code, venueId: "phoenix" });
+              }}
+            >
+              Join room
+            </button>
+            <button
+              type="button"
+              className="cal-btn-ghost"
+              style={{ padding: 2 }}
+              onClick={() => setUrlInviteCode(null)}
+            >
+              <X size={14} />
+            </button>
+          </div>
+        )}
+
+        {/* Quick Reaction Tray */}
+        {room && reactionsOpen && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 6,
+              padding: "6px 8px",
+              borderRadius: 999,
+              background: "rgba(21, 21, 21, 0.96)",
+              border: "1px solid #2A2A2A",
+              boxShadow: "0 8px 24px rgba(0, 0, 0, 0.6)",
+            }}
+          >
+            {ROOM_REACTIONS.map((r) => (
+              <button
+                key={r.kind}
+                type="button"
+                className="cal-pill-btn cal-btn-outline"
+                style={{ height: 28, padding: "0 10px", fontSize: 12 }}
+                onClick={() => {
+                  void sendMessage({ type: "SEND_REACTION", kind: r.kind });
+                  setReactionsOpen(false);
+                }}
+              >
+                {r.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Floating Live Trade Callout Banner */}
+        {room?.activeCalloutBanner && (
+          <div
+            className="cal-card"
+            style={{
+              padding: "10px 12px",
+              width: Math.min(332, responsivePanelWidth),
+              borderColor: room.activeCalloutBanner.isLong ? "#C4F564" : "#FF766B",
+              background: "rgba(15, 15, 15, 0.96)",
+              display: "flex",
+              flexDirection: "column",
+              gap: 6,
+              fontSize: 12,
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+              <strong>
+                {roomParticipantDisplayLabel(
+                  room.participants.find((p) => p.id === room.activeCalloutBanner?.participantId),
+                  room.activeCalloutBanner.participantId,
+                )}
+              </strong>
+              <span style={{ color: "#8B8D89", fontSize: 11 }}>Verified Callout</span>
+            </div>
+            <div className="cal-tabular" style={{ color: "#F5F5F5" }}>
+              {room.activeCalloutBanner.action}{" "}
+              <strong style={{ color: room.activeCalloutBanner.isLong ? "#C4F564" : "#FF766B" }}>
+                {room.activeCalloutBanner.isLong ? "LONG" : "SHORT"}{" "}
+                {room.activeCalloutBanner.marketSymbol || room.marketSymbol}
+              </strong>{" "}
+              @ {formatPrice(room.activeCalloutBanner.price)}
+              {room.activeCalloutBanner.leverage ? ` · ${room.activeCalloutBanner.leverage}x` : ""}
+              {room.activeCalloutBanner.pnlPercent !== undefined
+                ? ` (${formatSignedPercent(room.activeCalloutBanner.pnlPercent)})`
+                : ""}
+            </div>
+            <button
+              type="button"
+              className="cal-pill-btn cal-btn-primary"
+              style={{ height: 28, fontSize: 12 }}
+              onClick={() =>
+                void runPrefill({
+                  marketId: room.activeCalloutBanner?.marketSymbol || room.marketSymbol,
+                  isLong: room.activeCalloutBanner!.isLong,
+                  entryPrice: room.activeCalloutBanner!.price,
+                  leverage: room.activeCalloutBanner!.leverage,
+                })
+              }
+            >
+              Apply on Phoenix
+            </button>
+          </div>
+        )}
+
+        {/* Floating Reaction Chips */}
+        {room && room.reactions.length > 0 && (
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              justifyContent: pillOnLeftHalf ? "flex-start" : "flex-end",
+              gap: 6,
+              maxWidth: responsivePanelWidth,
+            }}
+          >
+            {room.reactions.map((rx) => {
+              const who = roomParticipantDisplayLabel(
+                room.participants.find((p) => p.id === rx.participantId),
+                rx.participantId,
+              );
+              const label = ROOM_REACTIONS.find((x) => x.kind === rx.kind)?.label ?? rx.kind;
+              return (
+                <span
+                  key={rx.id}
+                  style={{
+                    padding: "4px 10px",
+                    borderRadius: 999,
+                    background: "rgba(21, 21, 21, 0.95)",
+                    border: "1px solid #2A2A2A",
+                    fontSize: 12,
+                    color: "#F5F5F5",
+                  }}
+                >
+                  <strong style={{ color: "#C4F564" }}>{who}</strong> · {label}
+                </span>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Order Prefill Feedback Toast */}
+        {prefillToast && (
+          <div
+            className="cal-card"
+            style={{
+              padding: "10px 12px",
+              width: Math.min(332, responsivePanelWidth),
+              background: "rgba(15, 15, 15, 0.97)",
+              borderColor: "#64D9E7",
+              fontSize: 12,
+              display: "flex",
+              flexDirection: "column",
+              gap: 6,
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <strong style={{ color: "#64D9E7" }}>Phoenix Ticket Updated</strong>
+              <button
+                type="button"
+                className="cal-btn-ghost"
+                style={{ padding: 2 }}
+                onClick={() => setPrefillToast(null)}
+              >
+                <X size={13} />
+              </button>
+            </div>
+            {prefillToast.appliedFields.length > 0 && (
+              <div style={{ color: "#F5F5F5" }}>
+                Applied: {prefillToast.appliedFields.join(" · ")}
+              </div>
+            )}
+            {prefillToast.missingFields.length > 0 && (
+              <div style={{ color: "#A3A3A3", fontSize: 11 }}>
+                Set manually (or open TP/SL): {prefillToast.missingFields.join(", ")}
+              </div>
+            )}
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+              <span style={{ color: "#8B8D89", fontSize: 11 }}>Review size &amp; submit on Phoenix</span>
+              <button
+                type="button"
+                className="cal-btn-ghost"
+                style={{ color: "#C4F564", fontSize: 11, display: "inline-flex", alignItems: "center", gap: 4 }}
+                onClick={() => void navigator.clipboard.writeText(prefillToast.fallbackCopyText)}
+              >
+                <Copy size={12} />
+                Copy levels
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Collapsible Futari Room Drawer */}
+        {drawerOpen && (
+          <div
+            className="cal-card cal-scroll"
+            style={{
+              width: responsivePanelWidth,
+              maxHeight: drawerMaxHeight,
+              padding: 16,
+              background: "rgba(10, 10, 10, 0.97)",
+              borderColor: "#2A2A2A",
+              boxShadow: "0 20px 50px rgba(0, 0, 0, 0.78)",
+              backdropFilter: "blur(16px)",
+            }}
+          >
+            <RoomPanel
+              snapshot={snapshot}
+              currentMarketSymbol={marketSymbol}
+              onSendMessage={async (m) => {
+                await sendMessage(m);
+              }}
+              onApplySetup={(prefill) => void runPrefill(prefill)}
+              onDetectWallet={detectWalletFromPage}
+              tvConnected={tvStatus.connected}
+              laserEnabled={laserEnabled}
+              onToggleLaser={() => setLaserEnabled((v) => !v)}
+              onQuickTool={sendQuickTool}
+              showSidePanelAction
+            />
+          </div>
+        )}
+      </div>
+    </>
+  );
+};

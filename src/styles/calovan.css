@@ -1,0 +1,214 @@
+/* Calovan design tokens — ported directly from Flare DESIGN.md & flare-web.tokens.json */
+:host,
+:root {
+  --cal-canvas: #000000;
+  --cal-sunken: #0a0a0a;
+  --cal-surface: #151515;
+  --cal-elevated: #232323;
+  --cal-border-subtle: #1f1f1f;
+  --cal-border: #2a2a2a;
+  --cal-border-strong: #3a3a3a;
+  --cal-text-primary: #f5f5f5;
+  --cal-text-secondary: #a3a3a3;
+  --cal-text-tertiary: #8b8d89;
+  --cal-accent: #c4f564;
+  --cal-accent-on: #0a0a0a;
+  --cal-negative: #ff766b;
+  --cal-indicator: #64d9e7;
+  --cal-warning: #f5b942;
+  --cal-ease: cubic-bezier(0.2, 0, 0, 1);
+  color-scheme: dark;
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--cal-text-primary);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+button,
+input,
+select {
+  font-family: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+.cal-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes cal-pulse {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.cal-dot-live {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--cal-accent);
+  display: inline-block;
+  flex-shrink: 0;
+  animation: cal-pulse 1.8s ease-in-out infinite;
+}
+
+.cal-dot-offline {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--cal-text-tertiary);
+  opacity: 0.45;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cal-dot-live {
+    animation: none;
+    opacity: 1;
+  }
+}
+
+.cal-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-weight: 600;
+  font-size: 13px;
+  transition: background-color 160ms var(--cal-ease), border-color 160ms var(--cal-ease), opacity 160ms var(--cal-ease);
+}
+
+.cal-pill-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.cal-btn-primary {
+  background: var(--cal-accent);
+  color: var(--cal-accent-on);
+  height: 40px;
+  padding: 0 16px;
+}
+
+.cal-btn-primary:hover:not(:disabled) {
+  background: #d2fb80;
+}
+
+.cal-btn-outline {
+  background: var(--cal-surface);
+  color: var(--cal-text-primary);
+  border-color: var(--cal-border);
+  height: 40px;
+  padding: 0 16px;
+}
+
+.cal-btn-outline:hover:not(:disabled) {
+  background: var(--cal-elevated);
+  border-color: var(--cal-border-strong);
+}
+
+.cal-btn-danger {
+  background: var(--cal-negative);
+  color: #0a0a0a;
+  height: 40px;
+  padding: 0 16px;
+}
+
+.cal-btn-danger:hover:not(:disabled) {
+  background: #ff8c83;
+}
+
+.cal-btn-ghost {
+  background: transparent;
+  color: var(--cal-text-secondary);
+  border: none;
+  padding: 4px 8px;
+  border-radius: 8px;
+}
+
+.cal-btn-ghost:hover:not(:disabled) {
+  background: var(--cal-elevated);
+  color: var(--cal-text-primary);
+}
+
+.cal-input {
+  width: 100%;
+  height: 40px;
+  padding: 0 14px;
+  border-radius: 12px;
+  border: 1px solid var(--cal-border);
+  background: var(--cal-surface);
+  color: var(--cal-text-primary);
+  font-size: 13px;
+  outline: none;
+  transition: border-color 160ms var(--cal-ease);
+}
+
+.cal-input::placeholder {
+  color: var(--cal-text-tertiary);
+}
+
+.cal-input:focus {
+  border-color: var(--cal-accent);
+}
+
+.cal-card {
+  background: var(--cal-surface);
+  border: 1px solid var(--cal-border-subtle);
+  border-radius: 16px;
+}
+
+.cal-switch {
+  position: relative;
+  width: 38px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1px solid var(--cal-border);
+  background: var(--cal-elevated);
+  padding: 0;
+  transition: background-color 160ms var(--cal-ease), border-color 160ms var(--cal-ease);
+  flex-shrink: 0;
+}
+
+.cal-switch[aria-checked="true"] {
+  background: var(--cal-accent);
+  border-color: var(--cal-accent);
+}
+
+.cal-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--cal-text-secondary);
+  transition: transform 160ms var(--cal-ease), background-color 160ms var(--cal-ease);
+}
+
+.cal-switch[aria-checked="true"] .cal-switch-thumb {
+  transform: translateX(16px);
+  background: #0a0a0a;
+}
+
+.cal-scroll {
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #2a2a2a transparent;
+}
