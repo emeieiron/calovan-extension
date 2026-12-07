@@ -5,6 +5,8 @@ import type {
   JupiterOpenPosition,
   JupiterOrderQuote,
   JupiterPredictionEvent,
+  JupiterProfileSummary,
+  JupiterTradingStatus,
 } from "../venues/jupiter/jupiterPredictionApi";
 import type {
   ChartTimeframe,
@@ -186,6 +188,26 @@ export type UiToBackgroundMessage =
       outcomeLabel?: string;
     }
   | { type: "JUPITER_FETCH_POSITIONS"; ownerPubkey?: string }
+  | { type: "JUPITER_FETCH_TRADING_STATUS" }
+  | { type: "JUPITER_FETCH_PROFILE"; ownerPubkey?: string }
+  | {
+      type: "JUPITER_CLAIM_POSITION";
+      positionPubkey: string;
+      ownerPubkey?: string;
+      payoutUsd?: number;
+    }
+  | {
+      type: "JUPITER_TOPUP_SESSION_WALLET";
+      usdcAmount: number;
+      includeSolGas: boolean;
+      solGasAmount?: number;
+    }
+  | {
+      type: "JUPITER_WITHDRAW_SESSION_WALLET";
+      usdcAmount: number;
+      sweepSol?: boolean;
+      keepSolGasReserve?: boolean;
+    }
   | { type: "FETCH_ASSET_CATALOG"; force?: boolean }
   | { type: "FETCH_ASSET_ICON_DATA_URL"; url: string }
   | { type: "CLEAR_ERROR" };
@@ -257,12 +279,31 @@ export interface JupiterBetSubmissionResult {
   jupiterUrl?: string;
 }
 
+export interface JupiterClaimSubmissionResult {
+  signature: string | null;
+  positionPubkey: string;
+  route: "option2_local" | "option1_wallet";
+  payoutUsd: number | null;
+  message: string;
+}
+
+export interface JupiterSessionTransferResult {
+  direction: "topup" | "withdraw";
+  signature: string;
+  usdcAmount: number;
+  solAmount: number;
+  message: string;
+}
+
 export type BackgroundResponse =
   | {
       ok: true;
       state?: ExtensionStateSnapshot;
       prefill?: OrderPrefillResult;
-      phoenixCollateral?: { freeCollateralUsd: number | null; effectiveCollateralUsd: number | null };
+      phoenixCollateral?: {
+        freeCollateralUsd: number | null;
+        effectiveCollateralUsd: number | null;
+      };
       walletBalances?: { walletAddress: string; solBalance: number; usdcBalance: number };
       phoenixExecution?: PhoenixOrderExecutionResult;
       pipWallet?: PipWalletStatusSnapshot;
@@ -282,6 +323,10 @@ export type BackgroundResponse =
       jupiterQuote?: JupiterOrderQuote;
       jupiterBet?: JupiterBetSubmissionResult;
       jupiterPositions?: JupiterOpenPosition[];
+      jupiterTradingStatus?: JupiterTradingStatus;
+      jupiterProfile?: JupiterProfileSummary | null;
+      jupiterClaim?: JupiterClaimSubmissionResult;
+      jupiterTransfer?: JupiterSessionTransferResult;
       assetCatalog?: CachedAssetCatalog;
       iconDataUrl?: string | null;
     }

@@ -2,7 +2,11 @@ import { buildDelegateTraderIx, type Authority, type TraderAddress } from "@elli
 import { address, type Blockhash } from "@solana/kit";
 import { describe, expect, it } from "vitest";
 import {
+  checkJupiterOrderGasReadiness,
+  checkJupiterTopUpReadiness,
+  checkJupiterWithdrawReadiness,
   checkPhoenixAuthorizationReadiness,
+  resolveJupiterAccountStatus,
   resolveJupiterExecutionRoute,
   resolvePhoenixExecutionRoute,
 } from "../src/background/hybridExecutionPolicy";
@@ -26,10 +30,7 @@ import {
   UNLOCKED_VAULT_TTL_MS,
   verifyPasskeyAssertion,
 } from "../src/background/pipWalletVault";
-import {
-  DEFAULT_PIP_WALLET_STATUS,
-  type PipWalletStatusSnapshot,
-} from "../src/shared/roomTypes";
+import { DEFAULT_PIP_WALLET_STATUS, type PipWalletStatusSnapshot } from "../src/shared/roomTypes";
 import { compileUnsignedSolanaTransaction } from "../src/venues/phoenix/phoenixTxBuilder";
 
 describe("pipWalletVault (PBKDF2 + AES-GCM encryption & local Ed25519 Solana signing)", () => {
@@ -184,7 +185,11 @@ describe("pipWalletVault (PBKDF2 + AES-GCM encryption & local Ed25519 Solana sig
     signedData.set(clientDataHash, authData.length);
 
     const rawSig = new Uint8Array(
-      await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, ecKeyPair.privateKey, signedData),
+      await crypto.subtle.sign(
+        { name: "ECDSA", hash: "SHA-256" },
+        ecKeyPair.privateKey,
+        signedData,
+      ),
     );
     const derSig = p1363ToDer(rawSig);
     expect(Array.from(derSignatureToP1363(derSig))).toEqual(Array.from(rawSig));
@@ -387,5 +392,86 @@ describe("hybridExecutionPolicy (strict Option 1 fallback unless Option 2 is ful
     );
     expect(ready.ready).toBe(true);
     expect(ready.blocker).toBeNull();
+  });
+
+  it("gates Jupiter Top-Up, Withdraw, and Order SOL gas readiness upfront and resolves Jupiter account status", () => {
+    // Top-up works even when Session Key is locked (Main Wallet signs it!)
+    const lockedStatus: PipWalletStatusSnapshot = {
+      ...readyStatus,
+      unlocked: false,
+      solBalance: 0,
+      usdcBalance: 0,
+    };
+    expect(
+      checkJupiterTopUpReadiness(lockedStatus, MAIN_WALLET, {
+        usdcAmount: 25,
+        includeSolGas: true,
+        solGasAmount: 0.005,
+      }).ready,
+    ).toBe(true);
+
+    // Blocks top-up when Main Wallet lacks USDC or SOL gas + ATA rent
+    expect(
+      checkJupiterTopUpReadiness({ ...lockedStatus, mainWalletUsdcBalance: 10 }, MAIN_WALLET, {
+        usdcAmount: 25,
+        includeSolGas: true,
+      }).ready,
+    ).toBe(false);
+    expect(
+      checkJupiterTopUpReadiness({ ...lockedStatus, mainWalletSolBalance: 0.001 }, MAIN_WALLET, {
+        usdcAmount: 25,
+        includeSolGas: true,
+        solGasAmount: 0.005,
+      }).ready,
+    ).toBe(false);
+
+    // Withdraw requires unlocked Session Key + sufficient USDC/SOL
+    expect(
+      checkJupiterWithdrawReadiness(lockedStatus, MAIN_WALLET, {
+        usdcAmount: 10,
+        sweepSol: false,
+      }).ready,
+    ).toBe(false);
+    expect(
+      checkJupiterWithdrawReadiness(readyStatus, MAIN_WALLET, {
+        usdcAmount: 25,
+        sweepSol: true,
+      }).ready,
+    ).toBe(true);
+
+    // Order gas gating: Option 2 bypasses Main Wallet SOL check; Option 1 blocks on 0 Main Wallet SOL
+    expect(
+      checkJupiterOrderGasReadiness({ ...readyStatus, mainWalletSolBalance: 0 }, MAIN_WALLET, 10)
+        .ready,
+    ).toBe(true);
+    const noMainGas = checkJupiterOrderGasReadiness(
+      { ...readyStatus, unlocked: false, mainWalletSolBalance: 0 },
+      MAIN_WALLET,
+      10,
+    );
+    expect(noMainGas.ready).toBe(false);
+    expect(noMainGas.blocker).toMatch(/0\.001 SOL/i);
+
+    // Jupiter account status states
+    expect(resolveJupiterAccountStatus(readyStatus, MAIN_WALLET).state).toBe("one_click_ready");
+    expect(
+      resolveJupiterAccountStatus({ ...readyStatus, unlocked: false }, MAIN_WALLET).state,
+    ).toBe("locked_funded");
+    expect(
+      resolveJupiterAccountStatus({ ...readyStatus, usdcBalance: 0, solBalance: 0 }, MAIN_WALLET)
+        .state,
+    ).toBe("wallet_confirm");
+    expect(
+      resolveJupiterAccountStatus(
+        {
+          ...readyStatus,
+          usdcBalance: 0,
+          solBalance: 0,
+          mainWalletUsdcBalance: 0,
+          mainWalletSolBalance: 0,
+        },
+        MAIN_WALLET,
+      ).state,
+    ).toBe("needs_funding");
   });
 });

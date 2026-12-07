@@ -1,18 +1,11 @@
-import { SOLANA_USDC_MINT } from "../../shared/endpoints";
+import { JUPITER_PREDICTION_API_BASE, SOLANA_USDC_MINT } from "../../shared/endpoints";
 import { normalizeBaseSymbol } from "../../shared/roomReducer";
 
-export const JUPITER_PREDICTION_API_BASE = "https://api.jup.ag/prediction/v1";
-export { SOLANA_USDC_MINT };
+export { JUPITER_PREDICTION_API_BASE, SOLANA_USDC_MINT };
 export const JUPITER_MIN_DEPOSIT_USD = 5;
 const QUOTE_DUMMY_PUBKEY = "11111111111111111111111111111111";
 
-export type JupiterEventCategory =
-  | "trending"
-  | "world"
-  | "sports"
-  | "macro"
-  | "culture"
-  | "tech";
+export type JupiterEventCategory = "trending" | "world" | "sports" | "macro" | "culture" | "tech";
 
 export const JUPITER_EVENT_CATEGORY_API_MAP: Record<JupiterEventCategory, string> = {
   trending: "all",
@@ -92,6 +85,8 @@ export interface JupiterExecuteResult {
 
 export interface JupiterOpenPosition {
   id: string;
+  positionPubkey: string;
+  ownerPubkey: string;
   marketId: string;
   eventTitle: string;
   outcomeLabel: string;
@@ -100,6 +95,35 @@ export interface JupiterOpenPosition {
   currentValueUsd: number;
   pnlUsd: number | null;
   closeTimeSec: number | null;
+  claimable: boolean;
+  settled: boolean;
+  payoutUsd: number;
+}
+
+export interface JupiterTradingStatus {
+  tradingActive: boolean;
+  reason: string | null;
+}
+
+export interface JupiterProfileSummary {
+  ownerPubkey: string;
+  realizedPnlUsd: number;
+  totalVolumeUsd: number;
+  predictionsCount: number;
+  correctPredictions: number;
+  wrongPredictions: number;
+  trades: number;
+  wins: number;
+  winRatePct: number | null;
+  totalActiveContracts: number;
+  totalPositionsValueUsd: number;
+}
+
+export interface JupiterClaimBuildResult {
+  positionPubkey: string;
+  transactionBase64: string | null;
+  executionContext: unknown;
+  payoutUsd: number | null;
 }
 
 export interface RawJupiterEvent {
@@ -151,6 +175,12 @@ export function normalizeJupiterMicroUsd(raw: number | string | null | undefined
 export function normalizeJupiterAmountMicroUsd(raw: number | string | null | undefined): number {
   const num = Number(raw ?? 0);
   if (!Number.isFinite(num) || num <= 0) return 0;
+  return num / 1_000_000;
+}
+
+export function normalizeJupiterSignedMicroUsd(raw: number | string | null | undefined): number {
+  const num = Number(raw ?? 0);
+  if (!Number.isFinite(num) || num === 0) return 0;
   return num / 1_000_000;
 }
 
@@ -229,7 +259,9 @@ export function parseJupiter5mRounds(
 
     const parsedBegin = Number(ev.beginAt ?? 0);
     const beginAtSec =
-      Number.isFinite(parsedBegin) && parsedBegin > 0 ? Math.floor(parsedBegin) : closeTimeSec - 300;
+      Number.isFinite(parsedBegin) && parsedBegin > 0
+        ? Math.floor(parsedBegin)
+        : closeTimeSec - 300;
 
     if (!isFiveMinuteEvent(ev, beginAtSec, closeTimeSec)) continue;
 
@@ -336,7 +368,11 @@ export function parseJupiterEvents(
 
     // Prioritize liquid, two-sided markets over illiquid 99c/0-vol prop stubs
     const scoreMarket = (m: JupiterEventMarket): number => {
-      const twoSided = m.yesPriceUsd > 0.005 && m.yesPriceUsd < 0.985 && m.noPriceUsd > 0.005 && m.noPriceUsd < 0.995;
+      const twoSided =
+        m.yesPriceUsd > 0.005 &&
+        m.yesPriceUsd < 0.985 &&
+        m.noPriceUsd > 0.005 &&
+        m.noPriceUsd < 0.995;
       return (twoSided ? 1e12 : 0) + m.volumeUsd;
     };
     openMarkets.sort((a, b) => scoreMarket(b) - scoreMarket(a));
@@ -354,7 +390,8 @@ export function parseJupiterEvents(
     const totalOpenMarkets = deduped.length;
     const cappedMarkets = deduped.slice(0, 12);
     const slug = ev.metadata?.slug ?? "";
-    const eventClose = parseTimestampSec(ev.metadata?.closeTime) ?? cappedMarkets[0]?.closeTimeSec ?? null;
+    const eventClose =
+      parseTimestampSec(ev.metadata?.closeTime) ?? cappedMarkets[0]?.closeTimeSec ?? null;
     const imageUrl =
       typeof ev.metadata?.imageUrl === "string" && ev.metadata.imageUrl.startsWith("https://")
         ? ev.metadata.imageUrl
@@ -542,7 +579,14 @@ export async function fetchJupiterPositions(
   const data = (await res.json().catch(() => ({}))) as {
     data?: Array<{
       pubkey?: string;
+      ownerPubkey?: string;
       marketId?: string;
+      status?: string;
+      claimable?: boolean;
+      settled?: boolean;
+      payoutUsd?: string | number;
+      claimableAmountUsd?: string | number;
+      claimableUsd?: string | number;
       eventMetadata?: { title?: string };
       marketMetadata?: { title?: string; closeTime?: number };
       contracts?: string | number;
@@ -556,20 +600,236 @@ export async function fetchJupiterPositions(
 
   return (data.data ?? [])
     .map((p, i) => {
+      const contracts = Number(p.contractsDecimal ?? p.contracts ?? 0);
+      const safeContracts = Number.isFinite(contracts) ? contracts : 0;
       const costUsd = normalizeJupiterAmountMicroUsd(p.totalCostUsd);
       const currentValueUsd = normalizeJupiterAmountMicroUsd(p.valueUsd);
-      const rawPnl = p.pnlUsd !== undefined ? Number(p.pnlUsd) / 1_000_000 : null;
+      const rawPnl =
+        p.pnlUsd !== undefined && p.pnlUsd !== null
+          ? normalizeJupiterSignedMicroUsd(p.pnlUsd)
+          : null;
+      const claimable = Boolean(p.claimable || p.status === "claimable");
+      const settled = Boolean(p.settled || claimable || p.status === "settled");
+      const explicitPayout = normalizeJupiterAmountMicroUsd(
+        p.payoutUsd ?? p.claimableAmountUsd ?? p.claimableUsd,
+      );
+      const payoutUsd =
+        explicitPayout > 0
+          ? explicitPayout
+          : claimable
+            ? Math.max(currentValueUsd, safeContracts)
+            : 0;
+      const positionPubkey = (p.pubkey ?? "").trim();
       return {
-        id: p.pubkey || `${p.marketId || "pos"}-${i}`,
+        id: positionPubkey || `${p.marketId || "pos"}-${i}`,
+        positionPubkey,
+        ownerPubkey: (p.ownerPubkey ?? clean).trim() || clean,
         marketId: p.marketId || "",
         eventTitle: p.eventMetadata?.title || p.marketMetadata?.title || "Jupiter Prediction",
         outcomeLabel: p.marketMetadata?.title || (p.isYes === false ? "No" : "Yes"),
-        contracts: Number(p.contractsDecimal ?? p.contracts ?? 0),
+        contracts: safeContracts,
         costUsd,
         currentValueUsd,
         pnlUsd: rawPnl !== null && Number.isFinite(rawPnl) ? rawPnl : null,
         closeTimeSec: p.marketMetadata?.closeTime ? Number(p.marketMetadata.closeTime) : null,
+        claimable,
+        settled,
+        payoutUsd,
       };
     })
-    .filter((p) => p.contracts > 0 || p.costUsd > 0);
+    .filter((p) => p.claimable || p.contracts > 0 || p.costUsd > 0)
+    .sort((a, b) => Number(b.claimable) - Number(a.claimable));
+}
+
+export async function fetchJupiterTradingStatus(apiKey?: string): Promise<JupiterTradingStatus> {
+  const res = await fetch(`${JUPITER_PREDICTION_API_BASE}/trading-status`, {
+    headers: buildHeaders(apiKey),
+  });
+  const payload = (await res.json().catch(() => ({}))) as {
+    trading_active?: boolean;
+    tradingActive?: boolean;
+    reason?: string;
+    message?: string;
+    error?: string;
+  };
+  if (res.status === 403 || res.status === 451) {
+    return {
+      tradingActive: false,
+      reason:
+        payload.message ||
+        payload.reason ||
+        payload.error ||
+        "Jupiter Predictions is unavailable in your region.",
+    };
+  }
+  if (!res.ok) {
+    throw new Error(
+      payload.message || payload.error || `Jupiter trading status failed (${res.status})`,
+    );
+  }
+  const active =
+    typeof payload.trading_active === "boolean"
+      ? payload.trading_active
+      : typeof payload.tradingActive === "boolean"
+        ? payload.tradingActive
+        : true;
+  return {
+    tradingActive: active,
+    reason: active
+      ? null
+      : payload.reason || payload.message || "Jupiter Predictions trading is temporarily paused.",
+  };
+}
+
+export async function fetchJupiterProfile(
+  ownerPubkey: string,
+  apiKey?: string,
+): Promise<JupiterProfileSummary | null> {
+  const clean = ownerPubkey.trim();
+  if (!clean) return null;
+  const res = await fetch(`${JUPITER_PREDICTION_API_BASE}/profiles/${encodeURIComponent(clean)}`, {
+    headers: buildHeaders(apiKey),
+  });
+  if (res.status === 404) return null;
+  if (!res.ok) return null;
+  const raw = (await res.json().catch(() => null)) as {
+    ownerPubkey?: string;
+    realizedPnlUsd?: string | number;
+    totalVolumeUsd?: string | number;
+    predictionsCount?: string | number;
+    correctPredictions?: string | number;
+    wrongPredictions?: string | number;
+    trades?: string | number;
+    wins?: string | number;
+    totalActiveContracts?: string | number;
+    totalActiveContractsDecimal?: string | number;
+    totalPositionsValueUsd?: string | number;
+  } | null;
+  if (!raw || typeof raw !== "object") return null;
+
+  const toInt = (val: string | number | undefined): number => {
+    const n = Number(val ?? 0);
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  };
+
+  const predictionsCount = toInt(raw.predictionsCount);
+  const correctPredictions = toInt(raw.correctPredictions);
+  const wrongPredictions = toInt(raw.wrongPredictions);
+  const trades = toInt(raw.trades);
+  const wins = toInt(raw.wins);
+  const settledTotal = correctPredictions + wrongPredictions;
+  const winRatePct =
+    settledTotal > 0
+      ? Number(((correctPredictions / settledTotal) * 100).toFixed(1))
+      : trades > 0 && wins <= trades
+        ? Number(((wins / trades) * 100).toFixed(1))
+        : null;
+
+  const activeContracts = Number(raw.totalActiveContractsDecimal ?? raw.totalActiveContracts ?? 0);
+
+  return {
+    ownerPubkey: (raw.ownerPubkey ?? clean).trim() || clean,
+    realizedPnlUsd: normalizeJupiterSignedMicroUsd(raw.realizedPnlUsd),
+    totalVolumeUsd: normalizeJupiterAmountMicroUsd(raw.totalVolumeUsd),
+    predictionsCount,
+    correctPredictions,
+    wrongPredictions,
+    trades,
+    wins,
+    winRatePct,
+    totalActiveContracts:
+      Number.isFinite(activeContracts) && activeContracts > 0 ? activeContracts : 0,
+    totalPositionsValueUsd: normalizeJupiterAmountMicroUsd(raw.totalPositionsValueUsd),
+  };
+}
+
+export function mergeJupiterProfiles(
+  profiles: Array<JupiterProfileSummary | null | undefined>,
+): JupiterProfileSummary | null {
+  const valid = profiles.filter((p): p is JupiterProfileSummary => Boolean(p));
+  if (valid.length === 0) return null;
+  if (valid.length === 1) return valid[0];
+
+  const realizedPnlUsd = valid.reduce((sum, p) => sum + p.realizedPnlUsd, 0);
+  const totalVolumeUsd = valid.reduce((sum, p) => sum + p.totalVolumeUsd, 0);
+  const predictionsCount = valid.reduce((sum, p) => sum + p.predictionsCount, 0);
+  const correctPredictions = valid.reduce((sum, p) => sum + p.correctPredictions, 0);
+  const wrongPredictions = valid.reduce((sum, p) => sum + p.wrongPredictions, 0);
+  const trades = valid.reduce((sum, p) => sum + p.trades, 0);
+  const wins = valid.reduce((sum, p) => sum + p.wins, 0);
+  const totalActiveContracts = valid.reduce((sum, p) => sum + p.totalActiveContracts, 0);
+  const totalPositionsValueUsd = valid.reduce((sum, p) => sum + p.totalPositionsValueUsd, 0);
+
+  const settledTotal = correctPredictions + wrongPredictions;
+  const winRatePct =
+    settledTotal > 0
+      ? Number(((correctPredictions / settledTotal) * 100).toFixed(1))
+      : trades > 0 && wins <= trades
+        ? Number(((wins / trades) * 100).toFixed(1))
+        : null;
+
+  return {
+    ownerPubkey: valid[0].ownerPubkey,
+    realizedPnlUsd: Number(realizedPnlUsd.toFixed(6)),
+    totalVolumeUsd: Number(totalVolumeUsd.toFixed(6)),
+    predictionsCount,
+    correctPredictions,
+    wrongPredictions,
+    trades,
+    wins,
+    winRatePct,
+    totalActiveContracts,
+    totalPositionsValueUsd: Number(totalPositionsValueUsd.toFixed(6)),
+  };
+}
+
+export async function buildJupiterClaimTransaction(params: {
+  positionPubkey: string;
+  ownerPubkey: string;
+  apiKey?: string;
+}): Promise<JupiterClaimBuildResult> {
+  const positionPubkey = params.positionPubkey.trim();
+  const ownerPubkey = params.ownerPubkey.trim();
+  if (!positionPubkey) throw new Error("Missing Jupiter position address to claim.");
+  if (!ownerPubkey) throw new Error("Missing owner wallet address to claim.");
+
+  const res = await fetch(
+    `${JUPITER_PREDICTION_API_BASE}/positions/${encodeURIComponent(positionPubkey)}/claim`,
+    {
+      method: "POST",
+      headers: buildHeaders(params.apiKey, true),
+      body: JSON.stringify({ ownerPubkey }),
+    },
+  );
+
+  const payload = (await res.json().catch(() => ({}))) as {
+    transaction?: string | null;
+    execution?: { context?: unknown } | null;
+    payoutUsd?: string | number;
+    claimableAmountUsd?: string | number;
+    position?: { payoutUsd?: string | number; valueUsd?: string | number } | null;
+    message?: string;
+    error?: string;
+  };
+
+  if (!res.ok) {
+    throw new Error(payload.message || payload.error || `Jupiter claim failed (${res.status})`);
+  }
+
+  const rawPayout =
+    payload.payoutUsd ??
+    payload.claimableAmountUsd ??
+    payload.position?.payoutUsd ??
+    payload.position?.valueUsd;
+  const payoutUsd = rawPayout !== undefined ? normalizeJupiterAmountMicroUsd(rawPayout) : null;
+
+  return {
+    positionPubkey,
+    transactionBase64:
+      typeof payload.transaction === "string" && payload.transaction.length > 0
+        ? payload.transaction
+        : null,
+    executionContext: payload.execution?.context ?? null,
+    payoutUsd: payoutUsd && payoutUsd > 0 ? payoutUsd : null,
+  };
 }

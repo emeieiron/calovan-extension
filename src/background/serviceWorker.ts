@@ -47,17 +47,18 @@ import {
   STORAGE_SESSION_STATE_KEY,
 } from "../shared/storageKeys";
 import {
+  buildJupiterClaimTransaction,
   buildJupiterOrder,
   executeJupiterSignedOrder,
   fetchJupiter5mRounds,
   fetchJupiterEvents,
   fetchJupiterPositions,
+  fetchJupiterProfile,
+  fetchJupiterTradingStatus,
+  mergeJupiterProfiles,
 } from "../venues/jupiter/jupiterPredictionApi";
 import { phoenixSiteAdapter } from "../venues/phoenix/phoenixAdapter";
-import {
-  fetchPhoenixTraderCollateral,
-  isValidSolanaAddress,
-} from "../venues/phoenix/phoenixApi";
+import { fetchPhoenixTraderCollateral, isValidSolanaAddress } from "../venues/phoenix/phoenixApi";
 import {
   buildPhoenixDelegateTransaction,
   buildPhoenixPerpOrderTransaction,
@@ -68,6 +69,10 @@ import {
   sendSignedWireTransaction,
 } from "../venues/solanaRpc";
 import {
+  buildSessionTopUpTransaction,
+  buildSessionWithdrawTransaction,
+} from "../venues/solanaTokenTxBuilder";
+import {
   computePipWindowBounds,
   PIP_FULL_HEIGHT,
   PIP_FULL_WIDTH,
@@ -77,7 +82,12 @@ import {
   shouldAutoSnapOnTabSwitch,
 } from "./autoPipPolicy";
 import {
+  checkJupiterOrderGasReadiness,
+  checkJupiterTopUpReadiness,
+  checkJupiterWithdrawReadiness,
   checkPhoenixAuthorizationReadiness,
+  DEFAULT_SESSION_TOPUP_SOL_GAS,
+  MIN_OPTION2_SOL_GAS,
   resolveJupiterExecutionRoute,
   resolvePhoenixExecutionRoute,
 } from "./hybridExecutionPolicy";
@@ -125,7 +135,9 @@ const PASSKEY_AUTH_REQ_TTL_MS = 5 * 60_000;
 
 // Lock chrome.storage.session strictly to trusted extension contexts (never content scripts)
 try {
-  void chrome.storage.session?.setAccessLevel?.({ accessLevel: "TRUSTED_CONTEXTS" }).catch(() => {});
+  void chrome.storage.session
+    ?.setAccessLevel?.({ accessLevel: "TRUSTED_CONTEXTS" })
+    .catch(() => {});
 } catch {}
 
 const DEFAULT_VOICE_STATE: VoiceStateSnapshot = {
@@ -175,7 +187,8 @@ function prunePasskeyAuthRequests(): void {
 async function storePasskeyChallenge(challengeB64: string): Promise<void> {
   const now = Date.now();
   const stored = await chrome.storage.session.get(STORAGE_PASSKEY_CHALLENGES_KEY);
-  const existing = (stored[STORAGE_PASSKEY_CHALLENGES_KEY] as Record<string, number> | undefined) ?? {};
+  const existing =
+    (stored[STORAGE_PASSKEY_CHALLENGES_KEY] as Record<string, number> | undefined) ?? {};
   const next: Record<string, number> = {};
   for (const [k, exp] of Object.entries(existing)) {
     if (typeof exp === "number" && exp > now) next[k] = exp;
@@ -187,7 +200,8 @@ async function storePasskeyChallenge(challengeB64: string): Promise<void> {
 async function consumePasskeyChallenge(challengeB64: string): Promise<Uint8Array> {
   const now = Date.now();
   const stored = await chrome.storage.session.get(STORAGE_PASSKEY_CHALLENGES_KEY);
-  const existing = (stored[STORAGE_PASSKEY_CHALLENGES_KEY] as Record<string, number> | undefined) ?? {};
+  const existing =
+    (stored[STORAGE_PASSKEY_CHALLENGES_KEY] as Record<string, number> | undefined) ?? {};
   const exp = existing[challengeB64];
   const next: Record<string, number> = {};
   for (const [k, v] of Object.entries(existing)) {
@@ -784,10 +798,13 @@ async function applySetupToActivePhoenixTab(
   const tabs = await chrome.tabs.query({
     url: PHOENIX_URL_PATTERNS,
   });
-  let targetTab = tabs.find((t) => {
-    const ctx = t.url ? phoenixSiteAdapter.parseMarketFromUrl(t.url) : null;
-    return ctx?.marketSymbol === symbol;
-  }) ?? tabs.find((t) => t.active) ?? tabs[0];
+  let targetTab =
+    tabs.find((t) => {
+      const ctx = t.url ? phoenixSiteAdapter.parseMarketFromUrl(t.url) : null;
+      return ctx?.marketSymbol === symbol;
+    }) ??
+    tabs.find((t) => t.active) ??
+    tabs[0];
 
   if (!targetTab?.id) {
     targetTab = await chrome.tabs.create({
@@ -882,7 +899,9 @@ async function openStandalonePipWindow(
     const tracker = await pipTrackerStore.read();
     if (await isStandalonePipAlive(tracker.standalonePipWindowId)) {
       if (tracker.standalonePipWindowId !== null) {
-        await chrome.windows.update(tracker.standalonePipWindowId, { focused: true }).catch(() => {});
+        await chrome.windows
+          .update(tracker.standalonePipWindowId, { focused: true })
+          .catch(() => {});
       }
       if (!autoOpened && tracker.standalonePipAutoOpened) {
         await pipTrackerStore.update((prev) => ({
@@ -968,12 +987,14 @@ async function refreshPipWalletStatus(queryRpc = true): Promise<PipWalletStatusS
   const publicKey = encrypted?.publicKey ?? null;
   const mainWallet = isValidSolanaAddress(prefs.walletAddress) ? prefs.walletAddress.trim() : "";
 
-  let solBalance = publicKey && currentSession.pipWallet.publicKey === publicKey
-    ? currentSession.pipWallet.solBalance
-    : null;
-  let usdcBalance = publicKey && currentSession.pipWallet.publicKey === publicKey
-    ? currentSession.pipWallet.usdcBalance
-    : null;
+  let solBalance =
+    publicKey && currentSession.pipWallet.publicKey === publicKey
+      ? currentSession.pipWallet.solBalance
+      : null;
+  let usdcBalance =
+    publicKey && currentSession.pipWallet.publicKey === publicKey
+      ? currentSession.pipWallet.usdcBalance
+      : null;
   let mainWalletSolBalance =
     mainWallet && currentSession.pipWallet.phoenixOwnerWallet === mainWallet
       ? currentSession.pipWallet.mainWalletSolBalance
@@ -991,9 +1012,7 @@ async function refreshPipWalletStatus(queryRpc = true): Promise<PipWalletStatusS
       ? currentSession.pipWallet.phoenixPositionAuthority
       : null;
   let phoenixDelegated =
-    Boolean(publicKey) &&
-    Boolean(mainWallet) &&
-    phoenixPositionAuthority === publicKey;
+    Boolean(publicKey) && Boolean(mainWallet) && phoenixPositionAuthority === publicKey;
   let checkError: string | null = null;
 
   if (queryRpc) {
@@ -1164,7 +1183,9 @@ async function signViaEphemeralPhoenixPopup(params: {
         transactionBase64: params.transactionBase64,
         sendDirectly: Boolean(params.sendDirectly),
       } satisfies BackgroundToUiMessage)
-      .catch(() => ({ error: "Could not reach browser wallet on signer popup." }))) as CompanionSignOutcome;
+      .catch(() => ({
+        error: "Could not reach browser wallet on signer popup.",
+      }))) as CompanionSignOutcome;
     return res;
   } finally {
     if (winId !== null) {
@@ -1227,10 +1248,7 @@ async function requestWalletViaOption1(params: {
           return tabSign;
         }
         // If user explicitly rejected on the open Phoenix tab, don't pop a second window
-        if (
-          tabSign?.error &&
-          !/no solana browser wallet|could not reach/i.test(tabSign.error)
-        ) {
+        if (tabSign?.error && !/no solana browser wallet|could not reach/i.test(tabSign.error)) {
           return tabSign;
         }
       }
@@ -1313,9 +1331,7 @@ async function resolveMainWalletAddress(options: {
   const phoenixTabs = await chrome.tabs.query({
     url: PHOENIX_URL_PATTERNS,
   });
-  const usableTab = phoenixTabs.find(
-    (t) => t.id !== undefined && !ephemeralSignerTabIds.has(t.id),
-  );
+  const usableTab = phoenixTabs.find((t) => t.id !== undefined && !ephemeralSignerTabIds.has(t.id));
   if (usableTab?.id !== undefined) {
     const detected = (await chrome.tabs
       .sendMessage(usableTab.id, { type: "READ_WALLET_FROM_TAB" } satisfies BackgroundToUiMessage)
@@ -1370,12 +1386,7 @@ async function broadcastTradeCalloutIfInRoom(params: {
   });
 }
 
-const ALLOWED_ICON_MIMES = new Set([
-  "image/png",
-  "image/webp",
-  "image/svg+xml",
-  "image/jpeg",
-]);
+const ALLOWED_ICON_MIMES = new Set(["image/png", "image/webp", "image/svg+xml", "image/jpeg"]);
 let assetCatalogRefreshPromise: Promise<CachedAssetCatalog | null> | null = null;
 const assetIconDataUrlCache = new Map<string, string>();
 
@@ -1387,7 +1398,12 @@ async function readCachedAssetCatalog(): Promise<CachedAssetCatalog | null> {
   try {
     const stored = await chrome.storage.local.get(ASSET_CATALOG_STORAGE_KEY);
     const catalog = stored?.[ASSET_CATALOG_STORAGE_KEY] as CachedAssetCatalog | undefined;
-    if (catalog && typeof catalog === "object" && catalog.assets && typeof catalog.fetchedAtMs === "number") {
+    if (
+      catalog &&
+      typeof catalog === "object" &&
+      catalog.assets &&
+      typeof catalog.fetchedAtMs === "number"
+    ) {
       return catalog;
     }
   } catch {}
@@ -1470,7 +1486,8 @@ async function fetchAssetIconAsDataUrl(url: string): Promise<string | null> {
       signal: AbortSignal.timeout(8_000),
     });
     if (!res.ok) return null;
-    const rawMime = (res.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+    const rawMime =
+      (res.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
     if (!ALLOWED_ICON_MIMES.has(rawMime)) return null;
     const buf = await res.arrayBuffer();
     if (buf.byteLength === 0 || buf.byteLength > MAX_ASSET_ICON_BYTES) return null;
@@ -1519,7 +1536,11 @@ chrome.runtime.onConnect.addListener((port) => {
   uiPorts.add(port);
   // Seed Phoenix tab tracker whenever a phoenix.trade overlay port connects (covers reloads)
   const senderTab = port.sender?.tab;
-  if (senderTab?.id !== undefined && senderTab.url && phoenixSiteAdapter.matchesUrl(senderTab.url)) {
+  if (
+    senderTab?.id !== undefined &&
+    senderTab.url &&
+    phoenixSiteAdapter.matchesUrl(senderTab.url)
+  ) {
     const ctx = phoenixSiteAdapter.parseMarketFromUrl(senderTab.url);
     const tabIdKey = String(senderTab.id);
     void pipTrackerStore.update((prev) => {
@@ -1973,9 +1994,11 @@ chrome.runtime.onMessage.addListener(
             // If another action superseded this start while HTTP was in-flight, abort cleanly
             const latest = await getSessionState();
             if (!isMatchingGeneration(startGen, latest.sessionGeneration)) {
-              void leaveRoomApi(CALOVAN_ROOM_BASE_URL, joined.roomId, joined.participantToken).catch(
-                () => {},
-              );
+              void leaveRoomApi(
+                CALOVAN_ROOM_BASE_URL,
+                joined.roomId,
+                joined.participantToken,
+              ).catch(() => {});
               sendResponse({ ok: true, state: await getFullSnapshot() });
               return;
             }
@@ -2029,9 +2052,11 @@ chrome.runtime.onMessage.addListener(
             });
             const latest = await getSessionState();
             if (!isMatchingGeneration(joinGen, latest.sessionGeneration)) {
-              void leaveRoomApi(CALOVAN_ROOM_BASE_URL, joined.roomId, joined.participantToken).catch(
-                () => {},
-              );
+              void leaveRoomApi(
+                CALOVAN_ROOM_BASE_URL,
+                joined.roomId,
+                joined.participantToken,
+              ).catch(() => {});
               sendResponse({ ok: true, state: await getFullSnapshot() });
               return;
             }
@@ -2409,7 +2434,8 @@ chrome.runtime.onMessage.addListener(
             if (encrypted.version !== 2) {
               sendResponse({
                 ok: false,
-                error: "This legacy session key uses a passphrase. Unlock it with your passphrase or wipe it to use a Passkey.",
+                error:
+                  "This legacy session key uses a passphrase. Unlock it with your passphrase or wipe it to use a Passkey.",
               });
               return;
             }
@@ -2554,7 +2580,8 @@ chrome.runtime.onMessage.addListener(
             if (!vault && !msg.revoke) {
               sendResponse({
                 ok: false,
-                error: "Create or import a PiP Session Wallet first before authorizing Phoenix delegation.",
+                error:
+                  "Create or import a PiP Session Wallet first before authorizing Phoenix delegation.",
               });
               return;
             }
@@ -2921,6 +2948,25 @@ chrome.runtime.onMessage.addListener(
               return;
             }
 
+            const gasCheckStatus =
+              pipStatus.phoenixOwnerWallet !== ownerPubkey ||
+              pipStatus.mainWalletSolBalance === null
+                ? await refreshPipWalletStatus(true)
+                : pipStatus;
+            const gasReadiness = checkJupiterOrderGasReadiness(
+              gasCheckStatus,
+              ownerPubkey,
+              msg.depositUsd,
+            );
+            if (!gasReadiness.ready) {
+              sendResponse({
+                ok: false,
+                error:
+                  gasReadiness.blocker ?? "Main wallet needs ~0.001 SOL for Solana network fees.",
+              });
+              return;
+            }
+
             if (!built.transactionBase64) {
               sendResponse({
                 ok: true,
@@ -2965,6 +3011,8 @@ chrome.runtime.onMessage.addListener(
               signature = await sendSignedWireTransaction(signOutcome.signedTransactionBase64);
             }
 
+            void refreshPipWalletStatus(true);
+
             sendResponse({
               ok: true,
               jupiterBet: {
@@ -3000,12 +3048,399 @@ chrome.runtime.onMessage.addListener(
               owners.map((owner) => fetchJupiterPositions(owner).catch(() => [])),
             );
             const seen = new Set<string>();
-            const merged = lists.flat().filter((pos) => {
-              if (seen.has(pos.id)) return false;
-              seen.add(pos.id);
-              return true;
-            });
+            const merged = lists
+              .flat()
+              .filter((pos) => {
+                if (seen.has(pos.id)) return false;
+                seen.add(pos.id);
+                return true;
+              })
+              .sort((a, b) => Number(b.claimable) - Number(a.claimable));
             sendResponse({ ok: true, jupiterPositions: merged });
+            return;
+          }
+
+          case "JUPITER_FETCH_TRADING_STATUS": {
+            const jupiterTradingStatus = await fetchJupiterTradingStatus();
+            sendResponse({ ok: true, jupiterTradingStatus });
+            return;
+          }
+
+          case "JUPITER_FETCH_PROFILE": {
+            const prefs = await getPreferences();
+            const pipStatus = (await getSessionState()).pipWallet;
+            const owners = Array.from(
+              new Set(
+                [msg.ownerPubkey, prefs.walletAddress, pipStatus.publicKey]
+                  .map((v) => (v ?? "").trim())
+                  .filter((v) => isValidSolanaAddress(v)),
+              ),
+            );
+            if (owners.length === 0) {
+              sendResponse({ ok: true, jupiterProfile: null });
+              return;
+            }
+            const profiles = await Promise.all(
+              owners.map((owner) => fetchJupiterProfile(owner).catch(() => null)),
+            );
+            const jupiterProfile = mergeJupiterProfiles(profiles);
+            sendResponse({ ok: true, jupiterProfile });
+            return;
+          }
+
+          case "JUPITER_CLAIM_POSITION": {
+            const positionPubkey = msg.positionPubkey.trim();
+            if (!positionPubkey) {
+              sendResponse({ ok: false, error: "Missing Jupiter position address to claim." });
+              return;
+            }
+            const [prefs, session] = await Promise.all([getPreferences(), getSessionState()]);
+            const pipStatus = session.pipWallet;
+            const requestedOwner = (msg.ownerPubkey ?? "").trim();
+            const isSessionOwned = Boolean(
+              pipStatus.configured &&
+              pipStatus.publicKey &&
+              requestedOwner &&
+              requestedOwner === pipStatus.publicKey,
+            );
+
+            if (isSessionOwned) {
+              const unlocked = await readUnlockedVaultSeed();
+              if (!unlocked || unlocked.publicKey !== pipStatus.publicKey) {
+                sendResponse({
+                  ok: false,
+                  error:
+                    "Unlock your 1-Click Session Key with Passkey to claim this winning position.",
+                });
+                return;
+              }
+              const freshPip =
+                pipStatus.solBalance === null ? await refreshPipWalletStatus(true) : pipStatus;
+              if (freshPip.solBalance !== null && freshPip.solBalance < MIN_OPTION2_SOL_GAS / 10) {
+                sendResponse({
+                  ok: false,
+                  error:
+                    "1-Click Session Key needs ~0.001 SOL gas to submit this claim. Top up SOL gas in Settings.",
+                });
+                return;
+              }
+              const built = await buildJupiterClaimTransaction({
+                positionPubkey,
+                ownerPubkey: unlocked.publicKey,
+              });
+              if (!built.transactionBase64) {
+                sendResponse({
+                  ok: false,
+                  error: "Jupiter did not return a claim transaction for this position.",
+                });
+                return;
+              }
+              const signed = await signWireTransactionWithSeed(
+                built.transactionBase64,
+                unlocked.seed32,
+              );
+              let signature: string | null = signed.signature;
+              if (built.executionContext) {
+                const exec = await executeJupiterSignedOrder({
+                  signedTransactionBase64: signed.signedTransactionBase64,
+                  executionContext: built.executionContext,
+                });
+                signature = exec.signature ?? signature;
+              } else {
+                signature = await sendSignedWireTransaction(signed.signedTransactionBase64);
+              }
+              await new Promise((r) => setTimeout(r, 1_500));
+              await refreshPipWalletStatus(true);
+              const state = await getFullSnapshot();
+              const payout = built.payoutUsd ?? msg.payoutUsd ?? null;
+              sendResponse({
+                ok: true,
+                state,
+                jupiterClaim: {
+                  signature,
+                  positionPubkey,
+                  route: "option2_local",
+                  payoutUsd: payout,
+                  message: payout
+                    ? `Claimed $${payout.toFixed(2)} USDC via 1-Click!`
+                    : "Claimed winning Jupiter payout via 1-Click!",
+                },
+              });
+              return;
+            }
+
+            const ownerPubkey =
+              (requestedOwner && isValidSolanaAddress(requestedOwner) ? requestedOwner : "") ||
+              (await resolveMainWalletAddress({
+                allowInteractiveConnect: true,
+                venue: "jupiter",
+                title: "Claim Jupiter Payout",
+                summary:
+                  "Connect your main Solana wallet to claim your winning Jupiter prediction payout.",
+              }));
+            if (!ownerPubkey) {
+              sendResponse({
+                ok: false,
+                error: "Connect your Solana wallet first to claim this payout.",
+              });
+              return;
+            }
+
+            const freshPip =
+              pipStatus.phoenixOwnerWallet !== ownerPubkey ||
+              pipStatus.mainWalletSolBalance === null
+                ? await refreshPipWalletStatus(true)
+                : pipStatus;
+            const gasCheck = checkJupiterOrderGasReadiness(
+              { ...freshPip, unlocked: false },
+              ownerPubkey,
+              0,
+            );
+            if (!gasCheck.ready) {
+              sendResponse({
+                ok: false,
+                error: gasCheck.blocker ?? "Main wallet needs ~0.001 SOL for Solana network fees.",
+              });
+              return;
+            }
+
+            const built = await buildJupiterClaimTransaction({
+              positionPubkey,
+              ownerPubkey,
+            });
+            if (!built.transactionBase64) {
+              sendResponse({
+                ok: false,
+                error: "Jupiter did not return a claim transaction for this position.",
+              });
+              return;
+            }
+
+            const payout = built.payoutUsd ?? msg.payoutUsd ?? null;
+            const sendDirectly = !built.executionContext;
+            const signOutcome = await requestWalletViaOption1({
+              mode: "sign_tx",
+              venue: "jupiter",
+              title: payout ? `Claim $${payout.toFixed(2)} USDC` : "Claim Jupiter Payout",
+              summary: payout
+                ? `Claim $${payout.toFixed(2)} USDC winning prediction payout to your wallet.`
+                : "Claim your winning Jupiter prediction payout to your wallet.",
+              transactionBase64: built.transactionBase64,
+              sendDirectly,
+              expectedWallet: ownerPubkey,
+              preferExistingTab: true,
+            });
+
+            if (signOutcome.error) {
+              sendResponse({ ok: false, error: signOutcome.error });
+              return;
+            }
+
+            let signature: string | null = signOutcome.signature ?? null;
+            if (!sendDirectly && signOutcome.signedTransactionBase64) {
+              const exec = await executeJupiterSignedOrder({
+                signedTransactionBase64: signOutcome.signedTransactionBase64,
+                executionContext: built.executionContext,
+              });
+              signature = exec.signature;
+            } else if (sendDirectly && !signature && signOutcome.signedTransactionBase64) {
+              signature = await sendSignedWireTransaction(signOutcome.signedTransactionBase64);
+            }
+
+            await new Promise((r) => setTimeout(r, 1_500));
+            await refreshPipWalletStatus(true);
+            const state = await getFullSnapshot();
+            sendResponse({
+              ok: true,
+              state,
+              jupiterClaim: {
+                signature,
+                positionPubkey,
+                route: "option1_wallet",
+                payoutUsd: payout,
+                message: payout
+                  ? `Claimed $${payout.toFixed(2)} USDC to ${prefs.walletAddress ? "your wallet" : "Main Wallet"}!`
+                  : "Claimed winning Jupiter payout!",
+              },
+            });
+            return;
+          }
+
+          case "JUPITER_TOPUP_SESSION_WALLET": {
+            const vault = await readEncryptedVaultRecord();
+            if (!vault) {
+              sendResponse({
+                ok: false,
+                error: "Create a 1-Click Session Key first before topping up.",
+              });
+              return;
+            }
+
+            const ownerWallet = await resolveMainWalletAddress({
+              allowInteractiveConnect: true,
+              venue: "jupiter",
+              title: "Top Up 1-Click Session Key",
+              summary:
+                "Connect your Main Wallet to fund your 1-Click Session Key with USDC and SOL gas.",
+            });
+            if (!ownerWallet) {
+              sendResponse({
+                ok: false,
+                error: "Connect your Main Wallet first to top up your 1-Click Session Key.",
+              });
+              return;
+            }
+
+            const curPip = (await getSessionState()).pipWallet;
+            const stale =
+              curPip.phoenixOwnerWallet !== ownerWallet ||
+              curPip.mainWalletSolBalance === null ||
+              curPip.mainWalletUsdcBalance === null ||
+              curPip.lastCheckedAtMs === null ||
+              Date.now() - curPip.lastCheckedAtMs > 15_000;
+            const freshPip = stale ? await refreshPipWalletStatus(true) : curPip;
+
+            const solGasAmount = msg.includeSolGas
+              ? (msg.solGasAmount ?? DEFAULT_SESSION_TOPUP_SOL_GAS)
+              : 0;
+            const readiness = checkJupiterTopUpReadiness(freshPip, ownerWallet, {
+              usdcAmount: msg.usdcAmount,
+              includeSolGas: msg.includeSolGas,
+              solGasAmount,
+            });
+            if (!readiness.ready) {
+              sendResponse({
+                ok: false,
+                error: readiness.blocker ?? "Main wallet is not ready for this top-up.",
+              });
+              return;
+            }
+
+            const built = await buildSessionTopUpTransaction({
+              ownerWallet,
+              sessionWallet: vault.publicKey,
+              usdcAmount: msg.usdcAmount,
+              solGasAmount,
+            });
+
+            const signOutcome = await requestWalletViaOption1({
+              mode: "sign_tx",
+              venue: "jupiter",
+              title: built.title,
+              summary: built.summary,
+              transactionBase64: built.transactionBase64,
+              sendDirectly: true,
+              expectedWallet: ownerWallet,
+              preferExistingTab: true,
+            });
+
+            if (signOutcome.error) {
+              sendResponse({ ok: false, error: signOutcome.error });
+              return;
+            }
+
+            let signature = signOutcome.signature ?? "";
+            if (!signature && signOutcome.signedTransactionBase64) {
+              signature = await sendSignedWireTransaction(signOutcome.signedTransactionBase64);
+            }
+            if (!signature) {
+              sendResponse({ ok: false, error: "Wallet did not return a transaction signature." });
+              return;
+            }
+
+            await new Promise((r) => setTimeout(r, 1_800));
+            await refreshPipWalletStatus(true);
+            const state = await getFullSnapshot();
+            sendResponse({
+              ok: true,
+              state,
+              jupiterTransfer: {
+                direction: "topup",
+                signature,
+                usdcAmount: built.usdcAmount,
+                solAmount: built.solAmount,
+                message: `Topped up 1-Click key (${[
+                  built.usdcAmount > 0 ? `$${built.usdcAmount.toFixed(2)} USDC` : null,
+                  built.solAmount > 0 ? `${built.solAmount.toFixed(4)} SOL` : null,
+                ]
+                  .filter(Boolean)
+                  .join(" + ")}).`,
+              },
+            });
+            return;
+          }
+
+          case "JUPITER_WITHDRAW_SESSION_WALLET": {
+            const unlocked = await readUnlockedVaultSeed();
+            if (!unlocked) {
+              sendResponse({
+                ok: false,
+                error: "Unlock your 1-Click Session Key with Passkey before withdrawing.",
+              });
+              return;
+            }
+
+            const destinationWallet = await resolveMainWalletAddress({
+              allowInteractiveConnect: true,
+              venue: "jupiter",
+              title: "Connect Destination Main Wallet",
+              summary: "Connect your Main Wallet to receive funds from your 1-Click Session Key.",
+            });
+            if (!destinationWallet) {
+              sendResponse({
+                ok: false,
+                error: "Connect your Main Wallet first as the withdrawal destination.",
+              });
+              return;
+            }
+
+            const freshPip = await refreshPipWalletStatus(true);
+            const readiness = checkJupiterWithdrawReadiness(freshPip, destinationWallet, {
+              usdcAmount: msg.usdcAmount,
+              sweepSol: Boolean(msg.sweepSol),
+            });
+            if (!readiness.ready) {
+              sendResponse({
+                ok: false,
+                error: readiness.blocker ?? "1-Click Session Key is not ready to withdraw.",
+              });
+              return;
+            }
+
+            const built = await buildSessionWithdrawTransaction({
+              sessionWallet: unlocked.publicKey,
+              destinationWallet,
+              usdcAmount: msg.usdcAmount,
+              sweepSol: Boolean(msg.sweepSol),
+              sessionSolBalance: freshPip.solBalance ?? 0,
+              keepSolGasReserve: Boolean(msg.keepSolGasReserve),
+            });
+
+            const signed = await signWireTransactionWithSeed(
+              built.transactionBase64,
+              unlocked.seed32,
+            );
+            const signature = await sendSignedWireTransaction(signed.signedTransactionBase64);
+
+            await new Promise((r) => setTimeout(r, 1_800));
+            await refreshPipWalletStatus(true);
+            const state = await getFullSnapshot();
+            sendResponse({
+              ok: true,
+              state,
+              jupiterTransfer: {
+                direction: "withdraw",
+                signature,
+                usdcAmount: built.usdcAmount,
+                solAmount: built.solAmount,
+                message: `Withdrew ${[
+                  built.usdcAmount > 0 ? `$${built.usdcAmount.toFixed(2)} USDC` : null,
+                  built.solAmount > 0 ? `${built.solAmount.toFixed(4)} SOL` : null,
+                ]
+                  .filter(Boolean)
+                  .join(" + ")} back to Main Wallet.`,
+              },
+            });
             return;
           }
 
@@ -3022,10 +3457,9 @@ chrome.runtime.onMessage.addListener(
           }
 
           case "CLEAR_ERROR": {
-            const state = await updateSessionState(
-              (prev) => ({ ...prev, error: null }),
-              { pushToTabs: true },
-            );
+            const state = await updateSessionState((prev) => ({ ...prev, error: null }), {
+              pushToTabs: true,
+            });
             sendResponse({ ok: true, state });
             return;
           }

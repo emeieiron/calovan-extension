@@ -26,13 +26,7 @@
     "service_worker": "background.js",
     "type": "module"
   },
-  "permissions": [
-    "storage",
-    "tabs",
-    "offscreen",
-    "sidePanel",
-    "alarms"
-  ],
+  "permissions": ["storage", "tabs", "offscreen", "sidePanel", "alarms"],
   "host_permissions": [
     "https://www.phoenix.trade/*",
     "https://phoenix.trade/*",
@@ -41,39 +35,28 @@
     "https://flare.mcxross.xyz/*",
     "https://jupiter.mcxross.xyz/*",
     "https://perp-api.phoenix.trade/*",
-    "https://api.jup.ag/*",
     "https://solana-rpc.publicnode.com/*"
   ],
   "content_scripts": [
     {
-      "matches": [
-        "https://www.phoenix.trade/*",
-        "https://phoenix.trade/*"
-      ],
+      "matches": ["https://www.phoenix.trade/*", "https://phoenix.trade/*"],
       "js": ["page-bridge.js"],
       "world": "MAIN",
       "run_at": "document_idle"
     },
     {
-      "matches": [
-        "https://www.phoenix.trade/*",
-        "https://phoenix.trade/*"
-      ],
+      "matches": ["https://www.phoenix.trade/*", "https://phoenix.trade/*"],
       "js": ["content.js"],
       "run_at": "document_idle"
     },
     {
-      "matches": [
-        "https://live.mcxross.xyz/sign*"
-      ],
+      "matches": ["https://live.mcxross.xyz/sign*"],
       "js": ["signer-bridge.js"],
       "world": "MAIN",
       "run_at": "document_idle"
     },
     {
-      "matches": [
-        "https://live.mcxross.xyz/sign*"
-      ],
+      "matches": ["https://live.mcxross.xyz/sign*"],
       "js": ["signer-content.js"],
       "run_at": "document_idle"
     }

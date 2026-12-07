@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
+  ArrowDownToLine,
   ArrowLeft,
+  ArrowUpFromLine,
   Check,
   Copy,
   Fingerprint,
@@ -8,15 +10,21 @@ import {
   Lock,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
   Trash2,
   Unlock,
   Wallet,
   Zap,
 } from "lucide-react";
 import {
+  checkJupiterTopUpReadiness,
+  checkJupiterWithdrawReadiness,
   checkPhoenixAuthorizationReadiness,
+  DEFAULT_SESSION_TOPUP_SOL_GAS,
+  LOW_SESSION_SOL_THRESHOLD,
   MIN_DELEGATE_TX_SOL_GAS,
   MIN_OPTION2_SOL_GAS,
+  resolveJupiterAccountStatus,
 } from "../background/hybridExecutionPolicy";
 import type { BackgroundResponse, UiToBackgroundMessage } from "../shared/extensionMessages";
 import { createVaultPasskey, verifyVaultPasskey } from "../shared/passkeyClient";
@@ -78,8 +86,22 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   const [walletDraft, setWalletDraft] = useState(preferences.walletAddress);
   const [manualWalletOpen, setManualWalletOpen] = useState(false);
 
+  const [jupiterDrawer, setJupiterDrawer] = useState<"none" | "topup" | "withdraw">("none");
+  const [topUpUsdcText, setTopUpUsdcText] = useState("25");
+  const [topUpIncludeSol, setTopUpIncludeSol] = useState<boolean>(
+    () => (pipWallet.solBalance ?? 0) < LOW_SESSION_SOL_THRESHOLD,
+  );
+  const [withdrawUsdcText, setWithdrawUsdcText] = useState("");
+  const [withdrawSweepSol, setWithdrawSweepSol] = useState(false);
+
   const aliasFocusedRef = useRef(false);
   const walletFocusedRef = useRef(false);
+
+  useEffect(() => {
+    if (pipWallet.solBalance !== null) {
+      setTopUpIncludeSol(pipWallet.solBalance < LOW_SESSION_SOL_THRESHOLD);
+    }
+  }, [pipWallet.solBalance]);
 
   useEffect(() => {
     if (!aliasFocusedRef.current) setAliasDraft(preferences.displayName);
@@ -191,7 +213,13 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
         type: "PIP_WALLET_PASSKEY_PREPARE",
       })) as BackgroundResponse | undefined;
       if (!prep || !prep.ok || !prep.passkeyChallenge) {
-        setError(!prep ? "Extension background did not respond." : !prep.ok ? prep.error : "Could not start Passkey unlock.");
+        setError(
+          !prep
+            ? "Extension background did not respond."
+            : !prep.ok
+              ? prep.error
+              : "Could not start Passkey unlock.",
+        );
         return;
       }
       const proof = await verifyVaultPasskey(prep.passkeyChallenge);
@@ -229,7 +257,13 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
         type: "PIP_WALLET_PASSKEY_PREPARE",
       })) as BackgroundResponse | undefined;
       if (!prep || !prep.ok || !prep.passkeyChallenge) {
-        setError(!prep ? "Extension background did not respond." : !prep.ok ? prep.error : "Could not start Passkey verification.");
+        setError(
+          !prep
+            ? "Extension background did not respond."
+            : !prep.ok
+              ? prep.error
+              : "Could not start Passkey verification.",
+        );
         return;
       }
       const proof = await verifyVaultPasskey(prep.passkeyChallenge);
@@ -238,7 +272,13 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
         proof,
       })) as BackgroundResponse | undefined;
       if (!res || !res.ok || !res.exportedSecret) {
-        setError(!res ? "Extension background did not respond." : !res.ok ? res.error : "Could not reveal secret key.");
+        setError(
+          !res
+            ? "Extension background did not respond."
+            : !res.ok
+              ? res.error
+              : "Could not reveal secret key.",
+        );
         return;
       }
       setExportedSecret(res.exportedSecret.secretKeyBase58);
@@ -289,6 +329,32 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   const revokeReadiness = checkPhoenixAuthorizationReadiness(pipWallet, preferences.walletAddress, {
     revoke: true,
   });
+
+  const jupiterStatus = resolveJupiterAccountStatus(pipWallet, preferences.walletAddress);
+  const parsedTopUpUsdc = Number(topUpUsdcText);
+  const safeTopUpUsdc =
+    Number.isFinite(parsedTopUpUsdc) && parsedTopUpUsdc > 0 ? parsedTopUpUsdc : 0;
+  const topUpReadiness = checkJupiterTopUpReadiness(pipWallet, preferences.walletAddress, {
+    usdcAmount: safeTopUpUsdc,
+    includeSolGas: topUpIncludeSol,
+    solGasAmount: DEFAULT_SESSION_TOPUP_SOL_GAS,
+  });
+
+  const parsedWithdrawUsdc = Number(withdrawUsdcText);
+  const safeWithdrawUsdc =
+    Number.isFinite(parsedWithdrawUsdc) && parsedWithdrawUsdc > 0 ? parsedWithdrawUsdc : 0;
+  const withdrawReadiness = checkJupiterWithdrawReadiness(pipWallet, preferences.walletAddress, {
+    usdcAmount: safeWithdrawUsdc,
+    sweepSol: withdrawSweepSol,
+  });
+
+  const topUpButtonLabel = (() => {
+    if (busyAction === "topup") return "Approve in Wallet…";
+    const parts: string[] = [];
+    if (safeTopUpUsdc > 0) parts.push(`$${safeTopUpUsdc.toFixed(safeTopUpUsdc % 1 === 0 ? 0 : 2)}`);
+    if (topUpIncludeSol) parts.push(`${DEFAULT_SESSION_TOPUP_SOL_GAS} SOL`);
+    return parts.length > 0 ? `Send ${parts.join(" + ")}` : "Enter amount";
+  })();
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
@@ -359,283 +425,378 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
 
       <div className="cal-settings-grid">
         {/* Group 1: Wallet & 1-Click Trading */}
-        <div className="cal-lg-card" style={{ padding: 12, display: "flex", flexDirection: "column", gap: 10 }}>
         <div
-          style={{
-            fontSize: 10,
-            fontWeight: 700,
-            letterSpacing: "0.07em",
-            color: "#8B93A1",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-          }}
+          className="cal-lg-card"
+          style={{ padding: 12, display: "flex", flexDirection: "column", gap: 10 }}
         >
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-            <Zap size={11} color="#C4F564" />
-            WALLET &amp; 1-CLICK TRADING
-          </span>
-        </div>
-
-        {/* Main Browser Wallet Row */}
-        <div
-          style={{
-            padding: "9px 10px",
-            borderRadius: 12,
-            background: "rgba(0, 0, 0, 0.32)",
-            border: "1px solid rgba(255, 255, 255, 0.08)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 8,
-          }}
-        >
-          <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: 10, color: "#8B93A1", display: "flex", alignItems: "center", gap: 4 }}>
-              <Wallet size={10} />
-              Main Wallet
-            </div>
-            <div
-              className="cal-tabular"
-              style={{
-                fontSize: 12,
-                fontWeight: 600,
-                marginTop: 1,
-                display: "flex",
-                alignItems: "center",
-                gap: 6,
-                flexWrap: "wrap",
-              }}
-            >
-              <span>
-                {preferences.walletAddress ? shortAddr(preferences.walletAddress) : "Not connected"}
-              </span>
-              {preferences.walletAddress &&
-                pipWallet.phoenixOwnerWallet === preferences.walletAddress.trim() && (
-                  <>
-                    {pipWallet.mainWalletUsdcBalance !== null && (
-                      <span style={{ fontSize: 10.5, fontWeight: 600, color: "#D6DCE6" }}>
-                        · ${pipWallet.mainWalletUsdcBalance.toFixed(2)}
-                      </span>
-                    )}
-                    {pipWallet.mainWalletSolBalance !== null && (
-                      <span
-                        style={{
-                          fontSize: 10.5,
-                          fontWeight: 600,
-                          color: mainSolLow ? "#F5B942" : "#8B93A1",
-                        }}
-                      >
-                        · {pipWallet.mainWalletSolBalance.toFixed(4)} SOL
-                      </span>
-                    )}
-                  </>
-                )}
-            </div>
+          <div
+            style={{
+              fontSize: 10,
+              fontWeight: 700,
+              letterSpacing: "0.07em",
+              color: "#8B93A1",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+            }}
+          >
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+              <Zap size={11} color="#C4F564" />
+              WALLET &amp; 1-CLICK TRADING
+            </span>
           </div>
-          <div style={{ display: "flex", gap: 5, flexShrink: 0 }}>
-            {onDetectWallet && (
+
+          {/* Main Browser Wallet Row */}
+          <div
+            style={{
+              padding: "9px 10px",
+              borderRadius: 12,
+              background: "rgba(0, 0, 0, 0.32)",
+              border: "1px solid rgba(255, 255, 255, 0.08)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
+            }}
+          >
+            <div style={{ minWidth: 0 }}>
+              <div
+                style={{
+                  fontSize: 10,
+                  color: "#8B93A1",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 4,
+                }}
+              >
+                <Wallet size={10} />
+                Main Wallet
+              </div>
+              <div
+                className="cal-tabular"
+                style={{
+                  fontSize: 12,
+                  fontWeight: 600,
+                  marginTop: 1,
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 6,
+                  flexWrap: "wrap",
+                }}
+              >
+                <span>
+                  {preferences.walletAddress
+                    ? shortAddr(preferences.walletAddress)
+                    : "Not connected"}
+                </span>
+                {preferences.walletAddress &&
+                  pipWallet.phoenixOwnerWallet === preferences.walletAddress.trim() && (
+                    <>
+                      {pipWallet.mainWalletUsdcBalance !== null && (
+                        <span style={{ fontSize: 10.5, fontWeight: 600, color: "#D6DCE6" }}>
+                          · ${pipWallet.mainWalletUsdcBalance.toFixed(2)}
+                        </span>
+                      )}
+                      {pipWallet.mainWalletSolBalance !== null && (
+                        <span
+                          style={{
+                            fontSize: 10.5,
+                            fontWeight: 600,
+                            color: mainSolLow ? "#F5B942" : "#8B93A1",
+                          }}
+                        >
+                          · {pipWallet.mainWalletSolBalance.toFixed(4)} SOL
+                        </span>
+                      )}
+                    </>
+                  )}
+              </div>
+            </div>
+            <div style={{ display: "flex", gap: 5, flexShrink: 0 }}>
+              {onDetectWallet && (
+                <button
+                  type="button"
+                  className="cal-lg-chip"
+                  onClick={() => void handleDetectWallet()}
+                >
+                  Detect
+                </button>
+              )}
               <button
                 type="button"
                 className="cal-lg-chip"
-                onClick={() => void handleDetectWallet()}
+                disabled={busyAction !== null}
+                onClick={() =>
+                  void runAction("connect", { type: "CONNECT_WALLET_VIA_SIGNER" }, (res) => {
+                    if (res.walletAddress) setNotice(`Connected ${shortAddr(res.walletAddress)}.`);
+                  })
+                }
               >
-                Detect
-              </button>
-            )}
-            <button
-              type="button"
-              className="cal-lg-chip"
-              disabled={busyAction !== null}
-              onClick={() =>
-                void runAction("connect", { type: "CONNECT_WALLET_VIA_SIGNER" }, (res) => {
-                  if (res.walletAddress) setNotice(`Connected ${shortAddr(res.walletAddress)}.`);
-                })
-              }
-            >
-              {busyAction === "connect" ? "…" : preferences.walletAddress ? "Reconnect" : "Connect"}
-            </button>
-          </div>
-        </div>
-
-        {/* Optional paste read-only address toggle */}
-        <div style={{ display: "flex", justifyContent: "flex-end", marginTop: -4 }}>
-          <button
-            type="button"
-            className="cal-btn-ghost"
-            style={{ fontSize: 10, padding: "2px 4px", color: "#8B93A1" }}
-            onClick={() => setManualWalletOpen((v) => !v)}
-          >
-            {manualWalletOpen ? "Hide manual address" : "Paste read-only address"}
-          </button>
-        </div>
-
-        {manualWalletOpen && (
-          <div style={{ display: "flex", gap: 6 }}>
-            <input
-              type="text"
-              className="cal-input"
-              style={{ height: 32, fontSize: 11 }}
-              placeholder="Solana public address"
-              value={walletDraft}
-              onFocus={() => {
-                walletFocusedRef.current = true;
-              }}
-              onBlur={() => {
-                walletFocusedRef.current = false;
-              }}
-              onChange={(e) => setWalletDraft(e.target.value)}
-            />
-            <button
-              type="button"
-              className="cal-lg-chip cal-lg-chip--lime"
-              style={{ padding: "0 12px" }}
-              onClick={() => void handleSaveManualWallet()}
-            >
-              Save
-            </button>
-          </div>
-        )}
-
-        {/* 1-Click Session Key Vault */}
-        <div
-          style={{
-            padding: "10px",
-            borderRadius: 12,
-            background: "rgba(0, 0, 0, 0.32)",
-            border: `1px solid ${pipWallet.unlocked ? "rgba(196, 245, 100, 0.34)" : "rgba(255, 255, 255, 0.08)"}`,
-            display: "flex",
-            flexDirection: "column",
-            gap: 8,
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-            <span style={{ fontSize: 12, fontWeight: 600, display: "inline-flex", alignItems: "center", gap: 5 }}>
-              <KeyRound size={12} color={pipWallet.unlocked ? "#C4F564" : "#8B93A1"} />
-              1-Click Session Key
-            </span>
-            <span
-              style={{
-                fontSize: 10,
-                fontWeight: 700,
-                color: !pipWallet.configured
-                  ? "#8B93A1"
-                  : pipWallet.unlocked
-                    ? "#C4F564"
-                    : "#F5B942",
-              }}
-            >
-              {!pipWallet.configured
-                ? "Off"
-                : isLegacyPassphraseVault
-                  ? pipWallet.unlocked
-                    ? "Active"
-                    : "Locked"
-                  : pipWallet.unlocked
-                    ? "Passkey · Active"
-                    : "Passkey · Locked"}
-            </span>
-          </div>
-
-          {!pipWallet.configured ? (
-            <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 5 }}>
-                {(["generate", "import"] as const).map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    className={`cal-lg-chip ${createMode === m ? "cal-lg-chip--lime" : ""}`}
-                    style={{ height: 26, borderRadius: 9 }}
-                    onClick={() => setCreateMode(m)}
-                  >
-                    {m === "generate" ? "Create Key" : "Import Key"}
-                  </button>
-                ))}
-              </div>
-
-              {createMode === "import" && (
-                <input
-                  type="password"
-                  className="cal-input"
-                  style={{ height: 32, fontSize: 11 }}
-                  placeholder="Base58 or JSON byte-array private key"
-                  value={importSecret}
-                  onChange={(e) => setImportSecret(e.target.value)}
-                />
-              )}
-
-              <div style={{ fontSize: 10.5, color: "#8B93A1", lineHeight: 1.4 }}>
-                Protected with your device Passkey (Touch ID, Face ID, or Windows Hello) — no passphrase to remember.
-              </div>
-
-              <button
-                type="button"
-                className="cal-pill-btn cal-btn-primary"
-                style={{ height: 34, fontSize: 12 }}
-                disabled={busyAction !== null || (createMode === "import" && !importSecret.trim())}
-                onClick={() => void handlePasskeyCreateOrImport()}
-              >
-                <Fingerprint size={14} />
-                {busyAction === "create"
-                  ? "Waiting for Passkey…"
-                  : createMode === "generate"
-                    ? "Create with Passkey"
-                    : "Import with Passkey"}
+                {busyAction === "connect"
+                  ? "…"
+                  : preferences.walletAddress
+                    ? "Reconnect"
+                    : "Connect"}
               </button>
             </div>
-          ) : (
-            <>
-              <div
+          </div>
+
+          {/* Optional paste read-only address toggle */}
+          <div style={{ display: "flex", justifyContent: "flex-end", marginTop: -4 }}>
+            <button
+              type="button"
+              className="cal-btn-ghost"
+              style={{ fontSize: 10, padding: "2px 4px", color: "#8B93A1" }}
+              onClick={() => setManualWalletOpen((v) => !v)}
+            >
+              {manualWalletOpen ? "Hide manual address" : "Paste read-only address"}
+            </button>
+          </div>
+
+          {manualWalletOpen && (
+            <div style={{ display: "flex", gap: 6 }}>
+              <input
+                type="text"
+                className="cal-input"
+                style={{ height: 32, fontSize: 11 }}
+                placeholder="Solana public address"
+                value={walletDraft}
+                onFocus={() => {
+                  walletFocusedRef.current = true;
+                }}
+                onBlur={() => {
+                  walletFocusedRef.current = false;
+                }}
+                onChange={(e) => setWalletDraft(e.target.value)}
+              />
+              <button
+                type="button"
+                className="cal-lg-chip cal-lg-chip--lime"
+                style={{ padding: "0 12px" }}
+                onClick={() => void handleSaveManualWallet()}
+              >
+                Save
+              </button>
+            </div>
+          )}
+
+          {/* 1-Click Session Key Vault */}
+          <div
+            style={{
+              padding: "10px",
+              borderRadius: 12,
+              background: "rgba(0, 0, 0, 0.32)",
+              border: `1px solid ${pipWallet.unlocked ? "rgba(196, 245, 100, 0.34)" : "rgba(255, 255, 255, 0.08)"}`,
+              display: "flex",
+              flexDirection: "column",
+              gap: 8,
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+              <span
                 style={{
-                  display: "flex",
+                  fontSize: 12,
+                  fontWeight: 600,
+                  display: "inline-flex",
                   alignItems: "center",
-                  justifyContent: "space-between",
-                  padding: "6px 8px",
-                  borderRadius: 9,
-                  background: "rgba(255, 255, 255, 0.04)",
+                  gap: 5,
                 }}
               >
-                <span className="cal-tabular" style={{ fontSize: 11, color: "#E5E8EE" }}>
-                  {shortAddr(pipWallet.publicKey)}
-                </span>
+                <KeyRound size={12} color={pipWallet.unlocked ? "#C4F564" : "#8B93A1"} />
+                1-Click Session Key
+              </span>
+              <span
+                style={{
+                  fontSize: 10,
+                  fontWeight: 700,
+                  color: !pipWallet.configured
+                    ? "#8B93A1"
+                    : pipWallet.unlocked
+                      ? "#C4F564"
+                      : "#F5B942",
+                }}
+              >
+                {!pipWallet.configured
+                  ? "Off"
+                  : isLegacyPassphraseVault
+                    ? pipWallet.unlocked
+                      ? "Active"
+                      : "Locked"
+                    : pipWallet.unlocked
+                      ? "Passkey · Active"
+                      : "Passkey · Locked"}
+              </span>
+            </div>
+
+            {!pipWallet.configured ? (
+              <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 5 }}>
+                  {(["generate", "import"] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      className={`cal-lg-chip ${createMode === m ? "cal-lg-chip--lime" : ""}`}
+                      style={{ height: 26, borderRadius: 9 }}
+                      onClick={() => setCreateMode(m)}
+                    >
+                      {m === "generate" ? "Create Key" : "Import Key"}
+                    </button>
+                  ))}
+                </div>
+
+                {createMode === "import" && (
+                  <input
+                    type="password"
+                    className="cal-input"
+                    style={{ height: 32, fontSize: 11 }}
+                    placeholder="Base58 or JSON byte-array private key"
+                    value={importSecret}
+                    onChange={(e) => setImportSecret(e.target.value)}
+                  />
+                )}
+
+                <div style={{ fontSize: 10.5, color: "#8B93A1", lineHeight: 1.4 }}>
+                  Protected with your device Passkey (Touch ID, Face ID, or Windows Hello) — no
+                  passphrase to remember.
+                </div>
+
                 <button
                   type="button"
-                  className="cal-btn-ghost"
-                  onClick={() => pipWallet.publicKey && void copyValue(pipWallet.publicKey, "pub")}
+                  className="cal-pill-btn cal-btn-primary"
+                  style={{ height: 34, fontSize: 12 }}
+                  disabled={
+                    busyAction !== null || (createMode === "import" && !importSecret.trim())
+                  }
+                  onClick={() => void handlePasskeyCreateOrImport()}
+                >
+                  <Fingerprint size={14} />
+                  {busyAction === "create"
+                    ? "Waiting for Passkey…"
+                    : createMode === "generate"
+                      ? "Create with Passkey"
+                      : "Import with Passkey"}
+                </button>
+
+                <div
                   style={{
-                    fontSize: 10,
-                    padding: "2px 6px",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 4,
-                    color: copiedKey === "pub" ? "#C4F564" : "#64D9E7",
+                    marginTop: 2,
+                    padding: "7px 9px",
+                    borderRadius: 10,
+                    background: "rgba(255, 255, 255, 0.03)",
+                    border: "1px solid rgba(255, 255, 255, 0.07)",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 3,
                   }}
                 >
-                  {copiedKey === "pub" ? <Check size={10} /> : <Copy size={10} />}
-                  {copiedKey === "pub" ? "Copied" : "Copy address"}
-                </button>
-              </div>
-
-              {pipWallet.unlockMethod === "passkey_assertion" && (
-                <div style={{ fontSize: 10, color: "#7C8594", lineHeight: 1.35 }}>
-                  Passkey-gated unlock (this authenticator did not expose WebAuthn PRF hardware key derivation).
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 600,
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 4,
+                      }}
+                    >
+                      <Sparkles size={11} color="#64D9E7" />
+                      Jupiter Predictions
+                    </span>
+                    <span
+                      style={{
+                        fontSize: 10,
+                        fontWeight: 700,
+                        color: jupiterStatus.state === "wallet_confirm" ? "#64D9E7" : "#8B93A1",
+                      }}
+                    >
+                      {jupiterStatus.badge}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 10, color: "#8B93A1", lineHeight: 1.38 }}>
+                    No account setup needed — Predict signs from your Main Wallet directly, or
+                    create a Passkey above to top up for 1-Click trades.
+                  </div>
                 </div>
-              )}
+              </div>
+            ) : (
+              <>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    padding: "6px 8px",
+                    borderRadius: 9,
+                    background: "rgba(255, 255, 255, 0.04)",
+                  }}
+                >
+                  <span className="cal-tabular" style={{ fontSize: 11, color: "#E5E8EE" }}>
+                    {shortAddr(pipWallet.publicKey)}
+                  </span>
+                  <button
+                    type="button"
+                    className="cal-btn-ghost"
+                    onClick={() =>
+                      pipWallet.publicKey && void copyValue(pipWallet.publicKey, "pub")
+                    }
+                    style={{
+                      fontSize: 10,
+                      padding: "2px 6px",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 4,
+                      color: copiedKey === "pub" ? "#C4F564" : "#64D9E7",
+                    }}
+                  >
+                    {copiedKey === "pub" ? <Check size={10} /> : <Copy size={10} />}
+                    {copiedKey === "pub" ? "Copied" : "Copy address"}
+                  </button>
+                </div>
 
-              {!pipWallet.unlocked ? (
-                isLegacyPassphraseVault ? (
-                  <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-                    <div style={{ display: "flex", gap: 6 }}>
-                      <input
-                        type="password"
-                        className="cal-input"
-                        style={{ flex: 1, height: 32, fontSize: 11 }}
-                        placeholder="Legacy passphrase to unlock"
-                        value={legacyPassphrase}
-                        disabled={solLow}
-                        onChange={(e) => setLegacyPassphrase(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" && legacyPassphrase && !solLow) {
+                {pipWallet.unlockMethod === "passkey_assertion" && (
+                  <div style={{ fontSize: 10, color: "#7C8594", lineHeight: 1.35 }}>
+                    Passkey-gated unlock (this authenticator did not expose WebAuthn PRF hardware
+                    key derivation).
+                  </div>
+                )}
+
+                {!pipWallet.unlocked ? (
+                  isLegacyPassphraseVault ? (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                      <div style={{ display: "flex", gap: 6 }}>
+                        <input
+                          type="password"
+                          className="cal-input"
+                          style={{ flex: 1, height: 32, fontSize: 11 }}
+                          placeholder="Legacy passphrase to unlock"
+                          value={legacyPassphrase}
+                          disabled={solLow}
+                          onChange={(e) => setLegacyPassphrase(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && legacyPassphrase && !solLow) {
+                              void runAction(
+                                "unlock",
+                                { type: "PIP_WALLET_UNLOCK", passphrase: legacyPassphrase },
+                                () => {
+                                  setLegacyPassphrase("");
+                                  setNotice("1-Click key unlocked.");
+                                },
+                              );
+                            }
+                          }}
+                        />
+                        <button
+                          type="button"
+                          className="cal-pill-btn cal-btn-primary"
+                          style={{ height: 32, padding: "0 12px", fontSize: 11 }}
+                          disabled={busyAction !== null || !legacyPassphrase || solLow}
+                          onClick={() =>
                             void runAction(
                               "unlock",
                               { type: "PIP_WALLET_UNLOCK", passphrase: legacyPassphrase },
@@ -643,356 +804,678 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                                 setLegacyPassphrase("");
                                 setNotice("1-Click key unlocked.");
                               },
-                            );
+                            )
                           }
-                        }}
-                      />
+                        >
+                          <Unlock size={11} />
+                          Unlock
+                        </button>
+                      </div>
+                      <div style={{ fontSize: 10, color: solLow ? "#F5B942" : "#7C8594" }}>
+                        {solLow
+                          ? `Add ≥ ${MIN_OPTION2_SOL_GAS} SOL gas to this key to unlock 1-Click.`
+                          : "Legacy passphrase key. Wipe below to switch to Passkey."}
+                      </div>
+                    </div>
+                  ) : (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
                       <button
                         type="button"
                         className="cal-pill-btn cal-btn-primary"
-                        style={{ height: 32, padding: "0 12px", fontSize: 11 }}
-                        disabled={busyAction !== null || !legacyPassphrase || solLow}
-                        onClick={() =>
-                          void runAction(
-                            "unlock",
-                            { type: "PIP_WALLET_UNLOCK", passphrase: legacyPassphrase },
-                            () => {
-                              setLegacyPassphrase("");
-                              setNotice("1-Click key unlocked.");
-                            },
-                          )
-                        }
+                        style={{ width: "100%", height: 34, fontSize: 12 }}
+                        disabled={busyAction !== null || solLow}
+                        onClick={() => void handlePasskeyUnlock()}
                       >
-                        <Unlock size={11} />
-                        Unlock
+                        <Fingerprint size={14} />
+                        {busyAction === "unlock" ? "Waiting for Passkey…" : "Unlock with Passkey"}
                       </button>
+                      {solLow && (
+                        <div style={{ fontSize: 10.5, color: "#F5B942", lineHeight: 1.4 }}>
+                          Add ≥ {MIN_OPTION2_SOL_GAS} SOL gas to unlock — use Top Up 1-Click below.
+                        </div>
+                      )}
                     </div>
-                    <div style={{ fontSize: 10, color: solLow ? "#F5B942" : "#7C8594" }}>
-                      {solLow
-                        ? `Add ≥ ${MIN_OPTION2_SOL_GAS} SOL gas to this key to unlock 1-Click.`
-                        : "Legacy passphrase key. Wipe below to switch to Passkey."}
-                    </div>
-                  </div>
+                  )
                 ) : (
-                  <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-                    <button
-                      type="button"
-                      className="cal-pill-btn cal-btn-primary"
-                      style={{ width: "100%", height: 34, fontSize: 12 }}
-                      disabled={busyAction !== null || solLow}
-                      onClick={() => void handlePasskeyUnlock()}
+                  <div
+                    style={{
+                      padding: "8px 9px",
+                      borderRadius: 10,
+                      background: "rgba(255, 255, 255, 0.04)",
+                      border: `1px solid ${pipWallet.phoenixDelegated ? "rgba(196, 245, 100, 0.34)" : "rgba(255,255,255,0.08)"}`,
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 6,
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                      }}
                     >
-                      <Fingerprint size={14} />
-                      {busyAction === "unlock" ? "Waiting for Passkey…" : "Unlock with Passkey"}
-                    </button>
-                    {solLow && (
-                      <div style={{ fontSize: 10.5, color: "#F5B942", lineHeight: 1.4 }}>
-                        Add ≥ {MIN_OPTION2_SOL_GAS} SOL gas to this key to unlock 1-Click.
-                      </div>
+                      <span
+                        style={{
+                          fontSize: 11,
+                          fontWeight: 600,
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 4,
+                        }}
+                      >
+                        <ShieldCheck
+                          size={12}
+                          color={pipWallet.phoenixDelegated ? "#C4F564" : "#64D9E7"}
+                        />
+                        Phoenix Trade Permission
+                      </span>
+                      <span
+                        style={{
+                          fontSize: 10,
+                          fontWeight: 700,
+                          color: pipWallet.phoenixDelegated ? "#C4F564" : "#F5B942",
+                        }}
+                      >
+                        {pipWallet.phoenixDelegated ? "Authorized" : "Not authorized"}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 10.5, color: "#8B93A1", lineHeight: 1.4 }}>
+                      {pipWallet.phoenixDelegated
+                        ? "Trade-only session permission active (cannot withdraw funds). Revoking submits a Solana transaction from your Main Wallet."
+                        : "One-time on-chain setup (not a trade): lets your session key place Phoenix orders without wallet popups. Cannot withdraw funds — your Main Wallet pays a tiny SOL fee once."}
+                    </div>
+                    {!pipWallet.phoenixDelegated ? (
+                      <>
+                        <button
+                          type="button"
+                          className="cal-pill-btn cal-btn-primary"
+                          style={{ height: 30, fontSize: 11 }}
+                          disabled={busyAction !== null || !authReadiness.ready}
+                          onClick={() =>
+                            void runAction(
+                              "delegate",
+                              { type: "PHOENIX_AUTHORIZE_DELEGATE", revoke: false },
+                              (res) => {
+                                if (res.delegationResult) setNotice(res.delegationResult.message);
+                              },
+                            )
+                          }
+                        >
+                          {busyAction === "delegate"
+                            ? "Approve in Wallet…"
+                            : "Authorize Phoenix 1-Click"}
+                        </button>
+                        {!authReadiness.ready && authReadiness.blocker && (
+                          <div style={{ fontSize: 10.5, color: "#F5B942", lineHeight: 1.4 }}>
+                            {authReadiness.blocker}
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className="cal-lg-chip"
+                          style={{
+                            height: 28,
+                            color: "#FF766B",
+                            borderColor: "rgba(255,118,107,0.34)",
+                          }}
+                          disabled={busyAction !== null || !revokeReadiness.ready}
+                          onClick={() =>
+                            void runAction(
+                              "revoke",
+                              { type: "PHOENIX_AUTHORIZE_DELEGATE", revoke: true },
+                              (res) => {
+                                if (res.delegationResult) setNotice(res.delegationResult.message);
+                              },
+                            )
+                          }
+                        >
+                          {busyAction === "revoke" ? "Revoking…" : "Revoke Trade Permission"}
+                        </button>
+                        {!revokeReadiness.ready && revokeReadiness.blocker && (
+                          <div style={{ fontSize: 10.5, color: "#F5B942", lineHeight: 1.4 }}>
+                            {revokeReadiness.blocker}
+                          </div>
+                        )}
+                      </>
                     )}
                   </div>
-                )
-              ) : (
+                )}
+
+                {/* Jupiter Predictions Readiness & Atomic Top-Up / Withdraw */}
                 <div
                   style={{
                     padding: "8px 9px",
                     borderRadius: 10,
                     background: "rgba(255, 255, 255, 0.04)",
-                    border: `1px solid ${pipWallet.phoenixDelegated ? "rgba(196, 245, 100, 0.34)" : "rgba(255,255,255,0.08)"}`,
+                    border: `1px solid ${
+                      jupiterStatus.state === "one_click_ready"
+                        ? "rgba(196, 245, 100, 0.34)"
+                        : "rgba(255, 255, 255, 0.08)"
+                    }`,
                     display: "flex",
                     flexDirection: "column",
                     gap: 6,
                   }}
                 >
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                    <span style={{ fontSize: 11, fontWeight: 600, display: "inline-flex", alignItems: "center", gap: 4 }}>
-                      <ShieldCheck size={12} color={pipWallet.phoenixDelegated ? "#C4F564" : "#64D9E7"} />
-                      Phoenix Trade Permission
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 6,
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 600,
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 4,
+                      }}
+                    >
+                      <Sparkles
+                        size={12}
+                        color={jupiterStatus.state === "one_click_ready" ? "#C4F564" : "#64D9E7"}
+                      />
+                      Jupiter Predictions
                     </span>
                     <span
+                      className="cal-tabular"
                       style={{
                         fontSize: 10,
                         fontWeight: 700,
-                        color: pipWallet.phoenixDelegated ? "#C4F564" : "#F5B942",
+                        color:
+                          jupiterStatus.state === "one_click_ready"
+                            ? "#C4F564"
+                            : jupiterStatus.state === "wallet_confirm"
+                              ? "#64D9E7"
+                              : "#F5B942",
                       }}
                     >
-                      {pipWallet.phoenixDelegated ? "Authorized" : "Not authorized"}
+                      {jupiterStatus.badge}
                     </span>
                   </div>
+
                   <div style={{ fontSize: 10.5, color: "#8B93A1", lineHeight: 1.4 }}>
-                    {pipWallet.phoenixDelegated
-                      ? "Trade-only session permission active (cannot withdraw funds). Revoking submits a Solana transaction from your Main Wallet."
-                      : "One-time on-chain setup (not a trade): lets your session key place Phoenix orders without wallet popups. Cannot withdraw funds — your Main Wallet pays a tiny SOL fee once."}
+                    {jupiterStatus.description}
                   </div>
-                  {!pipWallet.phoenixDelegated ? (
-                    <>
+
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className={`cal-lg-chip ${jupiterDrawer === "topup" ? "cal-lg-chip--lime" : ""}`}
+                      style={{ height: 26, fontSize: 10.5 }}
+                      disabled={busyAction !== null}
+                      onClick={() =>
+                        setJupiterDrawer((prev) => (prev === "topup" ? "none" : "topup"))
+                      }
+                    >
+                      <ArrowDownToLine size={10} />
+                      Top Up 1-Click
+                    </button>
+
+                    {jupiterStatus.canWithdraw && (
+                      <button
+                        type="button"
+                        className={`cal-lg-chip ${jupiterDrawer === "withdraw" ? "cal-lg-chip--cyan" : ""}`}
+                        style={{ height: 26, fontSize: 10.5 }}
+                        disabled={busyAction !== null}
+                        onClick={() => {
+                          setJupiterDrawer((prev) => {
+                            const next = prev === "withdraw" ? "none" : "withdraw";
+                            if (next === "withdraw") {
+                              setWithdrawUsdcText(
+                                jupiterStatus.sessionUsdc > 0
+                                  ? jupiterStatus.sessionUsdc.toFixed(2)
+                                  : "",
+                              );
+                              setWithdrawSweepSol(jupiterStatus.sessionUsdc <= 0);
+                            }
+                            return next;
+                          });
+                        }}
+                      >
+                        <ArrowUpFromLine size={10} />
+                        Withdraw
+                      </button>
+                    )}
+                  </div>
+
+                  {jupiterDrawer === "topup" && (
+                    <div
+                      style={{
+                        marginTop: 2,
+                        padding: 8,
+                        borderRadius: 9,
+                        background: "rgba(0, 0, 0, 0.38)",
+                        border: "1px solid rgba(255, 255, 255, 0.08)",
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 7,
+                      }}
+                    >
+                      <div
+                        style={{ display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}
+                      >
+                        {[0, 10, 25, 50].map((preset) => {
+                          const active = Math.abs(safeTopUpUsdc - preset) < 0.001;
+                          return (
+                            <button
+                              key={preset}
+                              type="button"
+                              className={`cal-lg-chip cal-tabular ${active ? "cal-lg-chip--cyan" : ""}`}
+                              style={{ height: 24, padding: "0 8px", fontSize: 10.5 }}
+                              onClick={() => setTopUpUsdcText(preset === 0 ? "0" : String(preset))}
+                            >
+                              {preset === 0 ? "Gas only" : `$${preset}`}
+                            </button>
+                          );
+                        })}
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          aria-label="Top-up USDC amount"
+                          className="cal-input cal-tabular"
+                          style={{
+                            flex: 1,
+                            minWidth: 56,
+                            height: 24,
+                            fontSize: 11,
+                            padding: "0 7px",
+                          }}
+                          placeholder="$ USDC"
+                          value={topUpUsdcText}
+                          onChange={(e) =>
+                            setTopUpUsdcText(e.target.value.replace(/[^0-9.]/g, "").slice(0, 8))
+                          }
+                        />
+                      </div>
+
+                      <label
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 6,
+                          fontSize: 10.5,
+                          color: "#C8D0DC",
+                          cursor: "pointer",
+                          userSelect: "none",
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={topUpIncludeSol}
+                          onChange={(e) => setTopUpIncludeSol(e.target.checked)}
+                          style={{ accentColor: "#C4F564", margin: 0 }}
+                        />
+                        <span>Include {DEFAULT_SESSION_TOPUP_SOL_GAS} SOL gas (~1,000 txs)</span>
+                      </label>
+
                       <button
                         type="button"
                         className="cal-pill-btn cal-btn-primary"
                         style={{ height: 30, fontSize: 11 }}
-                        disabled={busyAction !== null || !authReadiness.ready}
+                        disabled={busyAction !== null || !topUpReadiness.ready}
                         onClick={() =>
                           void runAction(
-                            "delegate",
-                            { type: "PHOENIX_AUTHORIZE_DELEGATE", revoke: false },
+                            "topup",
+                            {
+                              type: "JUPITER_TOPUP_SESSION_WALLET",
+                              usdcAmount: safeTopUpUsdc,
+                              includeSolGas: topUpIncludeSol,
+                              solGasAmount: DEFAULT_SESSION_TOPUP_SOL_GAS,
+                            },
                             (res) => {
-                              if (res.delegationResult) setNotice(res.delegationResult.message);
+                              if (res.jupiterTransfer) {
+                                setNotice(res.jupiterTransfer.message);
+                                setJupiterDrawer("none");
+                              }
                             },
                           )
                         }
                       >
-                        {busyAction === "delegate"
-                          ? "Approve in Wallet…"
-                          : "Authorize Phoenix 1-Click"}
+                        {topUpButtonLabel}
                       </button>
-                      {!authReadiness.ready && authReadiness.blocker && (
-                        <div style={{ fontSize: 10.5, color: "#F5B942", lineHeight: 1.4 }}>
-                          {authReadiness.blocker}
+
+                      {!topUpReadiness.ready && topUpReadiness.blocker && (
+                        <div style={{ fontSize: 10, color: "#F5B942", lineHeight: 1.38 }}>
+                          {topUpReadiness.blocker}
                         </div>
                       )}
-                    </>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        className="cal-lg-chip"
-                        style={{ height: 28, color: "#FF766B", borderColor: "rgba(255,118,107,0.34)" }}
-                        disabled={busyAction !== null || !revokeReadiness.ready}
-                        onClick={() =>
-                          void runAction(
-                            "revoke",
-                            { type: "PHOENIX_AUTHORIZE_DELEGATE", revoke: true },
-                            (res) => {
-                              if (res.delegationResult) setNotice(res.delegationResult.message);
-                            },
-                          )
-                        }
-                      >
-                        {busyAction === "revoke" ? "Revoking…" : "Revoke Trade Permission"}
-                      </button>
-                      {!revokeReadiness.ready && revokeReadiness.blocker && (
-                        <div style={{ fontSize: 10.5, color: "#F5B942", lineHeight: 1.4 }}>
-                          {revokeReadiness.blocker}
-                        </div>
-                      )}
-                    </>
+                    </div>
                   )}
-                </div>
-              )}
 
-              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                {pipWallet.unlocked && (
-                  <button
-                    type="button"
-                    className="cal-lg-chip"
-                    disabled={busyAction !== null}
-                    onClick={() =>
-                      void runAction("lock", { type: "PIP_WALLET_LOCK" }, () => {
-                        setExportedSecret(null);
-                        setNotice("Session key locked.");
-                      })
-                    }
-                  >
-                    <Lock size={10} />
-                    Lock
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="cal-lg-chip"
-                  disabled={busyAction !== null}
-                  onClick={() => {
-                    if (!isLegacyPassphraseVault && !canRunPasskeyInline) {
-                      void handlePasskeyExport();
-                      return;
-                    }
-                    setShowExportBox((v) => !v);
-                    setExportedSecret(null);
-                  }}
-                >
-                  Export Key
-                </button>
-                {!confirmWipe ? (
-                  <button
-                    type="button"
-                    className="cal-lg-chip"
-                    style={{ color: "#FF766B", borderColor: "rgba(255,118,107,0.32)" }}
-                    onClick={() => setConfirmWipe(true)}
-                  >
-                    <Trash2 size={10} />
-                    Wipe
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="cal-pill-btn cal-btn-danger"
-                    style={{ height: 25, padding: "0 10px", fontSize: 10 }}
-                    disabled={busyAction !== null}
-                    onClick={() =>
-                      void runAction("wipe", { type: "PIP_WALLET_WIPE" }, () => {
-                        setConfirmWipe(false);
-                        setExportedSecret(null);
-                        setNotice("Session key wiped.");
-                      })
-                    }
-                  >
-                    Confirm Wipe
-                  </button>
-                )}
-              </div>
-
-              {showExportBox && (
-                <div
-                  style={{
-                    padding: 8,
-                    borderRadius: 10,
-                    background: "rgba(0, 0, 0, 0.36)",
-                    border: "1px solid rgba(255, 255, 255, 0.1)",
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 6,
-                  }}
-                >
-                  {!exportedSecret ? (
-                    isLegacyPassphraseVault ? (
-                      <div style={{ display: "flex", gap: 6 }}>
+                  {jupiterDrawer === "withdraw" && jupiterStatus.canWithdraw && (
+                    <div
+                      style={{
+                        marginTop: 2,
+                        padding: 8,
+                        borderRadius: 9,
+                        background: "rgba(0, 0, 0, 0.38)",
+                        border: "1px solid rgba(255, 255, 255, 0.08)",
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 7,
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                         <input
-                          type="password"
-                          className="cal-input"
-                          style={{ flex: 1, height: 28, fontSize: 11 }}
-                          placeholder="Legacy passphrase to reveal"
-                          value={legacyExportPassphrase}
-                          onChange={(e) => setLegacyExportPassphrase(e.target.value)}
-                        />
-                        <button
-                          type="button"
-                          className="cal-lg-chip cal-lg-chip--lime"
-                          disabled={busyAction !== null || !legacyExportPassphrase}
-                          onClick={() =>
-                            void runAction(
-                              "export",
-                              { type: "PIP_WALLET_EXPORT", passphrase: legacyExportPassphrase },
-                              (res) => {
-                                setLegacyExportPassphrase("");
-                                if (res.exportedSecret) {
-                                  setExportedSecret(res.exportedSecret.secretKeyBase58);
-                                }
-                              },
-                            )
+                          type="text"
+                          inputMode="decimal"
+                          aria-label="Withdraw USDC amount"
+                          className="cal-input cal-tabular"
+                          style={{ flex: 1, height: 26, fontSize: 11, padding: "0 8px" }}
+                          placeholder="USDC amount"
+                          value={withdrawUsdcText}
+                          onChange={(e) =>
+                            setWithdrawUsdcText(e.target.value.replace(/[^0-9.]/g, "").slice(0, 8))
                           }
-                        >
-                          Reveal
-                        </button>
+                        />
+                        {jupiterStatus.sessionUsdc > 0 && (
+                          <button
+                            type="button"
+                            className="cal-lg-chip"
+                            style={{ height: 26, fontSize: 10 }}
+                            onClick={() =>
+                              setWithdrawUsdcText(jupiterStatus.sessionUsdc.toFixed(2))
+                            }
+                          >
+                            Max (${jupiterStatus.sessionUsdc.toFixed(2)})
+                          </button>
+                        )}
                       </div>
-                    ) : (
+
+                      <label
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 6,
+                          fontSize: 10.5,
+                          color: "#C8D0DC",
+                          cursor: "pointer",
+                          userSelect: "none",
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={withdrawSweepSol}
+                          onChange={(e) => setWithdrawSweepSol(e.target.checked)}
+                          style={{ accentColor: "#64D9E7", margin: 0 }}
+                        />
+                        <span>
+                          Also sweep SOL ({jupiterStatus.sessionSol.toFixed(4)} SOL) to Main Wallet
+                        </span>
+                      </label>
+
                       <button
                         type="button"
                         className="cal-pill-btn cal-btn-primary"
-                        style={{ width: "100%", height: 32, fontSize: 11.5 }}
-                        disabled={busyAction !== null}
-                        onClick={() => void handlePasskeyExport()}
+                        style={{ height: 30, fontSize: 11 }}
+                        disabled={busyAction !== null || !withdrawReadiness.ready}
+                        onClick={() =>
+                          void runAction(
+                            "withdraw",
+                            {
+                              type: "JUPITER_WITHDRAW_SESSION_WALLET",
+                              usdcAmount: safeWithdrawUsdc,
+                              sweepSol: withdrawSweepSol,
+                            },
+                            (res) => {
+                              if (res.jupiterTransfer) {
+                                setNotice(res.jupiterTransfer.message);
+                                setJupiterDrawer("none");
+                              }
+                            },
+                          )
+                        }
                       >
-                        <Fingerprint size={13} />
-                        {busyAction === "export" ? "Waiting for Passkey…" : "Verify Passkey to Reveal"}
+                        {busyAction === "withdraw"
+                          ? "Withdrawing…"
+                          : "Withdraw to Main Wallet (0 popups)"}
                       </button>
-                    )
-                  ) : (
-                    <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-                      <div
-                        className="cal-tabular"
-                        style={{
-                          fontSize: 10,
-                          wordBreak: "break-all",
-                          background: "rgba(0,0,0,0.5)",
-                          padding: 6,
-                          borderRadius: 7,
-                          color: "#E5E8EE",
-                        }}
-                      >
-                        {exportedSecret}
-                      </div>
-                      <div style={{ display: "flex", gap: 6 }}>
-                        <button
-                          type="button"
-                          className="cal-lg-chip"
-                          onClick={() => void copyValue(exportedSecret, "sec")}
-                        >
-                          {copiedKey === "sec" ? "Copied" : "Copy Secret"}
-                        </button>
-                        <button
-                          type="button"
-                          className="cal-lg-chip"
-                          onClick={() => {
-                            setExportedSecret(null);
-                            setShowExportBox(false);
-                          }}
-                        >
-                          Hide
-                        </button>
-                      </div>
+
+                      {!withdrawReadiness.ready && withdrawReadiness.blocker && (
+                        <div style={{ fontSize: 10, color: "#F5B942", lineHeight: 1.38 }}>
+                          {withdrawReadiness.blocker}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
-              )}
-            </>
-          )}
+
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  {pipWallet.unlocked && (
+                    <button
+                      type="button"
+                      className="cal-lg-chip"
+                      disabled={busyAction !== null}
+                      onClick={() =>
+                        void runAction("lock", { type: "PIP_WALLET_LOCK" }, () => {
+                          setExportedSecret(null);
+                          setNotice("Session key locked.");
+                        })
+                      }
+                    >
+                      <Lock size={10} />
+                      Lock
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="cal-lg-chip"
+                    disabled={busyAction !== null}
+                    onClick={() => {
+                      if (!isLegacyPassphraseVault && !canRunPasskeyInline) {
+                        void handlePasskeyExport();
+                        return;
+                      }
+                      setShowExportBox((v) => !v);
+                      setExportedSecret(null);
+                    }}
+                  >
+                    Export Key
+                  </button>
+                  {!confirmWipe ? (
+                    <button
+                      type="button"
+                      className="cal-lg-chip"
+                      style={{ color: "#FF766B", borderColor: "rgba(255,118,107,0.32)" }}
+                      onClick={() => setConfirmWipe(true)}
+                    >
+                      <Trash2 size={10} />
+                      Wipe
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="cal-pill-btn cal-btn-danger"
+                      style={{ height: 25, padding: "0 10px", fontSize: 10 }}
+                      disabled={busyAction !== null}
+                      onClick={() =>
+                        void runAction("wipe", { type: "PIP_WALLET_WIPE" }, () => {
+                          setConfirmWipe(false);
+                          setExportedSecret(null);
+                          setNotice("Session key wiped.");
+                        })
+                      }
+                    >
+                      Confirm Wipe
+                    </button>
+                  )}
+                </div>
+
+                {showExportBox && (
+                  <div
+                    style={{
+                      padding: 8,
+                      borderRadius: 10,
+                      background: "rgba(0, 0, 0, 0.36)",
+                      border: "1px solid rgba(255, 255, 255, 0.1)",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 6,
+                    }}
+                  >
+                    {!exportedSecret ? (
+                      isLegacyPassphraseVault ? (
+                        <div style={{ display: "flex", gap: 6 }}>
+                          <input
+                            type="password"
+                            className="cal-input"
+                            style={{ flex: 1, height: 28, fontSize: 11 }}
+                            placeholder="Legacy passphrase to reveal"
+                            value={legacyExportPassphrase}
+                            onChange={(e) => setLegacyExportPassphrase(e.target.value)}
+                          />
+                          <button
+                            type="button"
+                            className="cal-lg-chip cal-lg-chip--lime"
+                            disabled={busyAction !== null || !legacyExportPassphrase}
+                            onClick={() =>
+                              void runAction(
+                                "export",
+                                { type: "PIP_WALLET_EXPORT", passphrase: legacyExportPassphrase },
+                                (res) => {
+                                  setLegacyExportPassphrase("");
+                                  if (res.exportedSecret) {
+                                    setExportedSecret(res.exportedSecret.secretKeyBase58);
+                                  }
+                                },
+                              )
+                            }
+                          >
+                            Reveal
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="cal-pill-btn cal-btn-primary"
+                          style={{ width: "100%", height: 32, fontSize: 11.5 }}
+                          disabled={busyAction !== null}
+                          onClick={() => void handlePasskeyExport()}
+                        >
+                          <Fingerprint size={13} />
+                          {busyAction === "export"
+                            ? "Waiting for Passkey…"
+                            : "Verify Passkey to Reveal"}
+                        </button>
+                      )
+                    ) : (
+                      <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                        <div
+                          className="cal-tabular"
+                          style={{
+                            fontSize: 10,
+                            wordBreak: "break-all",
+                            background: "rgba(0,0,0,0.5)",
+                            padding: 6,
+                            borderRadius: 7,
+                            color: "#E5E8EE",
+                          }}
+                        >
+                          {exportedSecret}
+                        </div>
+                        <div style={{ display: "flex", gap: 6 }}>
+                          <button
+                            type="button"
+                            className="cal-lg-chip"
+                            onClick={() => void copyValue(exportedSecret, "sec")}
+                          >
+                            {copiedKey === "sec" ? "Copied" : "Copy Secret"}
+                          </button>
+                          <button
+                            type="button"
+                            className="cal-lg-chip"
+                            onClick={() => {
+                              setExportedSecret(null);
+                              setShowExportBox(false);
+                            }}
+                          >
+                            Hide
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
         </div>
-      </div>
 
-      {/* Group 2: Room & Preferences */}
-      <div className="cal-lg-card" style={{ padding: 12, display: "flex", flexDirection: "column", gap: 10 }}>
-        <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: "0.07em", color: "#8B93A1" }}>
-          ROOM &amp; PREFERENCES
+        {/* Group 2: Room & Preferences */}
+        <div
+          className="cal-lg-card"
+          style={{ padding: 12, display: "flex", flexDirection: "column", gap: 10 }}
+        >
+          <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: "0.07em", color: "#8B93A1" }}>
+            ROOM &amp; PREFERENCES
+          </div>
+
+          <input
+            type="text"
+            className="cal-input"
+            style={{ height: 34, fontSize: 12 }}
+            placeholder="Display name (optional)"
+            maxLength={32}
+            value={aliasDraft}
+            onFocus={() => {
+              aliasFocusedRef.current = true;
+            }}
+            onChange={(e) => setAliasDraft(e.target.value)}
+            onBlur={() => {
+              aliasFocusedRef.current = false;
+              void onSendMessage({
+                type: "UPDATE_PREFERENCES",
+                patch: { displayName: aliasDraft.trim() },
+              });
+            }}
+          />
+
+          <GlassSwitch
+            label="Share my position"
+            checked={preferences.sharePosition}
+            onChange={(v) =>
+              void onSendMessage({ type: "UPDATE_PREFERENCES", patch: { sharePosition: v } })
+            }
+          />
+          <GlassSwitch
+            label="Hide position size"
+            checked={preferences.hidePositionSize}
+            onChange={(v) =>
+              void onSendMessage({ type: "UPDATE_PREFERENCES", patch: { hidePositionSize: v } })
+            }
+          />
+          <GlassSwitch
+            label="Auto-follow host market"
+            checked={preferences.autoFollowMarket}
+            onChange={(v) =>
+              void onSendMessage({ type: "UPDATE_PREFERENCES", patch: { autoFollowMarket: v } })
+            }
+          />
+          <GlassSwitch
+            label="Follow me in Live Rooms"
+            description="Float a compact mini-bar when switching away from Phoenix"
+            checked={preferences.autoPipOnTabSwitch}
+            onChange={(v) =>
+              void onSendMessage({ type: "UPDATE_PREFERENCES", patch: { autoPipOnTabSwitch: v } })
+            }
+          />
+          <GlassSwitch
+            label="Keep room open if Phoenix closes"
+            description="Pop out the mini-bar if you close the last Phoenix tab"
+            checked={preferences.autoPipOnClose}
+            onChange={(v) =>
+              void onSendMessage({ type: "UPDATE_PREFERENCES", patch: { autoPipOnClose: v } })
+            }
+          />
         </div>
-
-        <input
-          type="text"
-          className="cal-input"
-          style={{ height: 34, fontSize: 12 }}
-          placeholder="Display name (optional)"
-          maxLength={32}
-          value={aliasDraft}
-          onFocus={() => {
-            aliasFocusedRef.current = true;
-          }}
-          onChange={(e) => setAliasDraft(e.target.value)}
-          onBlur={() => {
-            aliasFocusedRef.current = false;
-            void onSendMessage({
-              type: "UPDATE_PREFERENCES",
-              patch: { displayName: aliasDraft.trim() },
-            });
-          }}
-        />
-
-        <GlassSwitch
-          label="Share my position"
-          checked={preferences.sharePosition}
-          onChange={(v) => void onSendMessage({ type: "UPDATE_PREFERENCES", patch: { sharePosition: v } })}
-        />
-        <GlassSwitch
-          label="Hide position size"
-          checked={preferences.hidePositionSize}
-          onChange={(v) => void onSendMessage({ type: "UPDATE_PREFERENCES", patch: { hidePositionSize: v } })}
-        />
-        <GlassSwitch
-          label="Auto-follow host market"
-          checked={preferences.autoFollowMarket}
-          onChange={(v) => void onSendMessage({ type: "UPDATE_PREFERENCES", patch: { autoFollowMarket: v } })}
-        />
-        <GlassSwitch
-          label="Follow me in Live Rooms"
-          description="Float a compact mini-bar when switching away from Phoenix"
-          checked={preferences.autoPipOnTabSwitch}
-          onChange={(v) => void onSendMessage({ type: "UPDATE_PREFERENCES", patch: { autoPipOnTabSwitch: v } })}
-        />
-        <GlassSwitch
-          label="Keep room open if Phoenix closes"
-          description="Pop out the mini-bar if you close the last Phoenix tab"
-          checked={preferences.autoPipOnClose}
-          onChange={(v) => void onSendMessage({ type: "UPDATE_PREFERENCES", patch: { autoPipOnClose: v } })}
-        />
-      </div>
       </div>
     </div>
   );
