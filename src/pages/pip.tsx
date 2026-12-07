@@ -1,7 +1,13 @@
-import { useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { PictureInPicture2 } from "lucide-react";
+import {
+  PIP_FULL_HEIGHT,
+  PIP_FULL_WIDTH,
+  PIP_MINI_HEIGHT,
+  PIP_MINI_WIDTH,
+} from "../background/autoPipPolicy";
 import { normalizeBaseSymbol } from "../shared/roomReducer";
 import { PhoenixPipTerminal } from "../ui/PhoenixPipTerminal";
 import { useDocumentPip } from "../ui/useDocumentPip";
@@ -11,26 +17,64 @@ import "../styles/calovan.css";
 function StandalonePipApp() {
   const { snapshot, sendMessage } = useExtensionState("calovan-standalone-pip");
 
-  const initialSymbol = useMemo(() => {
+  const { initialSymbol, initialMode } = useMemo(() => {
+    let sym = snapshot.room?.marketSymbol || "SOL";
+    let mode: "mini" | "full" = "full";
     try {
       const params = new URLSearchParams(window.location.search);
       const fromUrl = params.get("symbol");
       if (fromUrl) {
         const clean = normalizeBaseSymbol(fromUrl);
-        if (clean) return clean;
+        if (clean) sym = clean;
+      }
+      if (params.get("mode") === "mini" || params.get("auto") === "1") {
+        mode = "mini";
       }
     } catch {}
-    return snapshot.room?.marketSymbol || "SOL";
+    return { initialSymbol: sym, initialMode: mode };
   }, [snapshot.room?.marketSymbol]);
 
+  const [pipMode, setPipMode] = useState<"mini" | "full">(initialMode);
+
   const docPip = useDocumentPip({
-    width: 406,
-    height: 540,
+    width: pipMode === "mini" ? PIP_MINI_WIDTH : PIP_FULL_WIDTH,
+    height: pipMode === "mini" ? PIP_MINI_HEIGHT : PIP_FULL_HEIGHT,
     title: `${initialSymbol} · Calovan`,
   });
 
+  const handleRequestModeResize = useCallback(
+    (nextMode: "mini" | "full") => {
+      setPipMode(nextMode);
+      const targetW = nextMode === "mini" ? PIP_MINI_WIDTH : PIP_FULL_WIDTH;
+      const targetH = nextMode === "mini" ? PIP_MINI_HEIGHT : PIP_FULL_HEIGHT;
+
+      if (docPip.isOpen) {
+        // Must run synchronously inside user click gesture for Chrome Document PiP
+        docPip.resizePip(targetW, targetH);
+        return;
+      }
+
+      // Standalone popup window: add macOS/Windows titlebar allowance (~28px)
+      const popupH = nextMode === "mini" ? PIP_MINI_HEIGHT + 28 : PIP_FULL_HEIGHT + 28;
+      try {
+        if (typeof chrome !== "undefined" && chrome.windows?.getCurrent && chrome.windows?.update) {
+          chrome.windows.getCurrent((win) => {
+            if (win?.id !== undefined) {
+              void chrome.windows.update(win.id, { width: targetW, height: popupH });
+            }
+          });
+        } else {
+          window.resizeTo(targetW, popupH);
+        }
+      } catch {}
+    },
+    [docPip],
+  );
+
   const handlePinOnTop = async () => {
-    const opened = await docPip.openPip();
+    const targetW = pipMode === "mini" ? PIP_MINI_WIDTH : PIP_FULL_WIDTH;
+    const targetH = pipMode === "mini" ? PIP_MINI_HEIGHT : PIP_FULL_HEIGHT;
+    const opened = await docPip.openPip({ width: targetW, height: targetH });
     if (opened) {
       void sendMessage({ type: "SET_DOCUMENT_PIP_OPEN", open: true });
     }
@@ -75,6 +119,8 @@ function StandalonePipApp() {
           <PhoenixPipTerminal
             snapshot={snapshot}
             initialMarketSymbol={initialSymbol}
+            initialMode={pipMode}
+            onRequestModeResize={handleRequestModeResize}
             pipWindow={docPip.pipWindow}
             onSendMessage={sendMessage}
             onFocusPhoenixTab={(sym) => {
@@ -92,6 +138,8 @@ function StandalonePipApp() {
     <PhoenixPipTerminal
       snapshot={snapshot}
       initialMarketSymbol={initialSymbol}
+      initialMode={pipMode}
+      onRequestModeResize={handleRequestModeResize}
       pipWindow={window}
       onSendMessage={sendMessage}
       onFocusPhoenixTab={(sym) => {

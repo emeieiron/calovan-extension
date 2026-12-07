@@ -11,6 +11,8 @@ import { CalovanAppShell } from "./CalovanAppShell";
 interface PhoenixPipTerminalProps {
   snapshot: ExtensionStateSnapshot;
   initialMarketSymbol: string;
+  initialMode?: "mini" | "full";
+  onRequestModeResize?: (mode: "mini" | "full") => void;
   pipWindow?: Window | null;
   onSendMessage: (
     msg: UiToBackgroundMessage,
@@ -24,13 +26,13 @@ interface PhoenixPipTerminalProps {
 }
 
 /**
- * Idea 1 ("Calovan Mobile 1:1") PiP container:
- * Replaces the old 3-tab redundant terminal with the single unified Liquid Glass
- * Intent + Room shell so PiP, Popup, and Side Panel share one effortless flow.
+ * Unified Liquid Glass PiP container supporting seamless Compact Room Mini-Strip <-> Full Trade resizing.
  */
 export const PhoenixPipTerminal: React.FC<PhoenixPipTerminalProps> = ({
   snapshot,
   initialMarketSymbol,
+  initialMode = "full",
+  onRequestModeResize,
   onSendMessage,
   onFocusPhoenixTab,
   onPinOnTop,
@@ -42,6 +44,8 @@ export const PhoenixPipTerminal: React.FC<PhoenixPipTerminalProps> = ({
       currentMarketSymbol={initialMarketSymbol}
       surface="pip"
       defaultTab="trade"
+      initialPipMode={initialMode}
+      onRequestPipModeResize={onRequestModeResize}
       onSendMessage={onSendMessage}
       onFocusPhoenixTab={onFocusPhoenixTab}
       onPinOnTop={onPinOnTop}

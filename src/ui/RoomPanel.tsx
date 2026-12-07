@@ -10,6 +10,7 @@ import {
   Mic,
   MicOff,
   Minus,
+  Pin,
   Radio,
   Trash2,
   TrendingDown,
@@ -47,6 +48,8 @@ interface RoomPanelProps {
   currentMarketSymbol: string;
   onSendMessage: (msg: UiToBackgroundMessage) => Promise<void> | void;
   onMirrorIntent?: (req: RoomMirrorRequest) => void;
+  onPinRoomFollow?: () => void;
+  pipOpen?: boolean;
   onApplySetup?: (prefill: OrderPrefillRequest) => void;
   tvConnected?: boolean;
   laserEnabled?: boolean;
@@ -65,6 +68,8 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
   currentMarketSymbol,
   onSendMessage,
   onMirrorIntent,
+  onPinRoomFollow,
+  pipOpen = false,
   onApplySetup,
   tvConnected = false,
   laserEnabled = false,
@@ -268,72 +273,108 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
         style={{
           padding: "11px 13px",
           display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 10,
+          flexDirection: "column",
+          gap: 9,
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
-          <AssetIcon symbol={room.marketSymbol} size={20} />
-          <div style={{ minWidth: 0 }}>
-            <div
-              style={{
-                fontSize: 10,
-                fontWeight: 700,
-                letterSpacing: "0.06em",
-                color: "#8B93A1",
-                display: "flex",
-                alignItems: "center",
-                gap: 5,
-              }}
-            >
-              <span>{room.marketSymbol} ROOM</span>
-              {room.locked && <Lock size={9} color="#F5B942" />}
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 10,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+            <AssetIcon symbol={room.marketSymbol} size={20} />
+            <div style={{ minWidth: 0 }}>
+              <div
+                style={{
+                  fontSize: 10,
+                  fontWeight: 700,
+                  letterSpacing: "0.06em",
+                  color: "#8B93A1",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 5,
+                }}
+              >
+                <span>{room.marketSymbol} ROOM</span>
+                {room.locked && <Lock size={9} color="#F5B942" />}
+              </div>
+              <div
+                className="cal-tabular"
+                style={{
+                  fontSize: 18,
+                  fontWeight: 800,
+                  letterSpacing: "0.08em",
+                  lineHeight: 1.15,
+                }}
+              >
+                {room.roomId}
+              </div>
             </div>
-            <div
-              className="cal-tabular"
-              style={{
-                fontSize: 18,
-                fontWeight: 800,
-                letterSpacing: "0.08em",
-                lineHeight: 1.15,
-              }}
+          </div>
+
+          <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+            <button
+              type="button"
+              className="cal-lg-icon-btn"
+              title={copiedMode === "code" ? "Code copied" : "Copy room code"}
+              onClick={() => void copyText(room.roomId, "code")}
+              style={{ color: copiedMode === "code" ? "#C4F564" : undefined }}
             >
-              {room.roomId}
-            </div>
+              {copiedMode === "code" ? <Check size={13} /> : <Copy size={13} />}
+            </button>
+            <button
+              type="button"
+              className="cal-lg-icon-btn"
+              title={copiedMode === "url" ? "Link copied" : "Copy invite link"}
+              onClick={() => void copyText(inviteUrl, "url")}
+              style={{ color: copiedMode === "url" ? "#C4F564" : undefined }}
+            >
+              {copiedMode === "url" ? <Check size={13} /> : <Link2 size={13} />}
+            </button>
+            <button
+              type="button"
+              title={voice.micMuted ? "Unmute room voice" : "Mute room voice"}
+              onClick={() => void onSendMessage({ type: "TOGGLE_MIC" })}
+              className={voice.micMuted ? "cal-pill-btn cal-btn-outline" : "cal-pill-btn cal-btn-primary"}
+              style={{ height: 30, padding: "0 11px", fontSize: 12 }}
+            >
+              {voice.micMuted ? <MicOff size={13} /> : <Mic size={13} />}
+              <span>{voice.micMuted ? "Muted" : "Live"}</span>
+            </button>
           </div>
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
-          <button
-            type="button"
-            className="cal-lg-icon-btn"
-            title={copiedMode === "code" ? "Code copied" : "Copy room code"}
-            onClick={() => void copyText(room.roomId, "code")}
-            style={{ color: copiedMode === "code" ? "#C4F564" : undefined }}
+        {/* Path B: 1-Click True OS-Level Always-On-Top Follow Strip */}
+        {onPinRoomFollow && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
+              paddingTop: 8,
+              borderTop: "1px solid rgba(255, 255, 255, 0.08)",
+              fontSize: 11,
+            }}
           >
-            {copiedMode === "code" ? <Check size={13} /> : <Copy size={13} />}
-          </button>
-          <button
-            type="button"
-            className="cal-lg-icon-btn"
-            title={copiedMode === "url" ? "Link copied" : "Copy invite link"}
-            onClick={() => void copyText(inviteUrl, "url")}
-            style={{ color: copiedMode === "url" ? "#C4F564" : undefined }}
-          >
-            {copiedMode === "url" ? <Check size={13} /> : <Link2 size={13} />}
-          </button>
-          <button
-            type="button"
-            title={voice.micMuted ? "Unmute room voice" : "Mute room voice"}
-            onClick={() => void onSendMessage({ type: "TOGGLE_MIC" })}
-            className={voice.micMuted ? "cal-pill-btn cal-btn-outline" : "cal-pill-btn cal-btn-primary"}
-            style={{ height: 30, padding: "0 11px", fontSize: 12 }}
-          >
-            {voice.micMuted ? <MicOff size={13} /> : <Mic size={13} />}
-            <span>{voice.micMuted ? "Muted" : "Live"}</span>
-          </button>
-        </div>
+            <span style={{ color: "#8B93A1" }}>
+              {pipOpen ? "Floating mini-bar pinned on top" : "Float mini-bar across tabs & apps"}
+            </span>
+            <button
+              type="button"
+              className={`cal-lg-chip ${pipOpen ? "cal-lg-chip--lime" : "cal-lg-chip--cyan"}`}
+              style={{ height: 24, padding: "0 9px", fontSize: 10 }}
+              onClick={onPinRoomFollow}
+            >
+              <Pin size={10} />
+              <span>{pipOpen ? "Pinned" : "Pin Follow"}</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Market mismatch jump CTA */}

@@ -59,6 +59,10 @@ import {
 } from "../venues/solanaRpc";
 import {
   computePipWindowBounds,
+  PIP_FULL_HEIGHT,
+  PIP_FULL_WIDTH,
+  PIP_MINI_HEIGHT,
+  PIP_MINI_WIDTH,
   shouldAutoSnapOnPhoenixClose,
   shouldAutoSnapOnTabSwitch,
 } from "./autoPipPolicy";
@@ -502,8 +506,9 @@ async function teardownRoom(
     { pushToTabs: true },
   );
 
-  // Clear timers, alarms, and disconnect offscreen cleanly after authoritative state is already committed
+  // Clear timers, alarms, close auto-followed PiP, and disconnect offscreen cleanly
   void chrome.alarms.clear(VOICE_REFRESH_ALARM).catch(() => {});
+  void closeAutoStandalonePipIfOpen().catch(() => {});
   for (const timer of reactionTimers.values()) clearTimeout(timer);
   reactionTimers.clear();
 
@@ -845,9 +850,11 @@ async function openStandalonePipWindow(
     if (!anchorWin) {
       anchorWin = await chrome.windows.getLastFocused().catch(() => null);
     }
-    const bounds = computePipWindowBounds(anchorWin, 412, 558);
+    const targetWidth = autoOpened ? PIP_MINI_WIDTH : PIP_FULL_WIDTH;
+    const targetHeight = (autoOpened ? PIP_MINI_HEIGHT : PIP_FULL_HEIGHT) + 28;
+    const bounds = computePipWindowBounds(anchorWin, targetWidth, targetHeight);
     const pipUrl = chrome.runtime.getURL(
-      `${PIP_PAGE_PATH}?symbol=${encodeURIComponent(resolvedSym)}${autoOpened ? "&auto=1" : ""}`,
+      `${PIP_PAGE_PATH}?symbol=${encodeURIComponent(resolvedSym)}${autoOpened ? "&mode=mini&auto=1" : ""}`,
     );
 
     const created = await chrome.windows.create({
@@ -1538,8 +1545,9 @@ chrome.tabs.onRemoved.addListener(async (tabId, removeInfo) => {
     };
   });
 
-  const [prefs, remainingTabs, latestTracker] = await Promise.all([
+  const [prefs, session, remainingTabs, latestTracker] = await Promise.all([
     getPreferences(),
+    getSessionState(),
     chrome.tabs.query({ url: ["https://www.phoenix.trade/*", "https://phoenix.trade/*"] }),
     pipTrackerStore.read(),
   ]);
@@ -1548,12 +1556,17 @@ chrome.tabs.onRemoved.addListener(async (tabId, removeInfo) => {
   if (
     shouldAutoSnapOnPhoenixClose({
       autoPipOnClose: prefs.autoPipOnClose,
+      inRoom: Boolean(session.room),
       isWindowClosing: removeInfo.isWindowClosing,
       remainingPhoenixTabs: remainingTabs.length,
       standalonePipOpen: standaloneAlive,
     })
   ) {
-    await openStandalonePipWindow(closedPhoenix.symbol, removeInfo.windowId, true);
+    await openStandalonePipWindow(
+      session.room?.marketSymbol || closedPhoenix.symbol,
+      removeInfo.windowId,
+      true,
+    );
   }
 });
 
@@ -1610,14 +1623,16 @@ chrome.tabs.onActivated.addListener(async (activeInfo) => {
     return;
   }
 
-  const [prefs, standaloneAlive] = await Promise.all([
+  const [prefs, session, standaloneAlive] = await Promise.all([
     getPreferences(),
+    getSessionState(),
     isStandalonePipAlive(updatedTracker.standalonePipWindowId),
   ]);
 
   if (
     shouldAutoSnapOnTabSwitch({
       autoPipOnTabSwitch: prefs.autoPipOnTabSwitch,
+      inRoom: Boolean(session.room),
       leftPhoenixTab: Boolean(prevActive?.isPhoenix),
       enteredPhoenixTab: isPhoenix,
       enteredExtensionPip: isExtPip,
@@ -1626,11 +1641,27 @@ chrome.tabs.onActivated.addListener(async (activeInfo) => {
       dismissedForCurrentVisit: updatedTracker.dismissedForVisit,
     })
   ) {
-    await openStandalonePipWindow(
-      prevActive?.symbol || updatedTracker.lastPhoenixSymbol,
-      activeInfo.windowId,
-      true,
-    );
+    // Give Chrome's native automatic Document PiP (`enterpictureinpicture`) first dibs
+    await new Promise((resolve) => setTimeout(resolve, 180));
+    const [latestTracker, latestSession] = await Promise.all([
+      pipTrackerStore.read(),
+      getSessionState(),
+    ]);
+    const latestActive = latestTracker.activeTabByWindow[winKey];
+    const latestStandaloneAlive = await isStandalonePipAlive(latestTracker.standalonePipWindowId);
+    if (
+      latestSession.room &&
+      !latestActive?.isPhoenix &&
+      !latestTracker.documentPipOpen &&
+      !latestStandaloneAlive &&
+      !latestTracker.dismissedForVisit
+    ) {
+      await openStandalonePipWindow(
+        latestSession.room.marketSymbol || prevActive?.symbol || latestTracker.lastPhoenixSymbol,
+        activeInfo.windowId,
+        true,
+      );
+    }
   }
 });
 
@@ -1663,8 +1694,9 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
       };
     });
 
-    const [prefs, remainingTabs, latestTracker] = await Promise.all([
+    const [prefs, session, remainingTabs, latestTracker] = await Promise.all([
       getPreferences(),
+      getSessionState(),
       chrome.tabs.query({ url: ["https://www.phoenix.trade/*", "https://phoenix.trade/*"] }),
       pipTrackerStore.read(),
     ]);
@@ -1672,12 +1704,17 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
     if (
       shouldAutoSnapOnPhoenixClose({
         autoPipOnClose: prefs.autoPipOnClose,
+        inRoom: Boolean(session.room),
         isWindowClosing: false,
         remainingPhoenixTabs: remainingTabs.length,
         standalonePipOpen: standaloneAlive,
       })
     ) {
-      await openStandalonePipWindow(wasPhoenix.symbol, tab.windowId, true);
+      await openStandalonePipWindow(
+        session.room?.marketSymbol || wasPhoenix.symbol,
+        tab.windowId,
+        true,
+      );
     }
     return;
   }

@@ -1,25 +1,40 @@
 import { describe, expect, it } from "vitest";
 import {
   computePipWindowBounds,
+  PIP_MINI_HEIGHT,
+  PIP_MINI_WIDTH,
   shouldAutoSnapOnPhoenixClose,
   shouldAutoSnapOnTabSwitch,
 } from "../src/background/autoPipPolicy";
 
-describe("autoPipPolicy", () => {
-  it("snaps into PiP when closing the last phoenix.trade tab, but never on window quit or duplicate", () => {
+describe("autoPipPolicy (Live Room gated)", () => {
+  it("snaps into Mini-Strip PiP on closing the last phoenix.trade tab ONLY while in a Live Room", () => {
     expect(
       shouldAutoSnapOnPhoenixClose({
         autoPipOnClose: true,
+        inRoom: true,
         isWindowClosing: false,
         remainingPhoenixTabs: 0,
         standalonePipOpen: false,
       }),
     ).toBe(true);
 
+    // Never triggers during solo browsing when not in a Live Room
+    expect(
+      shouldAutoSnapOnPhoenixClose({
+        autoPipOnClose: true,
+        inRoom: false,
+        isWindowClosing: false,
+        remainingPhoenixTabs: 0,
+        standalonePipOpen: false,
+      }),
+    ).toBe(false);
+
     // Do not spawn if browser window itself is closing
     expect(
       shouldAutoSnapOnPhoenixClose({
         autoPipOnClose: true,
+        inRoom: true,
         isWindowClosing: true,
         remainingPhoenixTabs: 0,
         standalonePipOpen: false,
@@ -30,6 +45,7 @@ describe("autoPipPolicy", () => {
     expect(
       shouldAutoSnapOnPhoenixClose({
         autoPipOnClose: true,
+        inRoom: true,
         isWindowClosing: false,
         remainingPhoenixTabs: 1,
         standalonePipOpen: false,
@@ -40,6 +56,7 @@ describe("autoPipPolicy", () => {
     expect(
       shouldAutoSnapOnPhoenixClose({
         autoPipOnClose: true,
+        inRoom: true,
         isWindowClosing: false,
         remainingPhoenixTabs: 0,
         standalonePipOpen: true,
@@ -49,6 +66,7 @@ describe("autoPipPolicy", () => {
     expect(
       shouldAutoSnapOnPhoenixClose({
         autoPipOnClose: false,
+        inRoom: true,
         isWindowClosing: false,
         remainingPhoenixTabs: 0,
         standalonePipOpen: false,
@@ -56,10 +74,11 @@ describe("autoPipPolicy", () => {
     ).toBe(false);
   });
 
-  it("snaps into PiP on tab switch away from Phoenix and respects dismissal & active PiP", () => {
+  it("auto-follows on tab switch away from Phoenix ONLY while in a Live Room and respects dismissal & Document PiP", () => {
     expect(
       shouldAutoSnapOnTabSwitch({
         autoPipOnTabSwitch: true,
+        inRoom: true,
         leftPhoenixTab: true,
         enteredPhoenixTab: false,
         enteredExtensionPip: false,
@@ -69,10 +88,25 @@ describe("autoPipPolicy", () => {
       }),
     ).toBe(true);
 
+    // Never pops up when NOT in a Live Room
+    expect(
+      shouldAutoSnapOnTabSwitch({
+        autoPipOnTabSwitch: true,
+        inRoom: false,
+        leftPhoenixTab: true,
+        enteredPhoenixTab: false,
+        enteredExtensionPip: false,
+        documentPipOpen: false,
+        standalonePipOpen: false,
+        dismissedForCurrentVisit: false,
+      }),
+    ).toBe(false);
+
     // Respects manual dismissal during current visit
     expect(
       shouldAutoSnapOnTabSwitch({
         autoPipOnTabSwitch: true,
+        inRoom: true,
         leftPhoenixTab: true,
         enteredPhoenixTab: false,
         enteredExtensionPip: false,
@@ -86,6 +120,7 @@ describe("autoPipPolicy", () => {
     expect(
       shouldAutoSnapOnTabSwitch({
         autoPipOnTabSwitch: true,
+        inRoom: true,
         leftPhoenixTab: true,
         enteredPhoenixTab: false,
         enteredExtensionPip: false,
@@ -95,10 +130,11 @@ describe("autoPipPolicy", () => {
       }),
     ).toBe(false);
 
-    // Does not trigger when switching between two non-Phoenix tabs or into PiP itself
+    // Does not trigger when switching between two non-Phoenix tabs
     expect(
       shouldAutoSnapOnTabSwitch({
         autoPipOnTabSwitch: true,
+        inRoom: true,
         leftPhoenixTab: false,
         enteredPhoenixTab: false,
         enteredExtensionPip: false,
@@ -109,22 +145,21 @@ describe("autoPipPolicy", () => {
     ).toBe(false);
   });
 
-  it("docks the standalone PiP popup cleanly at top-right of the anchor Chrome window", () => {
+  it("docks the Compact Mini-Strip PiP cleanly at top-right of the anchor Chrome window", () => {
     expect(
-      computePipWindowBounds({ left: 100, top: 40, width: 1440, height: 900 }, 400, 626),
+      computePipWindowBounds({ left: 100, top: 40, width: 1440, height: 900 }, PIP_MINI_WIDTH, PIP_MINI_HEIGHT),
     ).toEqual({
-      left: 1124,
+      left: 1132,
       top: 112,
-      width: 400,
-      height: 626,
+      width: PIP_MINI_WIDTH,
+      height: PIP_MINI_HEIGHT,
     });
 
-    // Clamps safely for narrow/missing coordinates
-    expect(computePipWindowBounds(null, 400, 626)).toEqual({
-      left: 864,
+    expect(computePipWindowBounds(null, PIP_MINI_WIDTH, PIP_MINI_HEIGHT)).toEqual({
+      left: 872,
       top: 72,
-      width: 400,
-      height: 626,
+      width: PIP_MINI_WIDTH,
+      height: PIP_MINI_HEIGHT,
     });
   });
 });

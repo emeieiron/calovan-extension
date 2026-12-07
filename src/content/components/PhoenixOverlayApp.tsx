@@ -13,6 +13,12 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
+import {
+  PIP_FULL_HEIGHT,
+  PIP_FULL_WIDTH,
+  PIP_MINI_HEIGHT,
+  PIP_MINI_WIDTH,
+} from "../../background/autoPipPolicy";
 import type {
   OrderPrefillRequest,
   OrderPrefillResult,
@@ -191,30 +197,101 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
     onReadWalletFromTab: detectWalletFromPage,
   });
 
+  const [pipMode, setPipMode] = useState<"mini" | "full">("mini");
+  const autoOpenedDocPipRef = useRef(false);
+
   const pip = useDocumentPip({
-    width: 406,
-    height: 540,
-    title: `${marketSymbol} · Calovan`,
+    width: PIP_MINI_WIDTH,
+    height: PIP_MINI_HEIGHT,
+    title: `${snapshot.room?.marketSymbol || marketSymbol} · Calovan`,
     cssText,
   });
 
   // Notify service worker when Document PiP opens/closes to prevent duplicate auto-PiP windows
   useEffect(() => {
     void sendMessage({ type: "SET_DOCUMENT_PIP_OPEN", open: pip.isOpen });
+    if (!pip.isOpen) {
+      autoOpenedDocPipRef.current = false;
+    }
   }, [pip.isOpen, sendMessage]);
 
-  // Register Chrome's MediaSession enterpictureinpicture action handler when supported
+  const handleRequestPipModeResize = useCallback(
+    (nextMode: "mini" | "full") => {
+      setPipMode(nextMode);
+      // User actively interacted with PiP -> treat as pinned so returning to Phoenix won't discard an in-progress trade
+      if (nextMode === "full") {
+        autoOpenedDocPipRef.current = false;
+      }
+      pip.resizePip(
+        nextMode === "mini" ? PIP_MINI_WIDTH : PIP_FULL_WIDTH,
+        nextMode === "mini" ? PIP_MINI_HEIGHT : PIP_FULL_HEIGHT,
+      );
+    },
+    [pip],
+  );
+
+  const handlePinRoomFollow = useCallback(() => {
+    if (pip.isOpen && pipMode === "mini") {
+      autoOpenedDocPipRef.current = false;
+      pip.closePip();
+      return;
+    }
+    autoOpenedDocPipRef.current = false;
+    setPipMode("mini");
+    void pip.openPip({
+      width: PIP_MINI_WIDTH,
+      height: PIP_MINI_HEIGHT,
+      title: `${snapshot.room?.marketSymbol || marketSymbol} · Calovan Live`,
+    });
+  }, [pip, pipMode, snapshot.room?.marketSymbol, marketSymbol]);
+
+  const handleToggleHeaderPip = useCallback(() => {
+    if (pip.isOpen) {
+      autoOpenedDocPipRef.current = false;
+      pip.closePip();
+      return;
+    }
+    autoOpenedDocPipRef.current = false;
+    const nextMode: "mini" | "full" = snapshot.room ? "mini" : "full";
+    setPipMode(nextMode);
+    void pip.openPip({
+      width: nextMode === "mini" ? PIP_MINI_WIDTH : PIP_FULL_WIDTH,
+      height: nextMode === "mini" ? PIP_MINI_HEIGHT : PIP_FULL_HEIGHT,
+    });
+  }, [pip, snapshot.room]);
+
+  // Path A: Register Chrome's MediaSession enterpictureinpicture strictly while in a Live Room
   useEffect(() => {
-    if (!pip.supported || typeof navigator === "undefined" || !("mediaSession" in navigator)) {
+    const inRoom = Boolean(snapshot.room);
+    const followEnabled = snapshot.preferences.autoPipOnTabSwitch;
+    if (
+      !pip.supported ||
+      !inRoom ||
+      !followEnabled ||
+      typeof navigator === "undefined" ||
+      !("mediaSession" in navigator)
+    ) {
       return;
     }
     try {
+      if (typeof MediaMetadata !== "undefined" && snapshot.room) {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: `${snapshot.room.marketSymbol} Live Room · ${snapshot.room.roomId}`,
+          artist: "Calovan",
+        });
+      }
       (
         navigator.mediaSession as unknown as {
           setActionHandler?: (action: string, handler: (() => void) | null) => void;
         }
       ).setActionHandler?.("enterpictureinpicture", () => {
-        void pip.openPip();
+        autoOpenedDocPipRef.current = true;
+        setPipMode("mini");
+        void pip.openPip({
+          width: PIP_MINI_WIDTH,
+          height: PIP_MINI_HEIGHT,
+          title: `${snapshot.room?.marketSymbol || marketSymbol} · Calovan Live`,
+        });
       });
     } catch {
       // Browser build does not support enterpictureinpicture action
@@ -228,7 +305,33 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
         ).setActionHandler?.("enterpictureinpicture", null);
       } catch {}
     };
-  }, [pip.supported, pip.openPip]);
+  }, [
+    pip.supported,
+    pip.openPip,
+    snapshot.room?.roomId,
+    snapshot.room?.marketSymbol,
+    snapshot.preferences.autoPipOnTabSwitch,
+    marketSymbol,
+  ]);
+
+  // Auto-tuck away auto-opened Document PiP when returning to Phoenix or leaving the room
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === "visible" && autoOpenedDocPipRef.current && pip.isOpen) {
+        autoOpenedDocPipRef.current = false;
+        pip.closePip();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [pip.isOpen, pip.closePip]);
+
+  useEffect(() => {
+    if (!snapshot.room && autoOpenedDocPipRef.current && pip.isOpen) {
+      autoOpenedDocPipRef.current = false;
+      pip.closePip();
+    }
+  }, [snapshot.room, pip.isOpen, pip.closePip]);
 
   const executePipOrder = useCallback(
     async (request: OrderPrefillRequest): Promise<OrderPrefillResult | undefined> => {
@@ -610,7 +713,7 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
                       ? "Close Phoenix Picture-in-Picture"
                       : "Open always-on-top Phoenix Picture-in-Picture"
                   }
-                  onClick={() => void pip.togglePip()}
+                  onClick={handleToggleHeaderPip}
                   style={{
                     width: 30,
                     height: 30,
@@ -729,7 +832,7 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
                       ? "Close Phoenix Picture-in-Picture"
                       : "Pop out always-on-top Phoenix PiP terminal"
                   }
-                  onClick={() => void pip.togglePip()}
+                  onClick={handleToggleHeaderPip}
                   style={{
                     width: 30,
                     height: 30,
@@ -1005,7 +1108,8 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
               surface="overlay"
               defaultTab={room ? "room" : "trade"}
               onSendMessage={sendMessage}
-              onPopOutPip={pip.supported ? () => void pip.togglePip() : undefined}
+              onPopOutPip={pip.supported ? handleToggleHeaderPip : undefined}
+              onPinRoomFollow={pip.supported ? handlePinRoomFollow : undefined}
               pipOpen={pip.isOpen}
               onOpenSidePanel={() => void sendMessage({ type: "OPEN_SIDE_PANEL" })}
               onApplySetup={(prefill) => void runPrefill(prefill)}
@@ -1026,6 +1130,8 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
           <PhoenixPipTerminal
             snapshot={snapshot}
             initialMarketSymbol={room?.marketSymbol || marketSymbol}
+            initialMode={pipMode}
+            onRequestModeResize={handleRequestPipModeResize}
             pipWindow={pip.pipWindow}
             onSendMessage={sendMessage}
             onExecuteOrder={executePipOrder}

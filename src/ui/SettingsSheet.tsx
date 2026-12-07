@@ -751,14 +751,16 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
           onChange={(v) => void onSendMessage({ type: "UPDATE_PREFERENCES", patch: { autoFollowMarket: v } })}
         />
         <GlassSwitch
-          label="Auto-PiP on Phoenix close"
-          checked={preferences.autoPipOnClose}
-          onChange={(v) => void onSendMessage({ type: "UPDATE_PREFERENCES", patch: { autoPipOnClose: v } })}
-        />
-        <GlassSwitch
-          label="Auto-PiP on tab switch"
+          label="Follow me in Live Rooms"
+          description="Float a compact mini-bar when switching away from Phoenix"
           checked={preferences.autoPipOnTabSwitch}
           onChange={(v) => void onSendMessage({ type: "UPDATE_PREFERENCES", patch: { autoPipOnTabSwitch: v } })}
+        />
+        <GlassSwitch
+          label="Keep room open if Phoenix closes"
+          description="Pop out the mini-bar if you close the last Phoenix tab"
+          checked={preferences.autoPipOnClose}
+          onChange={(v) => void onSendMessage({ type: "UPDATE_PREFERENCES", patch: { autoPipOnClose: v } })}
         />
       </div>
 

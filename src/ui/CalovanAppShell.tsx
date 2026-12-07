@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Minimize2,
   PanelRightOpen,
   PictureInPicture2,
   Pin,
@@ -23,6 +24,7 @@ import {
 } from "../venues/phoenix/phoenixMarketStream";
 import { IntentTradePanel, type IntentMirrorSeed } from "./IntentTradePanel";
 import { MarketSparklineCard } from "./MarketSparklineCard";
+import { PipMiniStrip } from "./PipMiniStrip";
 import { RoomPanel, type RoomMirrorRequest } from "./RoomPanel";
 import { SettingsSheet } from "./SettingsSheet";
 import { GlassSegmented, GlassSurface } from "./liquidGlass/components";
@@ -34,10 +36,13 @@ export interface CalovanAppShellProps {
   currentMarketSymbol: string;
   surface: "popup" | "sidepanel" | "pip" | "overlay";
   defaultTab?: "trade" | "room";
+  initialPipMode?: "mini" | "full";
+  onRequestPipModeResize?: (mode: "mini" | "full") => void;
   onSendMessage: (
     msg: UiToBackgroundMessage,
   ) => Promise<BackgroundResponse | undefined> | Promise<unknown> | void;
   onPopOutPip?: () => void;
+  onPinRoomFollow?: () => void;
   pipOpen?: boolean;
   onPinOnTop?: () => void;
   onOpenSidePanel?: () => void;
@@ -61,8 +66,11 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
   currentMarketSymbol,
   surface,
   defaultTab = "trade",
+  initialPipMode = "full",
+  onRequestPipModeResize,
   onSendMessage,
   onPopOutPip,
+  onPinRoomFollow,
   pipOpen = false,
   onPinOnTop,
   onOpenSidePanel,
@@ -77,9 +85,14 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
 }) => {
   const { room, pipWallet, preferences } = snapshot;
   const [activeTab, setActiveTab] = useState<"trade" | "room">(defaultTab);
+  const [pipMode, setPipMode] = useState<"mini" | "full">(initialPipMode);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [mirrorSeed, setMirrorSeed] = useState<IntentMirrorSeed | null>(null);
   const mirrorCounterRef = useRef(0);
+
+  useEffect(() => {
+    setPipMode(initialPipMode);
+  }, [initialPipMode]);
 
   const [symbol, setSymbol] = useState(
     () => normalizeBaseSymbol(room?.marketSymbol || currentMarketSymbol) || "SOL",
@@ -167,6 +180,10 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
     });
     setSettingsOpen(false);
     setActiveTab("trade");
+    if (surface === "pip" && pipMode === "mini") {
+      onRequestPipModeResize?.("full");
+      setPipMode("full");
+    }
   };
 
   const handleOpenPhoenixPro = (sym: string) => {
@@ -176,6 +193,30 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
     }
     void onSendMessage({ type: "OPEN_PHOENIX_MARKET", symbol: sym });
   };
+
+  // Compact Mini-Strip Mode for Live Room Auto-Follow PiP
+  if (surface === "pip" && pipMode === "mini") {
+    return (
+      <PipMiniStrip
+        snapshot={snapshot}
+        symbol={symbol}
+        markPrice={markPrice}
+        change24h={change24h}
+        connected={stream.connected}
+        onSendMessage={onSendMessage}
+        onExpandToTrade={() => {
+          onRequestPipModeResize?.("full");
+          setPipMode("full");
+          setSettingsOpen(false);
+          setActiveTab("trade");
+        }}
+        onExpandAndMirror={handleMirrorIntent}
+        onFocusPhoenixTab={handleOpenPhoenixPro}
+        onPinOnTop={onPinOnTop}
+        onClose={onClose}
+      />
+    );
+  }
 
   const isFloatingSurface = surface === "overlay";
   const body = (
@@ -232,6 +273,20 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
             {oneClickReady ? <Zap size={11} /> : <Wallet size={11} />}
             <span>{oneClickReady ? "1-Click" : "Wallet"}</span>
           </button>
+
+          {surface === "pip" && (
+            <button
+              type="button"
+              className="cal-lg-icon-btn"
+              title="Collapse to compact mini-strip"
+              onClick={() => {
+                onRequestPipModeResize?.("mini");
+                setPipMode("mini");
+              }}
+            >
+              <Minimize2 size={12} />
+            </button>
+          )}
 
           {onPinOnTop && (
             <button
@@ -331,6 +386,8 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
             await onSendMessage(m);
           }}
           onMirrorIntent={handleMirrorIntent}
+          onPinRoomFollow={onPinRoomFollow}
+          pipOpen={pipOpen}
           onApplySetup={onApplySetup}
           tvConnected={tvConnected}
           laserEnabled={laserEnabled}

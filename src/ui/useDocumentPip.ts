@@ -79,6 +79,12 @@ function injectPipStyles(pipWin: Window, cssText?: string): void {
   doc.head.appendChild(styleEl);
 }
 
+export interface OpenPipOverrides {
+  width?: number;
+  height?: number;
+  title?: string;
+}
+
 export interface UseDocumentPipOptions {
   width?: number;
   height?: number;
@@ -111,63 +117,86 @@ export function useDocumentPip(options: UseDocumentPipOptions = {}) {
     }
   }, []);
 
-  const openPip = useCallback(async () => {
-    setError(null);
-    const api = getDocumentPipApi();
-    if (!api) {
-      setError("Picture-in-Picture requires Chrome 116+.");
-      return false;
-    }
+  const openPip = useCallback(
+    async (overrides?: OpenPipOverrides) => {
+      setError(null);
+      const api = getDocumentPipApi();
+      if (!api) {
+        setError("Picture-in-Picture requires Chrome 116+.");
+        return false;
+      }
 
-    // If already open, focus it cleanly
-    if (pipWinRef.current && !pipWinRef.current.closed) {
+      const targetW = overrides?.width ?? width;
+      const targetH = overrides?.height ?? height;
+      const targetTitle = overrides?.title ?? title;
+
+      // If already open, resize if requested and focus cleanly
+      if (pipWinRef.current && !pipWinRef.current.closed) {
+        try {
+          if (overrides?.width && overrides?.height) {
+            pipWinRef.current.resizeTo(targetW, targetH);
+          }
+          pipWinRef.current.focus();
+        } catch {}
+        return true;
+      }
+
       try {
-        pipWinRef.current.focus();
-      } catch {}
-      return true;
-    }
+        const win = await api.requestWindow({
+          width: targetW,
+          height: targetH,
+          disallowReturnToOpener: false,
+        });
+        win.document.title = targetTitle;
+        injectPipStyles(win, cssText);
 
+        const mount = win.document.createElement("div");
+        mount.id = "calovan-pip-mount";
+        win.document.body.appendChild(mount);
+
+        const handlePageHide = () => {
+          if (pipWinRef.current === win) {
+            pipWinRef.current = null;
+            setPipWindow(null);
+            setPipContainer(null);
+          }
+        };
+        win.addEventListener("pagehide", handlePageHide, { once: true });
+
+        pipWinRef.current = win;
+        setPipWindow(win);
+        setPipContainer(mount);
+        return true;
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : "Could not open Picture-in-Picture window.";
+        setError(msg);
+        return false;
+      }
+    },
+    [width, height, title, cssText],
+  );
+
+  const resizePip = useCallback((nextWidth: number, nextHeight: number) => {
+    const win = pipWinRef.current;
+    if (!win || win.closed) return;
     try {
-      const win = await api.requestWindow({
-        width,
-        height,
-        disallowReturnToOpener: false,
-      });
-      win.document.title = title;
-      injectPipStyles(win, cssText);
-
-      const mount = win.document.createElement("div");
-      mount.id = "calovan-pip-mount";
-      win.document.body.appendChild(mount);
-
-      const handlePageHide = () => {
-        if (pipWinRef.current === win) {
-          pipWinRef.current = null;
-          setPipWindow(null);
-          setPipContainer(null);
-        }
-      };
-      win.addEventListener("pagehide", handlePageHide, { once: true });
-
-      pipWinRef.current = win;
-      setPipWindow(win);
-      setPipContainer(mount);
-      return true;
-    } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : "Could not open Picture-in-Picture window.";
-      setError(msg);
-      return false;
+      win.resizeTo(nextWidth, nextHeight);
+    } catch {
+      // Chrome requires resizeTo() to run synchronously inside a user gesture
     }
-  }, [width, height, title, cssText]);
+  }, []);
 
-  const togglePip = useCallback(async () => {
-    if (pipWinRef.current && !pipWinRef.current.closed) {
-      closePip();
-      return;
-    }
-    await openPip();
-  }, [closePip, openPip]);
+  const togglePip = useCallback(
+    async (overrides?: OpenPipOverrides) => {
+      if (pipWinRef.current && !pipWinRef.current.closed) {
+        closePip();
+        return;
+      }
+      await openPip(overrides);
+    },
+    [closePip, openPip],
+  );
 
   useEffect(() => {
     return () => {
@@ -189,6 +218,7 @@ export function useDocumentPip(options: UseDocumentPipOptions = {}) {
     error,
     openPip,
     closePip,
+    resizePip,
     togglePip,
   };
 }
