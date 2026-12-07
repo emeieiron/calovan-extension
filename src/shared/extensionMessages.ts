@@ -1,3 +1,4 @@
+import type { CachedAssetCatalog } from "./assetCatalog";
 import type {
   Jupiter5mRound,
   JupiterOpenPosition,
@@ -129,6 +130,8 @@ export type UiToBackgroundMessage =
     }
   | { type: "JUPITER_FETCH_POSITIONS"; ownerPubkey?: string }
   | { type: "FETCH_CANDLES"; symbol: string; timeframe: ChartTimeframe }
+  | { type: "FETCH_ASSET_CATALOG"; force?: boolean }
+  | { type: "FETCH_ASSET_ICON_DATA_URL"; url: string }
   | { type: "CLEAR_ERROR" };
 
 /** Messages sent from Background SW to Offscreen Document. */
@@ -224,5 +227,7 @@ export type BackgroundResponse =
       jupiterQuote?: JupiterOrderQuote;
       jupiterBet?: JupiterBetSubmissionResult;
       jupiterPositions?: JupiterOpenPosition[];
+      assetCatalog?: CachedAssetCatalog;
+      iconDataUrl?: string | null;
     }
   | { ok: false; error: string };

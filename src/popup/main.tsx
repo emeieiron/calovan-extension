@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { PictureInPicture2 } from "lucide-react";
 import type { UiToBackgroundMessage } from "../shared/extensionMessages";
+import { AssetIcon } from "../ui/AssetIcon";
 import { RoomPanel } from "../ui/RoomPanel";
 import { useExtensionState } from "../ui/useExtensionState";
 import { phoenixSiteAdapter } from "../venues/phoenix/phoenixAdapter";
@@ -50,7 +51,8 @@ function PopupApp() {
         }}
       >
         <PictureInPicture2 size={14} />
-        Open Phoenix PiP Window
+        <AssetIcon symbol={snapshot.room?.marketSymbol || activeMarket} size={15} />
+        <span>Open {snapshot.room?.marketSymbol || activeMarket} PiP Window</span>
       </button>
       <RoomPanel
         snapshot={snapshot}

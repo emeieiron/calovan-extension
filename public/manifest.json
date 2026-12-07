@@ -35,6 +35,8 @@
     "https://www.phoenix.trade/*",
     "https://phoenix.trade/*",
     "https://live.mcxross.xyz/*",
+    "https://markets.mcxross.xyz/*",
+    "https://flare.mcxross.xyz/*",
     "https://jupiter.mcxross.xyz/*",
     "https://perp-api.phoenix.trade/*",
     "https://api.jup.ag/*",

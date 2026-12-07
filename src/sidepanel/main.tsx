@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { PictureInPicture2 } from "lucide-react";
 import type { OrderPrefillRequest, OrderPrefillResult } from "../shared/extensionMessages";
+import { AssetIcon } from "../ui/AssetIcon";
 import { PhoenixPipTerminal } from "../ui/PhoenixPipTerminal";
 import { RoomPanel } from "../ui/RoomPanel";
 import { useDocumentPip } from "../ui/useDocumentPip";
@@ -73,7 +74,12 @@ function SidePanelApp() {
           onClick={() => void pip.togglePip()}
         >
           <PictureInPicture2 size={14} />
-          {pip.isOpen ? "Close Phoenix PiP Window" : "Pop Out Always-On-Top Phoenix PiP"}
+          <AssetIcon symbol={snapshot.room?.marketSymbol || activeMarket} size={15} />
+          <span>
+            {pip.isOpen
+              ? `Close ${snapshot.room?.marketSymbol || activeMarket} PiP Window`
+              : `Pop Out ${snapshot.room?.marketSymbol || activeMarket} PiP`}
+          </span>
         </button>
       )}
       {pip.error && (

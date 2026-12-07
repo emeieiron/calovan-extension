@@ -1,3 +1,13 @@
+import {
+  ASSET_CATALOG_STORAGE_KEY,
+  ASSET_CATALOG_TTL_MS,
+  ASSET_MANIFEST_PATH,
+  DEFAULT_EDGE_WORKER_URL,
+  isTrustedAssetIconUrl,
+  MAX_ASSET_ICON_BYTES,
+  parseAssetManifest,
+  type CachedAssetCatalog,
+} from "../shared/assetCatalog";
 import type {
   BackgroundResponse,
   BackgroundToOffscreenMessage,
@@ -1280,6 +1290,129 @@ async function broadcastTradeCalloutIfInRoom(params: {
   });
 }
 
+const ALLOWED_ICON_MIMES = new Set([
+  "image/png",
+  "image/webp",
+  "image/svg+xml",
+  "image/jpeg",
+]);
+let assetCatalogRefreshPromise: Promise<CachedAssetCatalog | null> | null = null;
+const assetIconDataUrlCache = new Map<string, string>();
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+    binary += String.fromCharCode(...slice);
+  }
+  return btoa(binary);
+}
+
+async function readCachedAssetCatalog(): Promise<CachedAssetCatalog | null> {
+  try {
+    const stored = await chrome.storage.local.get(ASSET_CATALOG_STORAGE_KEY);
+    const catalog = stored?.[ASSET_CATALOG_STORAGE_KEY] as CachedAssetCatalog | undefined;
+    if (catalog && typeof catalog === "object" && catalog.assets && typeof catalog.fetchedAtMs === "number") {
+      return catalog;
+    }
+  } catch {}
+  return null;
+}
+
+async function refreshAssetCatalog(force = false): Promise<CachedAssetCatalog | null> {
+  const existing = await readCachedAssetCatalog();
+  if (
+    !force &&
+    existing &&
+    Object.keys(existing.assets).length > 0 &&
+    Date.now() - existing.fetchedAtMs < ASSET_CATALOG_TTL_MS
+  ) {
+    return existing;
+  }
+
+  if (assetCatalogRefreshPromise) {
+    return assetCatalogRefreshPromise;
+  }
+
+  assetCatalogRefreshPromise = (async () => {
+    try {
+      const headers: Record<string, string> = { accept: "application/json" };
+      if (!force && existing?.etag) {
+        headers["if-none-match"] = existing.etag;
+      }
+      const res = await fetch(`${DEFAULT_EDGE_WORKER_URL}${ASSET_MANIFEST_PATH}`, {
+        method: "GET",
+        headers,
+        signal: AbortSignal.timeout(10_000),
+      });
+
+      if (res.status === 304 && existing) {
+        const refreshed: CachedAssetCatalog = {
+          ...existing,
+          fetchedAtMs: Date.now(),
+        };
+        await chrome.storage.local.set({ [ASSET_CATALOG_STORAGE_KEY]: refreshed }).catch(() => {});
+        return refreshed;
+      }
+
+      if (!res.ok) {
+        return existing;
+      }
+
+      const json = (await res.json()) as unknown;
+      const parsed = parseAssetManifest(json, DEFAULT_EDGE_WORKER_URL);
+      if (!parsed) {
+        return existing;
+      }
+
+      const nextCatalog: CachedAssetCatalog = {
+        revision: parsed.revision,
+        etag: res.headers.get("etag"),
+        fetchedAtMs: Date.now(),
+        assets: parsed.assets,
+      };
+      await chrome.storage.local.set({ [ASSET_CATALOG_STORAGE_KEY]: nextCatalog }).catch(() => {});
+      return nextCatalog;
+    } catch {
+      return existing;
+    } finally {
+      assetCatalogRefreshPromise = null;
+    }
+  })();
+
+  return assetCatalogRefreshPromise;
+}
+
+async function fetchAssetIconAsDataUrl(url: string): Promise<string | null> {
+  if (!isTrustedAssetIconUrl(url)) return null;
+  const cached = assetIconDataUrlCache.get(url);
+  if (cached) return cached;
+
+  try {
+    const res = await fetch(url, {
+      method: "GET",
+      headers: { accept: "image/png,image/webp,image/svg+xml,image/jpeg,*/*;q=0.8" },
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!res.ok) return null;
+    const rawMime = (res.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+    if (!ALLOWED_ICON_MIMES.has(rawMime)) return null;
+    const buf = await res.arrayBuffer();
+    if (buf.byteLength === 0 || buf.byteLength > MAX_ASSET_ICON_BYTES) return null;
+    const dataUrl = `data:${rawMime};base64,${arrayBufferToBase64(buf)}`;
+    if (assetIconDataUrlCache.size >= 128) {
+      const oldestKey = assetIconDataUrlCache.keys().next().value;
+      if (oldestKey) assetIconDataUrlCache.delete(oldestKey);
+    }
+    assetIconDataUrlCache.set(url, dataUrl);
+    return dataUrl;
+  } catch {
+    return null;
+  }
+}
+
 // --- Top-level synchronous MV3 event listener registration ---
 
 chrome.runtime.onInstalled.addListener(async () => {
@@ -1288,11 +1421,13 @@ chrome.runtime.onInstalled.addListener(async () => {
   await updateActionBadge(state.room);
   await seedPhoenixTabTracker();
   await refreshPipWalletStatus(false);
+  void refreshAssetCatalog(false);
 });
 
 chrome.runtime.onStartup.addListener(async () => {
   await seedPhoenixTabTracker();
   await refreshPipWalletStatus(false);
+  void refreshAssetCatalog(false);
 });
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
@@ -2601,6 +2736,18 @@ chrome.runtime.onMessage.addListener(
           case "FETCH_CANDLES": {
             const candles = await fetchPhoenixCandles(msg.symbol, msg.timeframe, 140);
             sendResponse({ ok: true, candles });
+            return;
+          }
+
+          case "FETCH_ASSET_CATALOG": {
+            const assetCatalog = await refreshAssetCatalog(Boolean(msg.force));
+            sendResponse({ ok: true, ...(assetCatalog ? { assetCatalog } : {}) });
+            return;
+          }
+
+          case "FETCH_ASSET_ICON_DATA_URL": {
+            const iconDataUrl = await fetchAssetIconAsDataUrl(msg.url);
+            sendResponse({ ok: true, iconDataUrl });
             return;
           }
 

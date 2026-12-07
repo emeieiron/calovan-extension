@@ -23,6 +23,7 @@ import {
   type JupiterOpenPosition,
   type JupiterOrderQuote,
 } from "../venues/jupiter/jupiterPredictionApi";
+import { AssetIcon } from "./AssetIcon";
 
 interface Jupiter5mPredictPanelProps {
   activeSymbol: string;
@@ -273,16 +274,20 @@ export const Jupiter5mPredictPanel: React.FC<Jupiter5mPredictPanelProps> = ({
                 }}
                 style={{
                   height: 24,
-                  padding: "0 9px",
+                  padding: "0 9px 0 5px",
                   borderRadius: 999,
                   border: `1px solid ${active ? "#C4F564" : "#242424"}`,
                   background: active ? "rgba(196, 245, 100, 0.14)" : "#121212",
                   color: active ? "#C4F564" : "#A3A3A3",
                   fontSize: 11,
                   fontWeight: 700,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 5,
                 }}
               >
-                {r.symbol}
+                <AssetIcon symbol={r.symbol} size={14} />
+                <span>{r.symbol}</span>
               </button>
             );
           })}
@@ -342,12 +347,15 @@ export const Jupiter5mPredictPanel: React.FC<Jupiter5mPredictPanelProps> = ({
             }}
           >
             <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8 }}>
-              <div style={{ minWidth: 0 }}>
-                <div style={{ fontSize: 10, color: "#64D9E7", fontWeight: 700, letterSpacing: "0.04em" }}>
-                  JUPITER 5M PREDICTION
-                </div>
-                <div style={{ fontSize: 12, fontWeight: 600, marginTop: 2, lineHeight: 1.3 }}>
-                  {activeRound.title}
+              <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                <AssetIcon symbol={activeRound.symbol} size={24} />
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: 10, color: "#64D9E7", fontWeight: 700, letterSpacing: "0.04em" }}>
+                    JUPITER 5M PREDICTION
+                  </div>
+                  <div style={{ fontSize: 12, fontWeight: 600, marginTop: 2, lineHeight: 1.3 }}>
+                    {activeRound.title}
+                  </div>
                 </div>
               </div>
               <div

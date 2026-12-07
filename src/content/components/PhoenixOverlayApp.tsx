@@ -30,6 +30,7 @@ import {
   type RoomViewport,
   type SyncedChartDrawing,
 } from "../../shared/roomTypes";
+import { AssetIcon } from "../../ui/AssetIcon";
 import { PhoenixPipTerminal } from "../../ui/PhoenixPipTerminal";
 import { RoomAvatarStack } from "../../ui/RoomAvatar";
 import { RoomPanel } from "../../ui/RoomPanel";
@@ -586,7 +587,11 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
                 >
                   <Radio size={12} />
                 </span>
-                <span>Calovan · {marketSymbol}</span>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                  <span>Calovan ·</span>
+                  <AssetIcon symbol={marketSymbol} size={15} />
+                  <span>{marketSymbol}</span>
+                </span>
                 <span style={{ color: "#8B8D89", fontWeight: 500, fontSize: 12 }}>Live Room</span>
                 {drawerOpen ? <ChevronUp size={14} color="#8B8D89" /> : <ChevronDown size={14} color="#8B8D89" />}
               </button>
@@ -632,6 +637,7 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
                 }}
               >
                 <span className={room.connected ? "cal-dot-live" : "cal-dot-offline"} />
+                <AssetIcon symbol={room.marketSymbol} size={16} />
                 <span className="cal-tabular">
                   {room.marketSymbol} · {room.roomId}
                 </span>

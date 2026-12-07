@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Check,
   ChevronDown,
   ChevronUp,
   ExternalLink,
@@ -14,6 +15,7 @@ import {
   Zap,
 } from "lucide-react";
 import { resolvePhoenixExecutionRoute } from "../background/hybridExecutionPolicy";
+import { lookupAssetMetadata, useAssetCatalog } from "../shared/assetCatalog";
 import type {
   BackgroundResponse,
   OrderPrefillRequest,
@@ -39,6 +41,7 @@ import {
   PhoenixMarketStreamClient,
   type PhoenixStreamSnapshot,
 } from "../venues/phoenix/phoenixMarketStream";
+import { AssetIcon } from "./AssetIcon";
 import { IntentTradePanel } from "./IntentTradePanel";
 import { Jupiter5mPredictPanel } from "./Jupiter5mPredictPanel";
 import { PhoenixPipMiniChart } from "./PhoenixPipMiniChart";
@@ -107,6 +110,8 @@ export const PhoenixPipTerminal: React.FC<PhoenixPipTerminalProps> = ({
   // Mode switcher (Calovan Intent Trade vs Pro Phoenix Perps vs Jupiter 5m Predictions) + Hybrid Wallet Drawer
   const [activeTab, setActiveTab] = useState<"intent" | "perps" | "predict5m">("intent");
   const [walletDrawerOpen, setWalletDrawerOpen] = useState(false);
+  const [marketMenuOpen, setMarketMenuOpen] = useState(false);
+  const assetCatalog = useAssetCatalog();
 
   // Trade ticket state
   const [isLong, setIsLong] = useState(true);
@@ -382,6 +387,21 @@ export const PhoenixPipTerminal: React.FC<PhoenixPipTerminalProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    if (!marketMenuOpen) return;
+    const doc = pipWindow?.document ?? document;
+    const onClose = () => setMarketMenuOpen(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMarketMenuOpen(false);
+    };
+    doc.addEventListener("click", onClose);
+    doc.addEventListener("keydown", onKey);
+    return () => {
+      doc.removeEventListener("click", onClose);
+      doc.removeEventListener("keydown", onKey);
+    };
+  }, [marketMenuOpen, pipWindow]);
+
   const change24h = stream.stats?.change24hPercent ?? null;
   const accentSide = isLong ? "#C4F564" : "#FF766B";
 
@@ -408,7 +428,8 @@ export const PhoenixPipTerminal: React.FC<PhoenixPipTerminalProps> = ({
           background: "#0B0B0B",
           borderBottom: "1px solid #1C1C1C",
           flexShrink: 0,
-          overflow: "hidden",
+          position: "relative",
+          zIndex: 25,
         }}
       >
         <div
@@ -418,42 +439,127 @@ export const PhoenixPipTerminal: React.FC<PhoenixPipTerminalProps> = ({
             gap: 6,
             flex: 1,
             minWidth: 0,
-            overflow: "hidden",
           }}
         >
           <span
             className={stream.connected ? "cal-dot-live" : "cal-dot-offline"}
             style={{ flexShrink: 0 }}
           />
-          <select
-            aria-label="Select Phoenix market"
-            value={symbol}
-            onChange={(e) => {
-              setSymbol(e.target.value);
-              setEntryDraft("");
-              setTpDraft("");
-              setSlDraft("");
-            }}
-            style={{
-              background: "#161616",
-              color: "#F5F5F5",
-              border: "1px solid #2A2A2A",
-              borderRadius: 7,
-              padding: "2px 4px",
-              fontSize: 11,
-              fontWeight: 700,
-              cursor: "pointer",
-              outline: "none",
-              flexShrink: 0,
-              maxWidth: 74,
-            }}
-          >
-            {marketOptions.map((m) => (
-              <option key={m} value={m} style={{ background: "#121212", color: "#F5F5F5" }}>
-                {m}
-              </option>
-            ))}
-          </select>
+          <div style={{ position: "relative", flexShrink: 0 }}>
+            <button
+              type="button"
+              aria-label="Select Phoenix market"
+              aria-expanded={marketMenuOpen}
+              onClick={(e) => {
+                e.stopPropagation();
+                setMarketMenuOpen((v) => !v);
+              }}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 5,
+                background: "#161616",
+                color: "#F5F5F5",
+                border: `1px solid ${marketMenuOpen ? "#C4F564" : "#2A2A2A"}`,
+                borderRadius: 8,
+                padding: "2px 6px 2px 4px",
+                fontSize: 11,
+                fontWeight: 700,
+                cursor: "pointer",
+                whiteSpace: "nowrap",
+              }}
+            >
+              <AssetIcon symbol={symbol} size={15} />
+              <span>{symbol}</span>
+              <ChevronDown size={11} color="#8B8D89" />
+            </button>
+
+            {marketMenuOpen && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                style={{
+                  position: "absolute",
+                  top: "calc(100% + 5px)",
+                  left: 0,
+                  zIndex: 40,
+                  minWidth: 168,
+                  maxHeight: 220,
+                  overflowY: "auto",
+                  background: "#141414",
+                  border: "1px solid #2A2A2A",
+                  borderRadius: 11,
+                  padding: 4,
+                  boxShadow: "0 12px 28px rgba(0,0,0,0.72)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 2,
+                }}
+              >
+                {marketOptions.map((m) => {
+                  const selected = m === symbol;
+                  const meta = lookupAssetMetadata(assetCatalog, m);
+                  const subtitle =
+                    meta?.name && meta.name.toUpperCase() !== m.toUpperCase() ? meta.name : null;
+                  return (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => {
+                        setSymbol(m);
+                        setEntryDraft("");
+                        setTpDraft("");
+                        setSlDraft("");
+                        setMarketMenuOpen(false);
+                      }}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 8,
+                        padding: "6px 8px",
+                        borderRadius: 8,
+                        border: "none",
+                        background: selected ? "#222222" : "transparent",
+                        color: selected ? "#F5F5F5" : "#D4D4D4",
+                        fontSize: 12,
+                        fontWeight: 600,
+                        textAlign: "left",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <span
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 7,
+                          minWidth: 0,
+                          overflow: "hidden",
+                        }}
+                      >
+                        <AssetIcon symbol={m} size={18} />
+                        <span style={{ fontWeight: 700, flexShrink: 0 }}>{m}</span>
+                        {subtitle && (
+                          <span
+                            style={{
+                              fontSize: 10,
+                              color: "#8B8D89",
+                              fontWeight: 500,
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                              whiteSpace: "nowrap",
+                            }}
+                          >
+                            {subtitle}
+                          </span>
+                        )}
+                      </span>
+                      {selected && <Check size={13} color="#C4F564" style={{ flexShrink: 0 }} />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
 
           <div
             style={{
@@ -1071,8 +1177,11 @@ export const PhoenixPipTerminal: React.FC<PhoenixPipTerminalProps> = ({
               </label>
             )}
             <label style={{ display: "flex", flexDirection: "column", gap: 3, fontSize: 10, color: "#8B8D89" }}>
-              <span style={{ display: "flex", justifyContent: "space-between" }}>
-                <span>Size ({symbol})</span>
+              <span style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                  <AssetIcon symbol={symbol} size={12} />
+                  <span>Size ({symbol})</span>
+                </span>
                 {estimatedNotional > 0 && (
                   <span className="cal-tabular" style={{ color: "#A3A3A3" }}>
                     ~{formatPrice(estimatedNotional)}

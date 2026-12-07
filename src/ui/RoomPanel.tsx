@@ -33,6 +33,7 @@ import {
   type SyncedChartDrawing,
 } from "../shared/roomTypes";
 import { isValidSolanaAddress } from "../venues/phoenix/phoenixApi";
+import { AssetIcon } from "./AssetIcon";
 import { RoomAvatar } from "./RoomAvatar";
 
 interface RoomPanelProps {
@@ -210,7 +211,15 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
           }
         >
           <Radio size={15} />
-          {busy ? "Starting room…" : `Start ${marketLabel} room`}
+          {busy ? (
+            "Starting room…"
+          ) : (
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+              <span>Start</span>
+              <AssetIcon symbol={marketLabel} size={18} framed />
+              <span>{marketLabel} room</span>
+            </span>
+          )}
         </button>
 
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
@@ -378,7 +387,19 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
       <div className="cal-card" style={{ padding: "12px 14px", display: "flex", flexDirection: "column", gap: 6 }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
           <div>
-            <div style={{ fontSize: 11, color: "#8B8D89" }}>Room code · {room.marketSymbol}</div>
+            <div
+              style={{
+                fontSize: 11,
+                color: "#8B8D89",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 5,
+              }}
+            >
+              <span>Room code ·</span>
+              <AssetIcon symbol={room.marketSymbol} size={14} />
+              <span style={{ color: "#D4D4D4", fontWeight: 600 }}>{room.marketSymbol}</span>
+            </div>
             <div
               className="cal-tabular"
               style={{ fontSize: 22, fontWeight: 700, letterSpacing: "0.08em", lineHeight: 1.2 }}
@@ -428,7 +449,9 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
           style={{ width: "100%", height: 34, fontSize: 12 }}
           onClick={() => void onSendMessage({ type: "FOLLOW_HOST_MARKET" })}
         >
-          Jump to {room.marketSymbol} on Phoenix
+          <span>Jump to</span>
+          <AssetIcon symbol={room.marketSymbol} size={17} framed />
+          <span>{room.marketSymbol} on Phoenix</span>
         </button>
       )}
 
@@ -557,8 +580,19 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
                 }}
               >
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12 }}>
-                  <span style={{ fontWeight: 600, color: isLong ? "#C4F564" : "#FF766B" }}>
-                    {isLong ? "LONG" : "SHORT"} {room.marketSymbol}
+                  <span
+                    style={{
+                      fontWeight: 600,
+                      color: isLong ? "#C4F564" : "#FF766B",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 5,
+                    }}
+                  >
+                    <AssetIcon symbol={room.marketSymbol} size={14} />
+                    <span>
+                      {isLong ? "LONG" : "SHORT"} {room.marketSymbol}
+                    </span>
                   </span>
                   <span className="cal-tabular" style={{ color: "#A3A3A3" }}>
                     {rr}R

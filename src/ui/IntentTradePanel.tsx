@@ -14,6 +14,7 @@ import {
   resolveJupiterExecutionRoute,
   resolvePhoenixExecutionRoute,
 } from "../background/hybridExecutionPolicy";
+import { lookupAssetMetadata, useAssetCatalog } from "../shared/assetCatalog";
 import type {
   BackgroundResponse,
   UiToBackgroundMessage,
@@ -35,6 +36,7 @@ import {
   type JupiterOrderQuote,
 } from "../venues/jupiter/jupiterPredictionApi";
 import type { PhoenixMarketMeta } from "../venues/phoenix/phoenixApi";
+import { AssetIcon } from "./AssetIcon";
 import { SlideToConfirm } from "./SlideToConfirm";
 
 type IntentVenue = "phoenix" | "jupiter5m";
@@ -64,18 +66,6 @@ interface IntentTradePanelProps {
 const STORAGE_PHOENIX_AMOUNT_KEY = "calovan_intent_phoenix_usd_v1";
 const STORAGE_JUPITER_AMOUNT_KEY = "calovan_intent_jup_usd_v1";
 const LEVERAGE_SCRUB_STEP_PX = 18;
-
-const SYMBOL_ACCENTS: Record<string, string> = {
-  SOL: "#9945FF",
-  BTC: "#F7931A",
-  ETH: "#627EEA",
-  HYPE: "#50E3C2",
-  DOGE: "#C2A633",
-  BNB: "#F3BA2F",
-  AVAX: "#E84142",
-  XRP: "#3A9BF7",
-  LTC: "#A6A9AA",
-};
 
 function readStoredUsd(key: string, fallback: number): number {
   try {
@@ -160,6 +150,7 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
 
   const [submitting, setSubmitting] = useState(false);
   const [receipt, setReceipt] = useState<IntentOrderReceipt | null>(null);
+  const assetCatalog = useAssetCatalog();
 
   // Vertical leverage scrubbing refs (mirrors IntentTradeSheet.kt detectVerticalDragGestures)
   const scrubRef = useRef<{ startY: number; startIndex: number; dragged: boolean } | null>(null);
@@ -607,7 +598,6 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
   }
 
   const displayMarket = venue === "jupiter5m" && activeJupRound ? activeJupRound.symbol : symbol;
-  const marketBadgeColor = SYMBOL_ACCENTS[displayMarket.toUpperCase()] ?? "#64D9E7";
   const sideColor = isPositiveSide ? "#C4F564" : "#FF766B";
   const availableMarkets =
     venue === "jupiter5m" && jupRounds.length > 0
@@ -704,23 +694,7 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
               color: "#F5F5F5",
             }}
           >
-            <span
-              style={{
-                width: 18,
-                height: 18,
-                borderRadius: 999,
-                background: marketBadgeColor,
-                color: "#0A0A0A",
-                fontSize: 10,
-                fontWeight: 800,
-                display: "inline-flex",
-                alignItems: "center",
-                justifyContent: "center",
-                flexShrink: 0,
-              }}
-            >
-              {displayMarket.slice(0, 1)}
-            </span>
+            <AssetIcon symbol={displayMarket} size={18} />
             <span>{displayMarket}</span>
             <ChevronDown size={13} color="#8B8D89" />
           </button>
@@ -733,8 +707,8 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
                 top: "calc(100% + 6px)",
                 left: 0,
                 zIndex: 30,
-                minWidth: 124,
-                maxHeight: 190,
+                minWidth: 164,
+                maxHeight: 200,
                 overflowY: "auto",
                 background: "#151515",
                 border: "1px solid #2D2D2D",
@@ -748,6 +722,9 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
             >
               {availableMarkets.map((m) => {
                 const selected = normalizeBaseSymbol(m) === normalizeBaseSymbol(displayMarket);
+                const meta = lookupAssetMetadata(assetCatalog, m);
+                const subtitle =
+                  meta?.name && meta.name.toUpperCase() !== m.toUpperCase() ? meta.name : null;
                 return (
                   <button
                     key={m}
@@ -760,6 +737,7 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "space-between",
+                      gap: 8,
                       padding: "6px 8px",
                       borderRadius: 8,
                       border: "none",
@@ -767,10 +745,38 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
                       color: selected ? "#F5F5F5" : "#A3A3A3",
                       fontSize: 12,
                       fontWeight: 600,
+                      textAlign: "left",
                     }}
                   >
-                    <span>{m}</span>
-                    {selected && <Check size={13} color="#C4F564" />}
+                    <span
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 7,
+                        minWidth: 0,
+                        overflow: "hidden",
+                      }}
+                    >
+                      <AssetIcon symbol={m} size={18} />
+                      <span style={{ color: selected ? "#F5F5F5" : "#D4D4D4", flexShrink: 0 }}>
+                        {m}
+                      </span>
+                      {subtitle && (
+                        <span
+                          style={{
+                            fontSize: 10,
+                            color: "#8B8D89",
+                            fontWeight: 500,
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          {subtitle}
+                        </span>
+                      )}
+                    </span>
+                    {selected && <Check size={13} color="#C4F564" style={{ flexShrink: 0 }} />}
                   </button>
                 );
               })}
