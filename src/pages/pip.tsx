@@ -1,7 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { PictureInPicture2 } from "lucide-react";
 import {
   PIP_FULL_HEIGHT,
   PIP_FULL_WIDTH,
@@ -9,6 +8,7 @@ import {
   PIP_MINI_WIDTH,
 } from "../background/autoPipPolicy";
 import { normalizeBaseSymbol } from "../shared/roomReducer";
+import { CalovanLogo } from "../ui/CalovanLogo";
 import { PhoenixPipTerminal } from "../ui/PhoenixPipTerminal";
 import { useDocumentPip } from "../ui/useDocumentPip";
 import { useExtensionState } from "../ui/useExtensionState";
@@ -101,7 +101,7 @@ function StandalonePipApp() {
             textAlign: "center",
           }}
         >
-          <PictureInPicture2 size={24} color="#64D9E7" />
+          <CalovanLogo size={34} framed />
           <div style={{ fontSize: 13, fontWeight: 600 }}>Pinned Always-On-Top</div>
           <div style={{ fontSize: 11, color: "#8B93A1", maxWidth: 260, lineHeight: 1.45 }}>
             Keep this small host window open while Calovan floats above all tabs and apps.

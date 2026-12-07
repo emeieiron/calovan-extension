@@ -52,71 +52,105 @@ function encodePng(width, height, rgba) {
   ]);
 }
 
+// Signed distance from point (px, py) to rounded-cap line segment (ax, ay) -> (bx, by)
+function distToSegment(px, py, ax, ay, bx, by) {
+  const pax = px - ax;
+  const pay = py - ay;
+  const bax = bx - ax;
+  const bay = by - ay;
+  const denom = bax * bax + bay * bay;
+  const h = denom > 0 ? Math.max(0, Math.min(1, (pax * bax + pay * bay) / denom)) : 0;
+  return Math.hypot(pax - bax * h, pay - bay * h);
+}
+
+// Official Calovan mark geometry in 48×48 viewBox (matches flare-site/public/favicon.svg)
+const CALOVAN_BARS_48 = [
+  [10, 35, 18, 20],
+  [19, 35, 27, 16],
+  [28, 35, 36, 12],
+];
+
+/**
+ * Renders the official Calovan logo (three ascending diagonal rounded-cap #C4F564 bars
+ * on a rounded #000000 tile) using 4×4 supersampled SDF anti-aliasing for crispness at 16–128px.
+ */
 function renderCalovanIcon(size) {
   const rgba = Buffer.alloc(size * size * 4);
-  const cx = (size - 1) / 2;
-  const cy = (size - 1) / 2;
-  const cornerR = size * 0.26;
-  const pad = Math.max(0.5, size * 0.04);
-
-  const setPx = (x, y, r, g, b, a) => {
-    const idx = (y * size + x) * 4;
-    rgba[idx] = r;
-    rgba[idx + 1] = g;
-    rgba[idx + 2] = b;
-    rgba[idx + 3] = a;
-  };
+  const ss = 4; // 4×4 supersampling per pixel
+  const scale = size / 48;
+  // Slightly slim stroke at 16px so clean black separation remains between all 3 ascending bars
+  const strokeHalfWidth = (size <= 20 ? 1.75 : 2.15) * scale;
+  const pad = size <= 20 ? 0.25 : size * 0.025;
+  const halfBox = size / 2 - pad;
+  const cornerR = halfBox * 0.5; // rx=12 on 48×48
+  const borderWidth = size <= 20 ? 0 : Math.max(0.75, size * 0.022);
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      // Signed distance to rounded square background
-      const qx = Math.abs(x - cx) - (size / 2 - pad - cornerR);
-      const qy = Math.abs(y - cy) - (size / 2 - pad - cornerR);
-      const dist =
-        Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - cornerR;
+      let accR = 0;
+      let accG = 0;
+      let accB = 0;
+      let accA = 0;
 
-      if (dist > 0.75) {
-        setPx(x, y, 0, 0, 0, 0);
-        continue;
+      for (let sy = 0; sy < ss; sy++) {
+        for (let sx = 0; sx < ss; sx++) {
+          const px = x + (sx + 0.5) / ss;
+          const py = y + (sy + 0.5) / ss;
+
+          // Rounded-square tile SDF
+          const qx = Math.abs(px - size / 2) - (halfBox - cornerR);
+          const qy = Math.abs(py - size / 2) - (halfBox - cornerR);
+          const tileDist =
+            Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - cornerR;
+
+          if (tileDist > 0) continue;
+
+          // Base black tile with subtle graphite hairline border for visibility on dark toolbars
+          let r = 0;
+          let g = 0;
+          let b = 0;
+          if (tileDist > -borderWidth) {
+            r = 42;
+            g = 48;
+            b = 38;
+          }
+
+          // Three official ascending diagonal Calovan bars (#C4F564)
+          for (let i = 0; i < CALOVAN_BARS_48.length; i++) {
+            const [ax, ay, bx, by] = CALOVAN_BARS_48[i];
+            const d = distToSegment(px, py, ax * scale, ay * scale, bx * scale, by * scale);
+            if (d <= strokeHalfWidth) {
+              r = 196;
+              g = 245;
+              b = 100;
+              break;
+            }
+          }
+
+          accR += r;
+          accG += g;
+          accB += b;
+          accA += 255;
+        }
       }
 
-      const edgeAlpha = dist > -0.75 ? Math.round(((0.75 - dist) / 1.5) * 255) : 255;
-
-      // Subtle border ring
-      const isBorder = dist > -(Math.max(1, size * 0.055));
-      let r = isBorder ? 38 : 10;
-      let g = isBorder ? 42 : 11;
-      let b = isBorder ? 36 : 10;
-
-      // Normalized coordinates [-1, 1]
-      const nx = (x - cx) / (size * 0.36);
-      const ny = (y - cy) / (size * 0.36);
-
-      // Stylized Calovan "C" ring + live lime signal dot (#C4F564)
-      const rad = Math.hypot(nx, ny);
-      const angle = Math.atan2(ny, nx);
-      const inRing = rad >= 0.48 && rad <= 0.88 && Math.abs(angle) > 0.56;
-      const dotDist = Math.hypot(nx - 0.52, ny);
-      const inDot = dotDist <= 0.24;
-
-      if (inRing) {
-        r = 196;
-        g = 245;
-        b = 100;
-      } else if (inDot) {
-        r = 100;
-        g = 217;
-        b = 231;
+      const samples = ss * ss;
+      const idx = (y * size + x) * 4;
+      const outA = Math.round(accA / samples);
+      if (outA > 0) {
+        const covered = accA / 255;
+        rgba[idx] = Math.round(accR / covered);
+        rgba[idx + 1] = Math.round(accG / covered);
+        rgba[idx + 2] = Math.round(accB / covered);
+        rgba[idx + 3] = outA;
       }
-
-      setPx(x, y, r, g, b, edgeAlpha);
     }
   }
 
   return encodePng(size, size, rgba);
 }
 
-for (const size of [16, 48, 128]) {
+for (const size of [16, 32, 48, 128]) {
   const png = renderCalovanIcon(size);
   const outPath = path.join(OUT_DIR, `icon-${size}.png`);
   fs.writeFileSync(outPath, png);

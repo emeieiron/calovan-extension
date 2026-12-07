@@ -9,7 +9,6 @@ import {
   Mic,
   MicOff,
   PictureInPicture2,
-  Radio,
   Sparkles,
   X,
 } from "lucide-react";
@@ -39,6 +38,7 @@ import {
 } from "../../shared/roomTypes";
 import { AssetIcon } from "../../ui/AssetIcon";
 import { CalovanAppShell } from "../../ui/CalovanAppShell";
+import { CalovanLogo } from "../../ui/CalovanLogo";
 import { GlassSurface } from "../../ui/liquidGlass/components";
 import { PhoenixPipTerminal } from "../../ui/PhoenixPipTerminal";
 import { RoomAvatarStack } from "../../ui/RoomAvatar";
@@ -684,20 +684,7 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
                   fontWeight: 600,
                 }}
               >
-                <span
-                  style={{
-                    width: 20,
-                    height: 20,
-                    borderRadius: 999,
-                    background: "#C4F564",
-                    color: "#0A0A0A",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  <Radio size={12} />
-                </span>
+                <CalovanLogo size={20} framed />
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
                   <span>Calovan ·</span>
                   <AssetIcon symbol={marketSymbol} size={15} />
