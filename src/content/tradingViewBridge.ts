@@ -1,4 +1,5 @@
 import {
+  formatPrice,
   formatSignedPercent,
   roomParticipantDisplayLabel,
 } from "../shared/identicon";
@@ -13,9 +14,15 @@ import type {
 import {
   calovanDrawingToTvSpec,
   calovanTimeframeToTvResolution,
+  computeJumpRangeForTime,
   computeResponsiveVisibleRange,
+  computeTvOffscreenDrawings,
   drawingGeometrySignature,
+  getDrawingBadgeAnchor,
+  inferFallbackTickSize,
+  minPositionSetupSpanSec,
   shouldSyncVisibleRange,
+  snapTimeSecToBarOpen,
   tvResolutionDurationSec,
   tvResolutionToCalovanTimeframe,
   tvShapeToCalovanDrawing,
@@ -26,7 +33,9 @@ import {
 
 const BRIDGE_SOURCE = "calovan-page-bridge";
 const POINTER_CANVAS_ID = "calovan-tv-pointer-layer";
+const HUD_LAYER_ID = "calovan-tv-hud-layer";
 const POINTER_TTL_MS = 4_000;
+const EDITING_LOCK_IDLE_MS = 1_200;
 
 export interface BridgeRoomProjection {
   roomId: string;
@@ -40,6 +49,7 @@ export interface BridgeRoomProjection {
   participants: RoomParticipant[];
   drawings: SyncedChartDrawing[];
   positions: SyncedRoomPosition[];
+  editingLocks: Record<string, string>;
   laserPointers: Record<string, RoomLaserPointer>;
 }
 
@@ -129,6 +139,12 @@ interface TvInternalChartModel {
   mainSeries?(): {
     priceScale?(): {
       priceToCoordinate?(price: number, firstValue: number): number | null;
+      coordinateToPrice?(coordinate: number, firstValue: number): number | null;
+      isLog?(): boolean;
+      isPercentage?(): boolean;
+      isIndexedTo100?(): boolean;
+      mode?(): number;
+      setMode?(mode: number): void;
     } | null;
     firstValue?(): number | null;
     bars?(): { last?(): { value?: number[] } | null };
@@ -206,6 +222,11 @@ export class PhoenixTradingViewBridge {
   private waitingForDataReady = false;
 
   private pointerCanvas: HTMLCanvasElement | null = null;
+  private hudLayer: HTMLDivElement | null = null;
+  private lastHudSignature = "";
+  private scaleWarningDismissed = false;
+  private localEditingLockId: string | null = null;
+  private localEditingLockTimer: number | null = null;
   private chartResizeObserver: ResizeObserver | null = null;
   private pointerRafId: number | null = null;
   private altHeld = false;
@@ -248,6 +269,12 @@ export class PhoenixTradingViewBridge {
     this.clearLocalPointer();
   };
 
+  private readonly onIframePointerUp = () => {
+    if (this.localEditingLockId) {
+      this.scheduleEditingLockRelease(220);
+    }
+  };
+
   private readonly onKeyDown = (e: KeyboardEvent) => {
     if (e.key === "Alt") this.altHeld = true;
   };
@@ -274,6 +301,9 @@ export class PhoenixTradingViewBridge {
     this.pollTimer = window.setInterval(() => {
       this.ensureAttached();
       this.cleanupExpiredSuppression();
+      if (this.attached) {
+        this.renderChartHud();
+      }
     }, 900);
 
     this.ensureAttached();
@@ -298,10 +328,14 @@ export class PhoenixTradingViewBridge {
     if (prevLaser && !next.laserEnabled && !this.altHeld) {
       this.clearLocalPointer();
     }
+    if (!next.room && this.localEditingLockId) {
+      this.releaseLocalEditingLock();
+    }
 
     this.ensureAttached();
     this.scheduleReconcile();
     this.ensurePointerAnimationLoop();
+    this.renderChartHud();
   }
 
   async handleQuickTool(cmd: TvQuickToolAction): Promise<void> {
@@ -324,9 +358,14 @@ export class PhoenixTradingViewBridge {
     const price = this.getReferencePrice();
     if (!price || !Number.isFinite(price)) return;
 
+    const barSec = tvResolutionDurationSec(this.getChartResolution() ?? "5");
     const range = this.getVisibleTimeRangeSec();
-    const spanSec = Math.max(300, Math.round((range.to - range.from) * 0.24));
-    const startSec = Math.round(range.from + (range.to - range.from) * 0.45);
+    const rawSpan = Math.max(minPositionSetupSpanSec(barSec), Math.round((range.to - range.from) * 0.24));
+    const spanSec = Math.max(minPositionSetupSpanSec(barSec), snapTimeSecToBarOpen(rawSpan, barSec));
+    const startSec = snapTimeSecToBarOpen(
+      Math.round(range.from + (range.to - range.from) * 0.45),
+      barSec,
+    );
     const endSec = startSec + spanSec;
     const nowMs = Date.now();
     const id = `tv-${nowMs.toString(36)}-${Math.random().toString(16).slice(2, 6)}`;
@@ -474,6 +513,8 @@ export class PhoenixTradingViewBridge {
 
     try {
       win.document?.addEventListener("mouseleave", this.onIframeMouseLeave);
+      win.document?.addEventListener("pointerup", this.onIframePointerUp, true);
+      win.document?.addEventListener("mouseup", this.onIframePointerUp, true);
       win.addEventListener("keydown", this.onKeyDown);
       win.addEventListener("keyup", this.onKeyUp);
       win.addEventListener("resize", this.onIframeResize);
@@ -483,9 +524,11 @@ export class PhoenixTradingViewBridge {
     this.emitStatus();
     this.scheduleReconcile();
     this.ensurePointerAnimationLoop();
+    this.renderChartHud();
   }
 
   private detach(): void {
+    this.releaseLocalEditingLock();
     this.stopPointerAnimationLoop();
     if (this.viewportEmitTimer !== null) {
       window.clearTimeout(this.viewportEmitTimer);
@@ -522,6 +565,8 @@ export class PhoenixTradingViewBridge {
     } catch {}
     try {
       this.tvWin?.document?.removeEventListener("mouseleave", this.onIframeMouseLeave);
+      this.tvWin?.document?.removeEventListener("pointerup", this.onIframePointerUp, true);
+      this.tvWin?.document?.removeEventListener("mouseup", this.onIframePointerUp, true);
       this.tvWin?.removeEventListener("keydown", this.onKeyDown);
       this.tvWin?.removeEventListener("keyup", this.onKeyUp);
       this.tvWin?.removeEventListener("resize", this.onIframeResize);
@@ -530,8 +575,14 @@ export class PhoenixTradingViewBridge {
     try {
       this.pointerCanvas?.remove();
     } catch {}
+    try {
+      this.hudLayer?.remove();
+    } catch {}
 
     this.pointerCanvas = null;
+    this.hudLayer = null;
+    this.lastHudSignature = "";
+    this.scaleWarningDismissed = false;
     this.iframe = null;
     this.tvWin = null;
     this.tvApi = null;
@@ -593,10 +644,7 @@ export class PhoenixTradingViewBridge {
         return minmov / ext.pricescale;
       }
     } catch {}
-    const ref = this.getReferencePrice();
-    if (ref >= 1000) return 0.1;
-    if (ref >= 1) return 0.01;
-    return 0.0001;
+    return inferFallbackTickSize(this.getReferencePrice());
   }
 
   private getInternalChartWidget(): TvInternalChartWidget | null {
@@ -695,6 +743,7 @@ export class PhoenixTradingViewBridge {
       this.clearAllSyncedShapes();
       this.clearAllPositionLines();
       this.clearPointerCanvas();
+      this.clearHudLayer();
       return;
     }
 
@@ -715,6 +764,8 @@ export class PhoenixTradingViewBridge {
     this.syncViewportFromRoom(room);
     await this.reconcileDrawings(room);
     await this.reconcilePositions(room);
+    this.ensurePointerAnimationLoop();
+    this.renderChartHud();
   }
 
   private getChartPaneMetrics(): {
@@ -824,7 +875,12 @@ export class PhoenixTradingViewBridge {
     // 2. Create or update desired shapes
     const canDrawGlobally = !room.hostOnlyDraw || room.isHost;
     for (const drawing of room.drawings) {
-      const canEdit = canDrawGlobally && (drawing.authorId === room.participantId || room.isHost);
+      const peerLockerId = room.editingLocks[drawing.id];
+      const lockedByPeer = Boolean(peerLockerId && peerLockerId !== room.participantId);
+      const canEdit =
+        canDrawGlobally &&
+        !lockedByPeer &&
+        (drawing.authorId === room.participantId || room.isHost);
       const sig = drawingGeometrySignature(drawing);
       const tracked = this.roomToTv.get(drawing.id);
 
@@ -908,11 +964,13 @@ export class PhoenixTradingViewBridge {
     const authorLabel = roomParticipantDisplayLabel(author, drawing.authorId);
     const range = this.getVisibleTimeRangeSec();
     const anchorTimeSec = Math.round((range.from + range.to) / 2);
+    const barSec = tvResolutionDurationSec(this.getChartResolution() ?? "5");
     return calovanDrawingToTvSpec(drawing, {
       tickSize: this.getTickSize(),
       anchorTimeSec,
       canEdit,
       authorLabel,
+      barSec,
     });
   }
 
@@ -1077,6 +1135,9 @@ export class PhoenixTradingViewBridge {
       }
       const roomId = this.tvToRoom.get(tvId);
       if (!roomId) return;
+      if (this.localEditingLockId === roomId) {
+        this.releaseLocalEditingLock();
+      }
       this.tvToRoom.delete(tvId);
       this.roomToTv.delete(roomId);
       const canDraw = !room.hostOnlyDraw || room.isHost;
@@ -1097,6 +1158,15 @@ export class PhoenixTradingViewBridge {
 
     const canDraw = !room.hostOnlyDraw || room.isHost;
     if (!canDraw) return;
+
+    const trackedRoomId = this.tvToRoom.get(tvId);
+    if (trackedRoomId && eventType !== "create") {
+      const peerLockerId = room.editingLocks[trackedRoomId];
+      if (peerLockerId && peerLockerId !== room.participantId) {
+        return;
+      }
+      this.acquireLocalEditingLock(trackedRoomId);
+    }
 
     const emitNow = () => {
       this.pendingEditTimers.delete(tvId);
@@ -1170,7 +1240,7 @@ export class PhoenixTradingViewBridge {
     const roomId = existingRoomId ?? `tv-${tvId}`;
     const existingRoomDrawing = room.drawings.find((d) => d.id === roomId);
 
-    // Don't hijack another trader's drawing if we aren't host
+    // Don't hijack another trader's drawing if we aren't host, or if a peer holds an active edit lock
     if (
       existingRoomDrawing &&
       existingRoomDrawing.authorId !== room.participantId &&
@@ -1178,10 +1248,15 @@ export class PhoenixTradingViewBridge {
     ) {
       return;
     }
+    const peerLockerId = room.editingLocks[roomId];
+    if (peerLockerId && peerLockerId !== room.participantId) {
+      return;
+    }
 
     const nextRevision = Math.max(existingTracked?.revision ?? 0, existingRoomDrawing?.revision ?? 0) + 1;
     const res = this.getChartResolution() ?? "5";
-    const defaultSpanSec = tvResolutionDurationSec(res) * 14;
+    const barSec = tvResolutionDurationSec(res);
+    const defaultSpanSec = barSec * 14;
 
     const drawing = tvShapeToCalovanDrawing(toolName, points, props, {
       id: roomId,
@@ -1189,6 +1264,7 @@ export class PhoenixTradingViewBridge {
       revision: nextRevision,
       tickSize: this.getTickSize(),
       defaultSpanSec,
+      barSec,
       riskRewardPrices,
     });
     if (!drawing) return;
@@ -1205,7 +1281,38 @@ export class PhoenixTradingViewBridge {
       signature: sig,
     });
     this.tvToRoom.set(tvId, roomId);
+    this.acquireLocalEditingLock(roomId);
     postToContent({ type: "TV_DRAWING_UPSERT", drawing });
+    this.renderChartHud();
+  }
+
+  private acquireLocalEditingLock(drawingId: string): void {
+    if (this.localEditingLockId !== drawingId) {
+      this.localEditingLockId = drawingId;
+      postToContent({ type: "TV_EDITING_LOCK", drawingId });
+    }
+    this.scheduleEditingLockRelease(EDITING_LOCK_IDLE_MS);
+  }
+
+  private scheduleEditingLockRelease(delayMs: number): void {
+    if (this.localEditingLockTimer !== null) {
+      window.clearTimeout(this.localEditingLockTimer);
+    }
+    this.localEditingLockTimer = window.setTimeout(() => {
+      this.localEditingLockTimer = null;
+      this.releaseLocalEditingLock();
+    }, delayMs);
+  }
+
+  private releaseLocalEditingLock(): void {
+    if (this.localEditingLockTimer !== null) {
+      window.clearTimeout(this.localEditingLockTimer);
+      this.localEditingLockTimer = null;
+    }
+    if (this.localEditingLockId !== null) {
+      this.localEditingLockId = null;
+      postToContent({ type: "TV_EDITING_LOCK", drawingId: null });
+    }
   }
 
   private handleLocalIntervalChanged(newInterval: string): void {
@@ -1225,6 +1332,7 @@ export class PhoenixTradingViewBridge {
   }
 
   private handleLocalVisibleRangeChanged(): void {
+    this.renderChartHud();
     if (Date.now() < this.suppressViewportUntil) return;
     const room = this.state.room;
     if (!room || !this.isMarketMatchingRoom()) return;
@@ -1252,12 +1360,13 @@ export class PhoenixTradingViewBridge {
 
   private handleChartResized(): void {
     if (!this.attached) return;
-    // Immediately re-project active pointers onto resized pane dimensions
-    if (this.getActiveRemotePointers().length > 0) {
+    // Immediately re-project active pointers & peer lock badges onto resized pane dimensions
+    if (this.hasActiveCanvasOverlays()) {
       this.renderRemotePointers();
     } else {
       this.clearPointerCanvas();
     }
+    this.renderChartHud();
     // Re-adapt visible candle density cleanly after viewport resize / Side Panel toggle
     if (this.resizeReconcileTimer !== null) {
       window.clearTimeout(this.resizeReconcileTimer);
@@ -1305,6 +1414,7 @@ export class PhoenixTradingViewBridge {
       const doc = win.document;
       if (!doc) return;
       doc.getElementById(POINTER_CANVAS_ID)?.remove();
+      doc.getElementById(HUD_LAYER_ID)?.remove();
       const host =
         (doc.querySelector(".chart-container") as HTMLElement | null) ?? doc.body;
       if (!host) return;
@@ -1319,6 +1429,21 @@ export class PhoenixTradingViewBridge {
       host.appendChild(canvas);
       this.pointerCanvas = canvas;
 
+      const hud = doc.createElement("div");
+      hud.id = HUD_LAYER_ID;
+      hud.style.position = "absolute";
+      hud.style.left = "0px";
+      hud.style.top = "0px";
+      hud.style.width = "0px";
+      hud.style.height = "0px";
+      hud.style.pointerEvents = "none";
+      hud.style.overflow = "hidden";
+      hud.style.zIndex = "96";
+      hud.style.fontFamily = "-apple-system, BlinkMacSystemFont, Inter, sans-serif";
+      host.appendChild(hud);
+      this.hudLayer = hud;
+      this.lastHudSignature = "";
+
       this.chartResizeObserver?.disconnect();
       const ResizeObs = (win as unknown as { ResizeObserver?: typeof ResizeObserver }).ResizeObserver ?? ResizeObserver;
       if (typeof ResizeObs === "function") {
@@ -1330,6 +1455,304 @@ export class PhoenixTradingViewBridge {
     } catch {}
   }
 
+  private clearHudLayer(): void {
+    if (!this.hudLayer) return;
+    if (this.lastHudSignature !== "") {
+      this.hudLayer.replaceChildren();
+      this.lastHudSignature = "";
+    }
+  }
+
+  private getNonLinearPriceScaleMode(): "log" | "percentage" | "indexed" | null {
+    try {
+      const ps = this.getInternalModel()?.mainSeries?.()?.priceScale?.();
+      if (!ps) return null;
+      if (ps.isLog?.()) return "log";
+      if (ps.isPercentage?.()) return "percentage";
+      if (ps.isIndexedTo100?.()) return "indexed";
+      const mode = ps.mode?.();
+      if (mode === 1) return "log";
+      if (mode === 2) return "percentage";
+      if (mode === 3) return "indexed";
+    } catch {}
+    return null;
+  }
+
+  private switchToLinearPriceScale(): boolean {
+    try {
+      const ps = this.getInternalModel()?.mainSeries?.()?.priceScale?.();
+      if (ps?.setMode) {
+        ps.setMode(0);
+        this.scaleWarningDismissed = false;
+        window.setTimeout(() => this.renderChartHud(), 120);
+        return true;
+      }
+    } catch {}
+    return false;
+  }
+
+  private getVisiblePriceRange(paneHeight: number): { minPrice: number; maxPrice: number } | null {
+    if (!Number.isFinite(paneHeight) || paneHeight <= 0) return null;
+    try {
+      const mainSeries = this.getInternalModel()?.mainSeries?.();
+      const ps = mainSeries?.priceScale?.();
+      const firstValue = mainSeries?.firstValue?.();
+      if (!ps?.coordinateToPrice || firstValue === null || firstValue === undefined) return null;
+      const topPrice = ps.coordinateToPrice(0, firstValue);
+      const bottomPrice = ps.coordinateToPrice(paneHeight, firstValue);
+      if (
+        typeof topPrice === "number" &&
+        typeof bottomPrice === "number" &&
+        Number.isFinite(topPrice) &&
+        Number.isFinite(bottomPrice)
+      ) {
+        const minPrice = Math.min(topPrice, bottomPrice);
+        const maxPrice = Math.max(topPrice, bottomPrice);
+        if (maxPrice > minPrice) return { minPrice, maxPrice };
+      }
+    } catch {}
+    return null;
+  }
+
+  private jumpToTimeSec(targetTimeSec: number): void {
+    if (!this.chart?.setVisibleRange || !Number.isFinite(targetTimeSec)) return;
+    const room = this.state.room;
+    if (room && room.followingPresenter && room.presenterId !== room.participantId) {
+      postToContent({ type: "TV_STOP_FOLLOWING" });
+    }
+    const barSec = tvResolutionDurationSec(this.getChartResolution() ?? "5");
+    const current = this.getVisibleTimeRangeSec();
+    const targetRange = computeJumpRangeForTime(current, targetTimeSec, barSec);
+    this.suppressViewportUntil = Date.now() + 900;
+    try {
+      void Promise.resolve(this.chart.setVisibleRange(targetRange)).finally(() => {
+        window.setTimeout(() => this.renderChartHud(), 180);
+      });
+    } catch {}
+  }
+
+  private renderChartHud(): void {
+    const hud = this.hudLayer;
+    const doc = this.tvWin?.document;
+    const room = this.state.room;
+    if (!hud || !doc || !this.attached || !room || !this.isMarketMatchingRoom()) {
+      this.clearHudLayer();
+      return;
+    }
+
+    const pane = this.getChartPaneMetrics();
+    if (!pane || pane.width < 120 || pane.height < 80) {
+      this.clearHudLayer();
+      return;
+    }
+
+    hud.style.left = `${Math.round(pane.left)}px`;
+    hud.style.top = `${Math.round(pane.top)}px`;
+    hud.style.width = `${Math.round(pane.width)}px`;
+    hud.style.height = `${Math.round(pane.height)}px`;
+
+    const nonLinearMode = this.getNonLinearPriceScaleMode();
+    if (!nonLinearMode) {
+      this.scaleWarningDismissed = false;
+    }
+    const showScaleWarning = nonLinearMode !== null && !this.scaleWarningDismissed;
+
+    const timeRange = this.getVisibleTimeRangeSec();
+    const priceRange = this.getVisiblePriceRange(pane.height);
+    const offscreen = computeTvOffscreenDrawings(room.drawings, {
+      fromSec: timeRange.from,
+      toSec: timeRange.to,
+      minPrice: priceRange?.minPrice ?? null,
+      maxPrice: priceRange?.maxPrice ?? null,
+    });
+
+    const sig = [
+      Math.round(pane.width),
+      Math.round(pane.height),
+      showScaleWarning ? nonLinearMode : "",
+      offscreen.leftCount,
+      offscreen.rightCount,
+      offscreen.nearestLeftTimeSec ? Math.round(offscreen.nearestLeftTimeSec) : "",
+      offscreen.nearestRightTimeSec ? Math.round(offscreen.nearestRightTimeSec) : "",
+      offscreen.abovePrice !== null ? formatPrice(offscreen.abovePrice) : "",
+      offscreen.belowPrice !== null ? formatPrice(offscreen.belowPrice) : "",
+    ].join("|");
+
+    if (sig === this.lastHudSignature) return;
+    this.lastHudSignature = sig;
+    hud.replaceChildren();
+
+    const makePill = (opts: {
+      text: string;
+      accent: string;
+      positionCss: Partial<CSSStyleDeclaration>;
+      title?: string;
+      onClick?: () => void;
+    }): HTMLButtonElement => {
+      const btn = doc.createElement("button");
+      btn.type = "button";
+      btn.textContent = opts.text;
+      if (opts.title) btn.title = opts.title;
+      btn.style.position = "absolute";
+      btn.style.pointerEvents = "auto";
+      btn.style.cursor = opts.onClick ? "pointer" : "default";
+      btn.style.display = "inline-flex";
+      btn.style.alignItems = "center";
+      btn.style.gap = "5px";
+      btn.style.padding = "3px 9px";
+      btn.style.borderRadius = "999px";
+      btn.style.border = `1px solid ${opts.accent}`;
+      btn.style.background = "rgba(15, 15, 15, 0.92)";
+      btn.style.color = opts.accent;
+      btn.style.fontSize = "11px";
+      btn.style.fontWeight = "600";
+      btn.style.lineHeight = "16px";
+      btn.style.boxShadow = "0 2px 8px rgba(0, 0, 0, 0.35)";
+      btn.style.backdropFilter = "blur(8px)";
+      btn.style.whiteSpace = "nowrap";
+      Object.assign(btn.style, opts.positionCss);
+      if (opts.onClick) {
+        btn.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          opts.onClick?.();
+        });
+      }
+      return btn;
+    };
+
+    // 1. Non-linear price scale warning (Log / % / Indexed mode diverges from Mobile Linear Y-axis)
+    if (showScaleWarning && nonLinearMode) {
+      const modeLabel =
+        nonLinearMode === "log"
+          ? "Log scale"
+          : nonLinearMode === "percentage"
+            ? "% scale"
+            : "Indexed scale";
+      const wrap = doc.createElement("div");
+      wrap.style.position = "absolute";
+      wrap.style.top = "8px";
+      wrap.style.left = "50%";
+      wrap.style.transform = "translateX(-50%)";
+      wrap.style.pointerEvents = "auto";
+      wrap.style.display = "inline-flex";
+      wrap.style.alignItems = "center";
+      wrap.style.gap = "6px";
+      wrap.style.padding = "3px 8px 3px 10px";
+      wrap.style.borderRadius = "999px";
+      wrap.style.border = "1px solid rgba(255, 184, 77, 0.65)";
+      wrap.style.background = "rgba(18, 16, 12, 0.94)";
+      wrap.style.color = "#FFB84D";
+      wrap.style.fontSize = "11px";
+      wrap.style.fontWeight = "600";
+      wrap.style.lineHeight = "16px";
+      wrap.style.boxShadow = "0 2px 10px rgba(0, 0, 0, 0.4)";
+      wrap.style.whiteSpace = "nowrap";
+
+      const msg = doc.createElement("span");
+      msg.textContent = `${modeLabel} · mobile uses Linear`;
+      wrap.appendChild(msg);
+
+      const hasSetMode = Boolean(this.getInternalModel()?.mainSeries?.()?.priceScale?.()?.setMode);
+      if (hasSetMode) {
+        const switchBtn = doc.createElement("button");
+        switchBtn.type = "button";
+        switchBtn.textContent = "Linear";
+        switchBtn.style.border = "none";
+        switchBtn.style.borderRadius = "999px";
+        switchBtn.style.background = "#FFB84D";
+        switchBtn.style.color = "#0A0A0A";
+        switchBtn.style.fontSize = "10px";
+        switchBtn.style.fontWeight = "700";
+        switchBtn.style.padding = "1px 7px";
+        switchBtn.style.cursor = "pointer";
+        switchBtn.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          this.switchToLinearPriceScale();
+        });
+        wrap.appendChild(switchBtn);
+      }
+
+      const dismissBtn = doc.createElement("button");
+      dismissBtn.type = "button";
+      dismissBtn.textContent = "×";
+      dismissBtn.title = "Dismiss warning";
+      dismissBtn.style.border = "none";
+      dismissBtn.style.background = "transparent";
+      dismissBtn.style.color = "rgba(255, 184, 77, 0.85)";
+      dismissBtn.style.fontSize = "13px";
+      dismissBtn.style.lineHeight = "14px";
+      dismissBtn.style.padding = "0 2px";
+      dismissBtn.style.cursor = "pointer";
+      dismissBtn.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.scaleWarningDismissed = true;
+        this.renderChartHud();
+      });
+      wrap.appendChild(dismissBtn);
+      hud.appendChild(wrap);
+    }
+
+    // 2. Vertical off-screen drawing price pills (top-right / bottom-right)
+    if (offscreen.abovePrice !== null) {
+      const targetTime = offscreen.aboveTimeSec;
+      hud.appendChild(
+        makePill({
+          text: `↑ ${formatPrice(offscreen.abovePrice)}`,
+          accent: "#64D9E7",
+          title: "Room drawing above visible price range",
+          positionCss: { top: "10px", right: "12px" },
+          onClick: targetTime !== null ? () => this.jumpToTimeSec(targetTime) : undefined,
+        }),
+      );
+    }
+
+    if (offscreen.belowPrice !== null) {
+      const targetTime = offscreen.belowTimeSec;
+      hud.appendChild(
+        makePill({
+          text: `↓ ${formatPrice(offscreen.belowPrice)}`,
+          accent: "#64D9E7",
+          title: "Room drawing below visible price range",
+          positionCss: {
+            bottom: offscreen.rightCount > 0 ? "42px" : "10px",
+            right: "12px",
+          },
+          onClick: targetTime !== null ? () => this.jumpToTimeSec(targetTime) : undefined,
+        }),
+      );
+    }
+
+    // 3. Horizontal off-screen drawing jump pills (bottom-left / bottom-right)
+    if (offscreen.leftCount > 0 && offscreen.nearestLeftTimeSec !== null) {
+      const targetTime = offscreen.nearestLeftTimeSec;
+      hud.appendChild(
+        makePill({
+          text: `← ${offscreen.leftCount}`,
+          accent: "#C4F564",
+          title: `Jump to ${offscreen.leftCount} room drawing${offscreen.leftCount === 1 ? "" : "s"} to the left`,
+          positionCss: { bottom: "10px", left: "12px" },
+          onClick: () => this.jumpToTimeSec(targetTime),
+        }),
+      );
+    }
+
+    if (offscreen.rightCount > 0 && offscreen.nearestRightTimeSec !== null) {
+      const targetTime = offscreen.nearestRightTimeSec;
+      hud.appendChild(
+        makePill({
+          text: `${offscreen.rightCount} →`,
+          accent: "#C4F564",
+          title: `Jump to ${offscreen.rightCount} room drawing${offscreen.rightCount === 1 ? "" : "s"} to the right`,
+          positionCss: { bottom: "10px", right: "12px" },
+          onClick: () => this.jumpToTimeSec(targetTime),
+        }),
+      );
+    }
+  }
+
   private clearPointerCanvas(): void {
     const canvas = this.pointerCanvas;
     if (!canvas) return;
@@ -1337,12 +1760,28 @@ export class PhoenixTradingViewBridge {
     if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
   }
 
+  private getActivePeerEditingLocks(): Array<{ drawing: SyncedChartDrawing; peerId: string }> {
+    const room = this.state.room;
+    if (!room || !this.isMarketMatchingRoom()) return [];
+    const out: Array<{ drawing: SyncedChartDrawing; peerId: string }> = [];
+    for (const [drawingId, peerId] of Object.entries(room.editingLocks)) {
+      if (!peerId || peerId === room.participantId) continue;
+      const drawing = room.drawings.find((d) => d.id === drawingId);
+      if (drawing) out.push({ drawing, peerId });
+    }
+    return out;
+  }
+
+  private hasActiveCanvasOverlays(): boolean {
+    return this.getActiveRemotePointers().length > 0 || this.getActivePeerEditingLocks().length > 0;
+  }
+
   private ensurePointerAnimationLoop(): void {
-    const hasPointers = this.getActiveRemotePointers().length > 0;
-    if (hasPointers && this.attached && this.pointerRafId === null) {
+    const hasOverlays = this.hasActiveCanvasOverlays();
+    if (hasOverlays && this.attached && this.pointerRafId === null) {
       const tick = () => {
         this.renderRemotePointers();
-        if (this.getActiveRemotePointers().length > 0 && this.attached) {
+        if (this.hasActiveCanvasOverlays() && this.attached) {
           this.pointerRafId = window.requestAnimationFrame(tick);
         } else {
           this.clearPointerCanvas();
@@ -1350,7 +1789,7 @@ export class PhoenixTradingViewBridge {
         }
       };
       this.pointerRafId = window.requestAnimationFrame(tick);
-    } else if (!hasPointers) {
+    } else if (!hasOverlays) {
       this.stopPointerAnimationLoop();
       this.clearPointerCanvas();
     }
@@ -1547,6 +1986,62 @@ export class PhoenixTradingViewBridge {
         ctx.fillText(label, px + 7, py + 14);
       }
       ctx.restore();
+    }
+
+    // Peer active-drag editing_lock badges
+    const peerLocks = this.getActivePeerEditingLocks();
+    if (peerLocks.length > 0) {
+      const visRange = this.getVisibleTimeRangeSec();
+      const fallbackAnchorSec = visRange.from + (visRange.to - visRange.from) * 0.78;
+      ctx.font = "600 11px -apple-system, BlinkMacSystemFont, Inter, sans-serif";
+      const pulse = 0.65 + 0.35 * Math.sin(now / 180);
+
+      for (const { drawing, peerId } of peerLocks) {
+        const anchor = getDrawingBadgeAnchor(drawing, fallbackAnchorSec);
+        const local = this.projectToPaneLocal(anchor.timeSec, anchor.price);
+        if (!local) continue;
+        if (
+          local.x < -40 ||
+          local.x > pane.width + 40 ||
+          local.y < -24 ||
+          local.y > pane.height + 24
+        ) {
+          continue;
+        }
+        const x = pane.left + local.x;
+        const y = pane.top + local.y;
+        const peer = room.participants.find((p) => p.id === peerId);
+        const label = `Editing · ${roomParticipantDisplayLabel(peer, peerId)}`;
+        const tw = ctx.measureText(label).width;
+        const pillW = tw + 24;
+        const pillH = 22;
+        const px = Math.max(
+          pane.left + 8,
+          Math.min(pane.left + pane.width - pillW - 8, x - pillW / 2),
+        );
+        const py = Math.max(
+          pane.top + 8,
+          Math.min(pane.top + pane.height - pillH - 8, y - pillH - 8),
+        );
+
+        ctx.save();
+        ctx.fillStyle = "rgba(15, 15, 15, 0.94)";
+        ctx.strokeStyle = "#64D9E7";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(px, py, pillW, pillH, 999);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(px + 10, py + pillH / 2, 3.2, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(100, 217, 231, ${pulse.toFixed(2)})`;
+        ctx.fill();
+
+        ctx.fillStyle = "#64D9E7";
+        ctx.fillText(label, px + 18, py + 15);
+        ctx.restore();
+      }
     }
     ctx.restore();
   }

@@ -103,4 +103,46 @@ describe("roomReducer", () => {
     expect(state.reactions).toHaveLength(1);
     expect(state.reactions[0].kind).toBe("fire");
   });
+
+  it("tracks editing locks and prunes them on release, drawing removal, and participant departure", () => {
+    let state = createInitialRoomState(baseJoin);
+    state = applyRoomSocketEvent(state, {
+      type: "presence",
+      participants: [
+        { id: "alice:1", avatarSeed: 1, venue: "phoenix", role: "owner" },
+        { id: "bob:2", avatarSeed: 2, venue: "hyperliquid", role: "editor" },
+      ],
+    });
+    state = applyRoomSocketEvent(state, {
+      type: "editing_lock",
+      participantId: "bob:2",
+      drawingId: "setup-1",
+    });
+    expect(state.editingLocks["setup-1"]).toBe("bob:2");
+
+    // Moving to another drawing transfers the lock cleanly
+    state = applyRoomSocketEvent(state, {
+      type: "editing_lock",
+      participantId: "bob:2",
+      drawingId: "setup-2",
+    });
+    expect(state.editingLocks["setup-1"]).toBeUndefined();
+    expect(state.editingLocks["setup-2"]).toBe("bob:2");
+
+    // Deleting a locked drawing clears its lock
+    state = applyRoomSocketEvent(state, { type: "drawing_removed", drawingId: "setup-2" });
+    expect(state.editingLocks["setup-2"]).toBeUndefined();
+
+    // Departing participant's stale lock is pruned on presence update
+    state = applyRoomSocketEvent(state, {
+      type: "editing_lock",
+      participantId: "bob:2",
+      drawingId: "setup-3",
+    });
+    state = applyRoomSocketEvent(state, {
+      type: "presence",
+      participants: [{ id: "alice:1", avatarSeed: 1, venue: "phoenix", role: "owner" }],
+    });
+    expect(state.editingLocks["setup-3"]).toBeUndefined();
+  });
 });

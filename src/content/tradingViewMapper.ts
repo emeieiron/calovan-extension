@@ -172,9 +172,201 @@ export function shouldSyncVisibleRange(
   return Math.abs(targetSpan - currentSpan) >= Math.max(barSec * 3, targetSpan * 0.14);
 }
 
+export function snapTimeMsToCandleOpen(timeMs: number, intervalMs: number): number {
+  if (!Number.isFinite(timeMs) || timeMs <= 0) return 0;
+  // Preserve calendar week/month boundaries (> 1 day); snap 1m..1D cleanly onto exact UTC bar opens.
+  if (!Number.isFinite(intervalMs) || intervalMs <= 0 || intervalMs > 86_400_000) {
+    return Math.round(timeMs);
+  }
+  return Math.max(0, Math.round(timeMs / intervalMs) * intervalMs);
+}
+
+export function snapTimeSecToBarOpen(timeSec: number, barSec: number): number {
+  if (!Number.isFinite(timeSec) || timeSec <= 0) return 0;
+  if (!Number.isFinite(barSec) || barSec <= 0 || barSec > 86_400) {
+    return Math.round(timeSec);
+  }
+  return Math.max(0, Math.round(timeSec / barSec) * barSec);
+}
+
+/**
+ * Dynamic fallback tick size scaled by price magnitude so sub-cent assets (e.g. BONK/PEPE)
+ * keep >= 5 significant digits when TradingView's symbolExt() isn't ready yet.
+ */
+export function inferFallbackTickSize(referencePrice: number): number {
+  if (!Number.isFinite(referencePrice) || referencePrice <= 0) return 0.01;
+  if (referencePrice >= 1_000) return 0.1;
+  const exp = Math.floor(Math.log10(referencePrice)) - 4;
+  return Math.min(0.1, Math.max(1e-10, Math.pow(10, exp)));
+}
+
+/**
+ * Scales the minimum visual span of a TradingView position_setup box to the active chart
+ * timeframe so setups never collapse into an unselectable 1-pixel sliver on 1H/4H/1D charts.
+ */
+export function minPositionSetupSpanSec(barSec?: number): number {
+  if (barSec && Number.isFinite(barSec) && barSec > 0) {
+    return Math.max(60, Math.round(barSec * 3));
+  }
+  return 60;
+}
+
+export interface TvOffscreenDrawingsSummary {
+  leftCount: number;
+  rightCount: number;
+  nearestLeftTimeSec: number | null;
+  nearestRightTimeSec: number | null;
+  abovePrice: number | null;
+  belowPrice: number | null;
+  aboveTimeSec: number | null;
+  belowTimeSec: number | null;
+}
+
+/**
+ * Mirrors Calovan Mobile's computeOffscreenDrawings + computeOffscreenVerticalPrices so desktop
+ * Phoenix traders immediately see indicators for drawings outside their current pan/zoom window.
+ */
+export function computeTvOffscreenDrawings(
+  drawings: SyncedChartDrawing[],
+  bounds: {
+    fromSec: number;
+    toSec: number;
+    minPrice?: number | null;
+    maxPrice?: number | null;
+  },
+): TvOffscreenDrawingsSummary {
+  let leftCount = 0;
+  let rightCount = 0;
+  let bestLeftEdgeSec = -Infinity;
+  let nearestLeftTimeSec: number | null = null;
+  let bestRightEdgeSec = Infinity;
+  let nearestRightTimeSec: number | null = null;
+
+  let abovePrice: number | null = null;
+  let belowPrice: number | null = null;
+  let aboveTimeSec: number | null = null;
+  let belowTimeSec: number | null = null;
+
+  const hasValidTime =
+    Number.isFinite(bounds.fromSec) &&
+    Number.isFinite(bounds.toSec) &&
+    bounds.toSec > bounds.fromSec;
+  const hasValidPrice =
+    typeof bounds.minPrice === "number" &&
+    typeof bounds.maxPrice === "number" &&
+    Number.isFinite(bounds.minPrice) &&
+    Number.isFinite(bounds.maxPrice) &&
+    bounds.maxPrice > bounds.minPrice;
+
+  const considerVertical = (price: number, timeSec: number | null) => {
+    if (!hasValidPrice || !Number.isFinite(price) || price <= 0) return;
+    if (price > bounds.maxPrice! && (abovePrice === null || price < abovePrice)) {
+      abovePrice = price;
+      aboveTimeSec = timeSec;
+    } else if (price < bounds.minPrice! && (belowPrice === null || price > belowPrice)) {
+      belowPrice = price;
+      belowTimeSec = timeSec;
+    }
+  };
+
+  for (const d of drawings) {
+    if (d.type === "horizontal_level") {
+      considerVertical(d.price, null);
+      continue;
+    }
+
+    const minSec = Math.min(d.startTimeMs, d.endTimeMs) / 1000;
+    const maxSec = Math.max(d.startTimeMs, d.endTimeMs) / 1000;
+    const midSec = (minSec + maxSec) / 2;
+
+    if (hasValidTime) {
+      if (maxSec < bounds.fromSec) {
+        leftCount++;
+        if (maxSec > bestLeftEdgeSec) {
+          bestLeftEdgeSec = maxSec;
+          nearestLeftTimeSec = midSec;
+        }
+        continue;
+      }
+      if (minSec > bounds.toSec) {
+        rightCount++;
+        if (minSec < bestRightEdgeSec) {
+          bestRightEdgeSec = minSec;
+          nearestRightTimeSec = midSec;
+        }
+        continue;
+      }
+    }
+
+    // Horizontally within the visible window: check if off-screen vertically
+    if (d.type === "position_setup") {
+      considerVertical(d.entryPrice, midSec);
+    } else {
+      const hi = Math.max(d.startPrice, d.endPrice);
+      const lo = Math.min(d.startPrice, d.endPrice);
+      if (hasValidPrice && lo > bounds.maxPrice!) {
+        considerVertical(lo, midSec);
+      } else if (hasValidPrice && hi < bounds.minPrice!) {
+        considerVertical(hi, midSec);
+      }
+    }
+  }
+
+  return {
+    leftCount,
+    rightCount,
+    nearestLeftTimeSec,
+    nearestRightTimeSec,
+    abovePrice,
+    belowPrice,
+    aboveTimeSec,
+    belowTimeSec,
+  };
+}
+
+export function computeJumpRangeForTime(
+  currentRange: TvVisibleRange,
+  targetTimeSec: number,
+  barSec: number,
+): TvVisibleRange {
+  const safeBarSec = Number.isFinite(barSec) && barSec > 0 ? barSec : 300;
+  const currentSpan =
+    Number.isFinite(currentRange.from) &&
+    Number.isFinite(currentRange.to) &&
+    currentRange.to > currentRange.from
+      ? currentRange.to - currentRange.from
+      : safeBarSec * 60;
+  const span = Math.max(safeBarSec * 12, currentSpan);
+  const half = span * 0.5;
+  return {
+    from: Math.round(targetTimeSec - half),
+    to: Math.round(targetTimeSec + half),
+  };
+}
+
+export function getDrawingBadgeAnchor(
+  drawing: SyncedChartDrawing,
+  fallbackAnchorTimeSec: number,
+): { timeSec: number; price: number } {
+  if (drawing.type === "horizontal_level") {
+    return { timeSec: fallbackAnchorTimeSec, price: drawing.price };
+  }
+  const midTimeSec = (drawing.startTimeMs + drawing.endTimeMs) / 2000;
+  if (drawing.type === "position_setup") {
+    return {
+      timeSec: midTimeSec,
+      price: Math.max(drawing.entryPrice, drawing.targetPrice, drawing.stopPrice),
+    };
+  }
+  return {
+    timeSec: midTimeSec,
+    price: Math.max(drawing.startPrice, drawing.endPrice),
+  };
+}
+
 function roundSig(n: number): string {
-  if (!Number.isFinite(n)) return "0";
-  return Math.abs(n) >= 100 ? n.toFixed(3) : n.toFixed(5);
+  if (!Number.isFinite(n) || n === 0) return "0";
+  return Number(n.toPrecision(6)).toString();
 }
 
 /** Canonical geometry signature used to prevent redundant TV updates & echo loops. */
@@ -199,9 +391,23 @@ export function calovanDrawingToTvSpec(
     anchorTimeSec: number;
     canEdit: boolean;
     authorLabel?: string;
+    barSec?: number;
   },
 ): TvShapeSpec {
-  const tickSize = opts.tickSize > 0 && Number.isFinite(opts.tickSize) ? opts.tickSize : 0.01;
+  const refPrice =
+    drawing.type === "horizontal_level"
+      ? drawing.price
+      : drawing.type === "position_setup"
+        ? drawing.entryPrice
+        : drawing.startPrice;
+  const tickSize =
+    opts.tickSize > 0 && Number.isFinite(opts.tickSize)
+      ? opts.tickSize
+      : inferFallbackTickSize(refPrice);
+  const snapSec = (ms: number) => {
+    const rawSec = Math.round(ms / 1000);
+    return opts.barSec ? snapTimeSecToBarOpen(rawSec, opts.barSec) : rawSec;
+  };
   const baseFlags = {
     lock: !opts.canEdit,
     disableSelection: !opts.canEdit,
@@ -232,8 +438,8 @@ export function calovanDrawingToTvSpec(
         ...baseFlags,
         shape: "trend_line",
         points: [
-          { time: Math.round(drawing.startTimeMs / 1000), price: drawing.startPrice },
-          { time: Math.round(drawing.endTimeMs / 1000), price: drawing.endPrice },
+          { time: snapSec(drawing.startTimeMs), price: drawing.startPrice },
+          { time: snapSec(drawing.endTimeMs), price: drawing.endPrice },
         ],
         overrides: {
           linecolor: "#64D9E7",
@@ -247,8 +453,8 @@ export function calovanDrawingToTvSpec(
         shape: "rectangle",
         filled: true,
         points: [
-          { time: Math.round(drawing.startTimeMs / 1000), price: drawing.startPrice },
-          { time: Math.round(drawing.endTimeMs / 1000), price: drawing.endPrice },
+          { time: snapSec(drawing.startTimeMs), price: drawing.startPrice },
+          { time: snapSec(drawing.endTimeMs), price: drawing.endPrice },
         ],
         overrides: {
           color: "#64D9E7",
@@ -264,8 +470,8 @@ export function calovanDrawingToTvSpec(
         ...baseFlags,
         shape: "fib_retracement",
         points: [
-          { time: Math.round(drawing.startTimeMs / 1000), price: drawing.startPrice },
-          { time: Math.round(drawing.endTimeMs / 1000), price: drawing.endPrice },
+          { time: snapSec(drawing.startTimeMs), price: drawing.startPrice },
+          { time: snapSec(drawing.endTimeMs), price: drawing.endPrice },
         ],
         overrides: {
           "trendline.color": "#64D9E7",
@@ -278,8 +484,8 @@ export function calovanDrawingToTvSpec(
         shape: "price_range",
         filled: true,
         points: [
-          { time: Math.round(drawing.startTimeMs / 1000), price: drawing.startPrice },
-          { time: Math.round(drawing.endTimeMs / 1000), price: drawing.endPrice },
+          { time: snapSec(drawing.startTimeMs), price: drawing.startPrice },
+          { time: snapSec(drawing.endTimeMs), price: drawing.endPrice },
         ],
         overrides: {
           linecolor: "#C4F564",
@@ -290,8 +496,9 @@ export function calovanDrawingToTvSpec(
 
     case "position_setup": {
       const isLong = drawing.targetPrice >= drawing.entryPrice;
-      const startSec = Math.round(drawing.startTimeMs / 1000);
-      const endSec = Math.max(startSec + 60, Math.round(drawing.endTimeMs / 1000));
+      const startSec = snapSec(drawing.startTimeMs);
+      const minSpan = minPositionSetupSpanSec(opts.barSec);
+      const endSec = Math.max(startSec + minSpan, snapSec(drawing.endTimeMs));
       const profitLevel = Math.max(
         1,
         Math.round(Math.abs(drawing.targetPrice - drawing.entryPrice) / tickSize),
@@ -392,6 +599,7 @@ export function tvShapeToCalovanDrawing(
     revision: number;
     tickSize: number;
     defaultSpanSec: number;
+    barSec?: number;
     nowMs?: number;
     riskRewardPrices?: TvRiskRewardPrices;
   },
@@ -402,6 +610,8 @@ export function tvShapeToCalovanDrawing(
   const p0 = points[0];
   if (!p0 || !Number.isFinite(p0.price)) return null;
   const nowMs = meta.nowMs ?? Date.now();
+  const snapSec = (rawSec: number) =>
+    meta.barSec ? snapTimeSecToBarOpen(rawSec, meta.barSec) : Math.round(rawSec);
   const base = {
     id: meta.id,
     authorId: meta.authorId,
@@ -419,19 +629,26 @@ export function tvShapeToCalovanDrawing(
 
   if (kind === "long_position" || kind === "short_position") {
     const isLong = kind === "long_position";
-    const tickSize = meta.tickSize > 0 && Number.isFinite(meta.tickSize) ? meta.tickSize : 0.01;
-    const startSec = Number.isFinite(p0.time) && p0.time > 0 ? p0.time : Math.floor(nowMs / 1000);
-    const p1 = points[1];
-    const endSec =
-      p1 && Number.isFinite(p1.time) && p1.time > startSec
-        ? p1.time
-        : startSec + Math.max(60, meta.defaultSpanSec);
-
     const rr = meta.riskRewardPrices;
     const entryPrice =
       rr?.entryPrice !== undefined && Number.isFinite(rr.entryPrice) && rr.entryPrice > 0
         ? rr.entryPrice
         : p0.price;
+    const tickSize =
+      meta.tickSize > 0 && Number.isFinite(meta.tickSize)
+        ? meta.tickSize
+        : inferFallbackTickSize(entryPrice);
+
+    const rawStartSec = Number.isFinite(p0.time) && p0.time > 0 ? p0.time : Math.floor(nowMs / 1000);
+    const startSec = snapSec(rawStartSec);
+    const minSpan = minPositionSetupSpanSec(meta.barSec);
+    const p1 = points[1];
+    const snappedP1Sec = p1 && Number.isFinite(p1.time) ? snapSec(p1.time) : 0;
+    const fallbackSpan = Math.max(minSpan, meta.defaultSpanSec);
+    const endSec =
+      snappedP1Sec > startSec
+        ? Math.max(startSec + minSpan, snappedP1Sec)
+        : startSec + (meta.barSec ? snapTimeSecToBarOpen(fallbackSpan, meta.barSec) || minSpan : fallbackSpan);
 
     const profitTicks = Number(properties?.profitLevel);
     const stopTicks = Number(properties?.stopLevel);
@@ -477,9 +694,9 @@ export function tvShapeToCalovanDrawing(
   return {
     ...base,
     type: kind,
-    startTimeMs: Math.round(p0.time * 1000),
+    startTimeMs: Math.round(snapSec(p0.time) * 1000),
     startPrice: p0.price,
-    endTimeMs: Math.round(p1.time * 1000),
+    endTimeMs: Math.round(snapSec(p1.time) * 1000),
     endPrice: p1.price,
   };
 }

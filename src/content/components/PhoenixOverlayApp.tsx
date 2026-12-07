@@ -254,7 +254,7 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
             connected?: boolean;
             chartSymbol?: string | null;
             drawing?: SyncedChartDrawing;
-            drawingId?: string;
+            drawingId?: string | null;
             timeframe?: ChartTimeframe;
             viewport?: RoomViewport;
             timeMs?: number | null;
@@ -330,6 +330,20 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
           });
           break;
         }
+        case "TV_EDITING_LOCK": {
+          void sendMessage({
+            type: "SEND_ROOM_COMMAND",
+            command: {
+              type: "editing_lock",
+              drawingId: data.drawingId ?? null,
+            },
+          });
+          break;
+        }
+        case "TV_STOP_FOLLOWING": {
+          void sendMessage({ type: "SET_FOLLOW_PRESENTER", following: false });
+          break;
+        }
       }
     };
 
@@ -368,6 +382,7 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
             participants: room.participants,
             drawings: room.drawings,
             positions: room.positions,
+            editingLocks: room.editingLocks,
             laserPointers: room.laserPointers,
           }
         : null,

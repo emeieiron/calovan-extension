@@ -138,8 +138,14 @@ export function applyRoomSocketEvent(
       };
     }
 
-    case "presence":
-      return { ...state, participants: event.participants };
+    case "presence": {
+      const activeIds = new Set(event.participants.map((p) => p.id));
+      const nextLocks: Record<string, string> = {};
+      for (const [dId, pId] of Object.entries(state.editingLocks)) {
+        if (activeIds.has(pId)) nextLocks[dId] = pId;
+      }
+      return { ...state, participants: event.participants, editingLocks: nextLocks };
+    }
 
     case "drawing_upserted": {
       if (event.drawing.id === options.localDraggingDrawingId) return state;
@@ -151,9 +157,12 @@ export function applyRoomSocketEvent(
 
     case "drawing_removed": {
       if (event.drawingId === options.localDraggingDrawingId) return state;
+      const nextLocks = { ...state.editingLocks };
+      delete nextLocks[event.drawingId];
       return {
         ...state,
         drawings: state.drawings.filter((d) => d.id !== event.drawingId),
+        editingLocks: nextLocks,
       };
     }
 
@@ -161,6 +170,7 @@ export function applyRoomSocketEvent(
       return {
         ...state,
         drawings: [],
+        editingLocks: {},
         notice: "Host cleared all drawings.",
       };
 
