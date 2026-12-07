@@ -1,7 +1,8 @@
+import { SOLANA_USDC_MINT } from "../../shared/endpoints";
 import { normalizeBaseSymbol } from "../../shared/roomReducer";
 
 export const JUPITER_PREDICTION_API_BASE = "https://api.jup.ag/prediction/v1";
-export const SOLANA_USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+export { SOLANA_USDC_MINT };
 export const JUPITER_MIN_DEPOSIT_USD = 5;
 const QUOTE_DUMMY_PUBKEY = "11111111111111111111111111111111";
 
@@ -493,9 +494,6 @@ export async function buildJupiterOrder(params: {
     externalOrderId: payload.externalOrderId ?? null,
   };
 }
-
-/** Backward-compatible alias for 5-minute Up/Down orders (each side has its own marketId with isYes=true). */
-export const buildJupiter5mOrder = buildJupiterOrder;
 
 export async function executeJupiterSignedOrder(params: {
   signedTransactionBase64: string;

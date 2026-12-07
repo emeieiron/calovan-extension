@@ -10,7 +10,7 @@ const distDir = path.join(root, "dist");
 fs.rmSync(distDir, { recursive: true, force: true });
 fs.mkdirSync(distDir, { recursive: true });
 
-// 1. Build HTML extension pages (popup, sidepanel, offscreen, mic-permission) via Vite
+// 1. Build HTML extension pages (popup, sidepanel, offscreen, mic-permission, pip, passkey-auth) via Vite
 await viteBuild({
   root,
   configFile: false,

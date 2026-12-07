@@ -179,3 +179,40 @@ export function resolvePredictAvailableBalance(params: {
   }
   return null;
 }
+
+/**
+ * Resolves the total spendable USDC balance to display in the header Wallet pill.
+ * Returns `null` when no wallet is connected or balances have not hydrated yet.
+ */
+export function resolveHeaderWalletUsdBalance(params: {
+  walletAddress: string;
+  phoenixOwnerWallet: string | null;
+  mainWalletUsdcBalance: number | null;
+  pipWalletConfigured: boolean;
+  pipWalletPublicKey: string | null;
+  pipWalletUsdcBalance: number | null;
+}): number | null {
+  const cleanMain = params.walletAddress.trim();
+  const hasMainBalance =
+    Boolean(cleanMain) &&
+    params.phoenixOwnerWallet === cleanMain &&
+    params.mainWalletUsdcBalance !== null &&
+    Number.isFinite(params.mainWalletUsdcBalance);
+  const hasDistinctPip =
+    params.pipWalletConfigured &&
+    Boolean(params.pipWalletPublicKey) &&
+    params.pipWalletPublicKey !== cleanMain &&
+    params.pipWalletUsdcBalance !== null &&
+    Number.isFinite(params.pipWalletUsdcBalance);
+
+  if (hasMainBalance && hasDistinctPip) {
+    return Number((params.mainWalletUsdcBalance! + params.pipWalletUsdcBalance!).toFixed(2));
+  }
+  if (hasMainBalance) {
+    return Number(params.mainWalletUsdcBalance!.toFixed(2));
+  }
+  if (params.pipWalletConfigured && params.pipWalletUsdcBalance !== null && Number.isFinite(params.pipWalletUsdcBalance)) {
+    return Number(params.pipWalletUsdcBalance.toFixed(2));
+  }
+  return null;
+}

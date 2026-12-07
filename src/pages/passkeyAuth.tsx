@@ -52,7 +52,7 @@ function copyForAction(action: PasskeyAuthAction): {
       return {
         title: "Protect imported key with Passkey",
         subtitle:
-          "Verify with your device Passkey to encrypt and unlock your imported Solana session key locally.",
+          "Verify with your device Passkey to protect and unlock your imported Solana session key locally (uses hardware PRF key derivation where supported).",
         button: "Import with Passkey",
         doneTitle: "Key imported & unlocked",
         doneSubtitle: "Protected with your Passkey and ready for 1-Click trading.",

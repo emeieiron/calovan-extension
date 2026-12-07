@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Calovan Live",
   "version": "0.1.0",
-  "description": "Collaborate live on phoenix.trade with synced markets, chart annotations, verified positions, trade callouts, and voice rooms.",
+  "description": "Trade Phoenix Perps & Jupiter Predictions with Passkey 1-Click execution, Always-On-Top PiP, and live collaborative voice rooms.",
   "icons": {
     "16": "icons/icon-16.png",
     "32": "icons/icon-32.png",
@@ -42,8 +42,7 @@
     "https://jupiter.mcxross.xyz/*",
     "https://perp-api.phoenix.trade/*",
     "https://api.jup.ag/*",
-    "https://solana-rpc.publicnode.com/*",
-    "https://api.mainnet-beta.solana.com/*"
+    "https://solana-rpc.publicnode.com/*"
   ],
   "content_scripts": [
     {

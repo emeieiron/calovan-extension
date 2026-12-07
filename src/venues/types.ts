@@ -14,6 +14,5 @@ export interface SiteVenueAdapter {
   matchesUrl(url: string): boolean;
   parseMarketFromUrl(url: string): SiteMarketContext | null;
   buildMarketUrl(marketSymbol: string, roomCode?: string): string;
-  findChartAnchorElement(): HTMLElement | null;
   prefillOrderForm(request: OrderPrefillRequest): Promise<OrderPrefillResult>;
 }

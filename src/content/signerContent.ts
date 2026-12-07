@@ -33,6 +33,7 @@ interface DiscoveredWalletInfo {
 
   let pendingReq: PendingCompanionSignRequest | null = null;
   let wallets: DiscoveredWalletInfo[] = [];
+  let activeBridgeReqId: string | null = null;
   let completed = false;
   let inFlight = false;
   let autoTriggered = false;
@@ -72,7 +73,7 @@ interface DiscoveredWalletInfo {
   const renderWalletOptions = () => {
     if (!walletSelect) return;
     const prevValue = walletSelect.value;
-    walletSelect.innerHTML = "";
+    walletSelect.replaceChildren();
     if (wallets.length === 0) {
       const opt = document.createElement("option");
       opt.value = "";
@@ -108,7 +109,9 @@ interface DiscoveredWalletInfo {
     if (approveBtn) approveBtn.disabled = true;
 
     const chosenWallet = walletSelect?.value || wallets[0]?.name;
-    const bridgeReqId = `sb-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+    const bridgeReqId = `sb-${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
+    activeBridgeReqId = bridgeReqId;
+    const targetOrigin = window.location.origin;
 
     if (pendingReq.mode === "connect_only") {
       setStatus(`Waiting for ${chosenWallet} connection approval…`);
@@ -119,13 +122,14 @@ interface DiscoveredWalletInfo {
           requestId: bridgeReqId,
           walletName: chosenWallet,
         },
-        "*",
+        targetOrigin,
       );
       return;
     }
 
     if (!pendingReq.transactionBase64) {
       inFlight = false;
+      activeBridgeReqId = null;
       setError("Transaction payload is missing.");
       return;
     }
@@ -140,16 +144,17 @@ interface DiscoveredWalletInfo {
         sendDirectly: Boolean(pendingReq.sendDirectly),
         walletName: chosenWallet,
       },
-      "*",
+      targetOrigin,
     );
   };
 
   window.addEventListener("message", (event) => {
-    if (event.source !== window) return;
+    if (event.source !== window || event.origin !== window.location.origin) return;
     const data = event.data as
       | {
           source?: string;
           type?: string;
+          requestId?: string;
           wallets?: DiscoveredWalletInfo[];
           walletAddress?: string;
           walletName?: string;
@@ -175,6 +180,8 @@ interface DiscoveredWalletInfo {
     }
 
     if (data.type === "CONNECT_RESULT" || data.type === "SIGN_RESULT") {
+      if (!activeBridgeReqId || data.requestId !== activeBridgeReqId) return;
+      activeBridgeReqId = null;
       inFlight = false;
       if (data.error) {
         setStatus("Wallet prompt was declined or failed.");
@@ -252,7 +259,10 @@ interface DiscoveredWalletInfo {
       }
 
       // Ask MAIN-world bridge for discovered wallets
-      window.postMessage({ source: CONTENT_SOURCE, type: "LIST_WALLETS" }, "*");
+      window.postMessage(
+        { source: CONTENT_SOURCE, type: "LIST_WALLETS" },
+        window.location.origin,
+      );
 
       if (wallets.length > 0 && !autoTriggered) {
         autoTriggered = true;

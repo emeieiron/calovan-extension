@@ -173,34 +173,6 @@ export const phoenixSiteAdapter: SiteVenueAdapter = {
     return roomCode ? `${base}?calovanRoom=${encodeURIComponent(roomCode)}` : base;
   },
 
-  findChartAnchorElement(): HTMLElement | null {
-    // 1. Prefer Phoenix's TradingView iframe container
-    const tvIframe = document.querySelector<HTMLIFrameElement>(
-      'iframe[id*="tradingview"], iframe[src*="tradingview"], iframe[title*="Financial Chart"]',
-    );
-    if (tvIframe) {
-      const wrapper = tvIframe.parentElement;
-      if (wrapper && wrapper.getBoundingClientRect().width >= 300) {
-        return wrapper;
-      }
-      return tvIframe;
-    }
-    // 2. Fallback: largest canvas container on the left/center of the market page
-    const canvases = Array.from(document.querySelectorAll<HTMLCanvasElement>("canvas"));
-    let best: HTMLElement | null = null;
-    let bestArea = 0;
-    for (const c of canvases) {
-      if (c.closest("#calovan-room-root")) continue;
-      const rect = c.getBoundingClientRect();
-      const area = rect.width * rect.height;
-      if (rect.width >= 320 && rect.height >= 220 && area > bestArea) {
-        bestArea = area;
-        best = c.parentElement ?? c;
-      }
-    }
-    return best;
-  },
-
   async prefillOrderForm(request: OrderPrefillRequest): Promise<OrderPrefillResult> {
     const appliedFields: string[] = [];
     const missingFields: string[] = [];

@@ -74,6 +74,14 @@ export function formatPrice(price: number): string {
   })}`;
 }
 
+export function formatCompactUsd(val: number): string {
+  if (!Number.isFinite(val) || val <= 0) return "—";
+  if (val >= 1_000_000_000) return `$${(val / 1_000_000_000).toFixed(2)}B`;
+  if (val >= 1_000_000) return `$${(val / 1_000_000).toFixed(val >= 100_000_000 ? 0 : 1)}M`;
+  if (val >= 1_000) return `$${(val / 1_000).toFixed(val >= 100_000 ? 0 : 1)}K`;
+  return `$${Math.round(val)}`;
+}
+
 export function formatVenueLabel(venue?: string): string {
   switch (venue?.toLowerCase()) {
     case "phoenix":

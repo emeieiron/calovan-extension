@@ -1,12 +1,13 @@
+import { PHOENIX_API_BASE, PHOENIX_WS_URL } from "../../shared/endpoints";
 import { computePositionRoePercent, normalizeBaseSymbol } from "../../shared/roomReducer";
-import type {
-  ChartTimeframe,
-  PhoenixCandle,
-  SyncedRoomPosition,
+import {
+  TIMEFRAME_MS,
+  type ChartTimeframe,
+  type PhoenixCandle,
+  type SyncedRoomPosition,
 } from "../../shared/roomTypes";
 
-export const PHOENIX_API_BASE = "https://perp-api.phoenix.trade";
-export const PHOENIX_WS_URL = "wss://perp-api.phoenix.trade/v1/ws";
+export { PHOENIX_API_BASE, PHOENIX_WS_URL };
 
 export interface PhoenixMarketMeta {
   symbol: string;
@@ -137,20 +138,7 @@ export async function fetchPhoenixCandles(
   limit = 160,
 ): Promise<PhoenixCandle[]> {
   const tf = toPhoenixTimeframe(timeframe);
-  const intervalMsMap: Record<string, number> = {
-    "1m": 60_000,
-    "5m": 300_000,
-    "15m": 900_000,
-    "30m": 1_800_000,
-    "1h": 3_600_000,
-    "2h": 7_200_000,
-    "4h": 14_400_000,
-    "8h": 28_800_000,
-    "12h": 43_200_000,
-    "1d": 86_400_000,
-    "1w": 604_800_000,
-  };
-  const step = intervalMsMap[tf] ?? 300_000;
+  const step = TIMEFRAME_MS[timeframe] ?? 300_000;
   const toMs = Date.now();
   const fromMs = toMs - step * limit;
   const cleanSymbol = normalizeBaseSymbol(symbol) || symbol.trim().toUpperCase();

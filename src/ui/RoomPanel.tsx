@@ -19,6 +19,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import type { TvQuickToolAction } from "../content/tradingViewBridge";
+import { CALOVAN_ROOM_BASE_URL } from "../shared/endpoints";
 import type { OrderPrefillRequest, UiToBackgroundMessage } from "../shared/extensionMessages";
 import {
   formatPrice,
@@ -101,7 +102,7 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
   onToggleLaser,
   onQuickTool,
 }) => {
-  const { room, busy, error, voice, preferences, markPrices } = snapshot;
+  const { room, busy, error, voice, markPrices } = snapshot;
   const [inviteInput, setInviteInput] = useState("");
   const [copiedMode, setCopiedMode] = useState<"url" | "code" | null>(null);
   const [closingMode, setClosingMode] = useState<"leave" | "end" | null>(null);
@@ -398,7 +399,7 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
   }
 
   // --- CONNECTED ROOM VIEW (ACTIONABLE MULTIPLAYER ONLY) ---
-  const inviteUrl = formatRoomInviteUrl(room.roomId, preferences.roomBaseUrl, "phoenix");
+  const inviteUrl = formatRoomInviteUrl(room.roomId, CALOVAN_ROOM_BASE_URL, "phoenix");
   const count = Math.max(1, room.participants.length);
   const soloTrader = shouldCloseRoomOnLeave(room);
   const isPresenter = room.presenterId === room.participantId;

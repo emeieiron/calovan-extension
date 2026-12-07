@@ -5,17 +5,16 @@ import {
   type Authority,
 } from "@ellipsis-labs/rise";
 import { address, getBase58Decoder, type Blockhash } from "@solana/kit";
+import { base64ToBytes } from "../shared/encoding";
+import { CALOVAN_JUPITER_WORKER_URL, SOLANA_USDC_MINT } from "../shared/endpoints";
 
-/** Calovan / Flare production Jupiter Worker origin (proxies Solana RPC + Ultra holdings). */
-export const CALOVAN_JUPITER_WORKER_URL = "https://jupiter.mcxross.xyz";
+export { CALOVAN_JUPITER_WORKER_URL, SOLANA_USDC_MINT };
 
 /** Calovan's primary Solana mainnet JSON-RPC proxy (matches PhoenixConfig.DEFAULT_SOLANA_RPC_PROXY). */
 export const DEFAULT_SOLANA_RPC_URL = `${CALOVAN_JUPITER_WORKER_URL}/rpc/v1`;
 
 /** Secondary public mainnet RPC used only if the primary proxy hits transient 429/5xx cooldown. */
 export const FALLBACK_SOLANA_RPC_URL = "https://solana-rpc.publicnode.com";
-
-export const SOLANA_USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const LAMPORTS_PER_SOL = 1_000_000_000;
 const ENDPOINT_COOLDOWN_MS = 30_000;
 
@@ -209,15 +208,6 @@ export async function solanaRpcRead<T>(
   }
 
   throw lastError ?? new Error(`All Solana RPC endpoints failed for ${method}.`);
-}
-
-function base64ToBytes(b64: string): Uint8Array {
-  const binary = atob(b64);
-  const out = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    out[i] = binary.charCodeAt(i);
-  }
-  return out;
 }
 
 export async function fetchLatestBlockhash(customRpcUrl?: string): Promise<{

@@ -2,6 +2,7 @@ import { buildDelegateTraderIx, type Authority, type TraderAddress } from "@elli
 import { address, type Blockhash } from "@solana/kit";
 import { describe, expect, it } from "vitest";
 import {
+  checkPhoenixAuthorizationReadiness,
   resolveJupiterExecutionRoute,
   resolvePhoenixExecutionRoute,
 } from "../src/background/hybridExecutionPolicy";
@@ -19,7 +20,10 @@ import {
   exportSolanaSecretKeyBase58,
   getVaultUnlockMethod,
   parseSolanaSecretKey,
+  readUnlockedVaultSeed,
   signWireTransactionWithSeed,
+  STORAGE_PIP_VAULT_SESSION_KEY,
+  UNLOCKED_VAULT_TTL_MS,
   verifyPasskeyAssertion,
 } from "../src/background/pipWalletVault";
 import {
@@ -151,7 +155,7 @@ describe("pipWalletVault (PBKDF2 + AES-GCM encryption & local Ed25519 Solana sig
 
     const encrypted = await encryptSeedWithPasskeyAssertion(seed, {
       credentialIdB64: credIdB64,
-      rpId: null,
+      rpId: "live.mcxross.xyz",
       publicKeySpkiB64: bytesToBase64(spkiBytes),
       publicKeyAlg: -7,
     });
@@ -159,14 +163,19 @@ describe("pipWalletVault (PBKDF2 + AES-GCM encryption & local Ed25519 Solana sig
     expect(getVaultUnlockMethod(encrypted)).toBe("passkey_assertion");
 
     const challenge = crypto.getRandomValues(new Uint8Array(32));
+    const expectedOrigin = "chrome-extension://test-ext-id";
     const clientDataJSON = new TextEncoder().encode(
       JSON.stringify({
         type: "webauthn.get",
         challenge: bytesToBase64Url(challenge),
-        origin: "chrome-extension://test",
+        origin: expectedOrigin,
       }),
     );
+    const rpIdHash = new Uint8Array(
+      await crypto.subtle.digest("SHA-256", new TextEncoder().encode("live.mcxross.xyz")),
+    );
     const authData = new Uint8Array(37);
+    authData.set(rpIdHash, 0);
     authData[32] = 0x05; // UP + UV flags set
 
     const clientDataHash = new Uint8Array(await crypto.subtle.digest("SHA-256", clientDataJSON));
@@ -182,6 +191,7 @@ describe("pipWalletVault (PBKDF2 + AES-GCM encryption & local Ed25519 Solana sig
 
     const decrypted = await decryptSeedWithPasskeyAssertion(encrypted, {
       expectedChallenge: challenge,
+      expectedOrigin,
       credentialIdB64: credIdB64,
       authenticatorData: authData,
       clientDataJSON,
@@ -195,6 +205,7 @@ describe("pipWalletVault (PBKDF2 + AES-GCM encryption & local Ed25519 Solana sig
       await verifyPasskeyAssertion({
         record: encrypted,
         expectedChallenge: wrongChallenge,
+        expectedOrigin,
         credentialIdB64: credIdB64,
         authenticatorData: authData,
         clientDataJSON,
@@ -202,18 +213,82 @@ describe("pipWalletVault (PBKDF2 + AES-GCM encryption & local Ed25519 Solana sig
       }),
     ).toBe(false);
 
-    // Missing User Presence (UP) flag must fail verification
-    const badFlagsAuthData = new Uint8Array(authData);
-    badFlagsAuthData[32] = 0x00;
+    // Wrong origin must fail verification
+    expect(
+      await verifyPasskeyAssertion({
+        record: encrypted,
+        expectedChallenge: challenge,
+        expectedOrigin: "https://evil.example",
+        credentialIdB64: credIdB64,
+        authenticatorData: authData,
+        clientDataJSON,
+        signature: derSig,
+      }),
+    ).toBe(false);
+
+    // Wrong rpIdHash must fail verification
+    const badRpAuthData = new Uint8Array(authData);
+    badRpAuthData[0] ^= 0xff;
+    expect(
+      await verifyPasskeyAssertion({
+        record: encrypted,
+        expectedChallenge: challenge,
+        expectedOrigin,
+        credentialIdB64: credIdB64,
+        authenticatorData: badRpAuthData,
+        clientDataJSON,
+        signature: derSig,
+      }),
+    ).toBe(false);
+
+    // UP set without User Verification (UV) must fail verification
+    const upOnlyAuthData = new Uint8Array(authData);
+    upOnlyAuthData[32] = 0x01;
     await expect(
       decryptSeedWithPasskeyAssertion(encrypted, {
         expectedChallenge: challenge,
+        expectedOrigin,
         credentialIdB64: credIdB64,
-        authenticatorData: badFlagsAuthData,
+        authenticatorData: upOnlyAuthData,
         clientDataJSON,
         signature: derSig,
       }),
     ).rejects.toThrow(/passkey verification failed/i);
+  });
+
+  it("auto-locks unlocked session seed once UNLOCKED_VAULT_TTL_MS elapses", async () => {
+    const store: Record<string, unknown> = {};
+    const prevChrome = (globalThis as { chrome?: unknown }).chrome;
+    (globalThis as { chrome?: unknown }).chrome = {
+      storage: {
+        session: {
+          async get(key: string) {
+            return { [key]: store[key] };
+          },
+          async remove(key: string) {
+            delete store[key];
+          },
+        },
+      },
+    };
+    try {
+      const seed = crypto.getRandomValues(new Uint8Array(32));
+      const baseTime = 1_700_000_000_000;
+      store[STORAGE_PIP_VAULT_SESSION_KEY] = {
+        publicKey: "5jBL6Z9uM3Q98qg6tGY1UrvUsAMsAGCo9eAWxDczNxwi",
+        seedB64: bytesToBase64(seed),
+        unlockedAtMs: baseTime,
+      };
+
+      const fresh = await readUnlockedVaultSeed(baseTime + UNLOCKED_VAULT_TTL_MS - 1_000);
+      expect(fresh?.publicKey).toBe("5jBL6Z9uM3Q98qg6tGY1UrvUsAMsAGCo9eAWxDczNxwi");
+
+      const expired = await readUnlockedVaultSeed(baseTime + UNLOCKED_VAULT_TTL_MS + 1_000);
+      expect(expired).toBeNull();
+      expect(store[STORAGE_PIP_VAULT_SESSION_KEY]).toBeUndefined();
+    } finally {
+      (globalThis as { chrome?: unknown }).chrome = prevChrome;
+    }
   });
 });
 
@@ -228,6 +303,8 @@ describe("hybridExecutionPolicy (strict Option 1 fallback unless Option 2 is ful
     publicKey: PIP_WALLET,
     solBalance: 0.02,
     usdcBalance: 25,
+    mainWalletSolBalance: 0.05,
+    mainWalletUsdcBalance: 100,
     phoenixOwnerWallet: MAIN_WALLET,
     phoenixTraderExists: true,
     phoenixPositionAuthority: PIP_WALLET,
@@ -283,5 +360,32 @@ describe("hybridExecutionPolicy (strict Option 1 fallback unless Option 2 is ful
   it("uses Option 2 for Jupiter 5m when PiP Quick Wallet is unlocked and has sufficient USDC + SOL gas", () => {
     expect(resolveJupiterExecutionRoute(readyStatus, 10).route).toBe("option2_local");
     expect(resolveJupiterExecutionRoute(readyStatus, 25).route).toBe("option2_local");
+  });
+
+  it("blocks Phoenix 1-Click authorization upfront when Main Wallet is missing, lacks a Phoenix account, or has 0 SOL gas", () => {
+    expect(checkPhoenixAuthorizationReadiness(readyStatus, "").needsMainWallet).toBe(true);
+
+    const noTrader = checkPhoenixAuthorizationReadiness(
+      { ...readyStatus, phoenixTraderExists: false, mainWalletSolBalance: 0.1 },
+      MAIN_WALLET,
+    );
+    expect(noTrader.ready).toBe(false);
+    expect(noTrader.needsPhoenixAccount).toBe(true);
+    expect(noTrader.blocker).toMatch(/phoenix\.trade/i);
+
+    const noSol = checkPhoenixAuthorizationReadiness(
+      { ...readyStatus, phoenixTraderExists: true, mainWalletSolBalance: 0 },
+      MAIN_WALLET,
+    );
+    expect(noSol.ready).toBe(false);
+    expect(noSol.needsMainWalletSol).toBe(true);
+    expect(noSol.blocker).toMatch(/0\.0000 SOL/i);
+
+    const ready = checkPhoenixAuthorizationReadiness(
+      { ...readyStatus, phoenixTraderExists: true, mainWalletSolBalance: 0.02 },
+      MAIN_WALLET,
+    );
+    expect(ready.ready).toBe(true);
+    expect(ready.blocker).toBeNull();
   });
 });

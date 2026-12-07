@@ -8,12 +8,6 @@ import type {
 
 export const MAX_TRADE_CALLOUTS = 8;
 export const MAX_REACTIONS = 6;
-export const MAX_UNDO_ENTRIES = 30;
-
-export type RoomUndoEntry =
-  | { kind: "created"; drawing: SyncedChartDrawing }
-  | { kind: "modified"; previous: SyncedChartDrawing; current: SyncedChartDrawing }
-  | { kind: "deleted"; drawing: SyncedChartDrawing };
 
 export function normalizeBaseSymbol(raw: string): string {
   return raw
@@ -72,7 +66,6 @@ export function createInitialRoomState(joined: RoomJoinResponseDto): ActiveRoomS
     laserPointers: {},
     tradeCallouts: [],
     activeCalloutBanner: null,
-    activeAlertBanner: null,
     reactions: [],
     notice: null,
     endsAt: joined.endsAt,
@@ -266,12 +259,6 @@ export function applyRoomSocketEvent(
       return {
         ...state,
         reactions: [...state.reactions, event.reaction].slice(-MAX_REACTIONS),
-      };
-
-    case "price_alert_hit":
-      return {
-        ...state,
-        activeAlertBanner: event.alert,
       };
 
     case "room_ended":

@@ -8,11 +8,14 @@ import {
   getTransactionDecoder,
   partiallySignTransaction,
 } from "@solana/kit";
+import { base64ToBytes, bytesToBase64, toArrayBuffer } from "../shared/encoding";
 import type {
   PasskeyEnrollPayload,
   PasskeyUnlockPayload,
 } from "../shared/extensionMessages";
 import type { PipWalletUnlockMethod } from "../shared/roomTypes";
+
+export { base64ToBytes, bytesToBase64 };
 
 export const STORAGE_PIP_VAULT_LOCAL_KEY = "calovan_pip_vault_v1";
 export const STORAGE_PIP_VAULT_SESSION_KEY = "calovan_pip_vault_unlocked_v1";
@@ -22,6 +25,8 @@ const SALT_BYTES = 16;
 const IV_BYTES = 12;
 const MIN_PASSPHRASE_LEN = 6;
 const HKDF_INFO = new TextEncoder().encode("calovan-pip-wallet-v2-aes-gcm");
+/** Auto-lock unlocked 1-Click session seed after 60 minutes. */
+export const UNLOCKED_VAULT_TTL_MS = 60 * 60 * 1000;
 
 export interface EncryptedPipVaultV1Record {
   version: 1;
@@ -76,31 +81,8 @@ export function getVaultUnlockMethod(record: EncryptedPipVaultRecord | null): Pi
   return record.unlockMethod;
 }
 
-export function bytesToBase64(bytes: Uint8Array): string {
-  let binary = "";
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  return btoa(binary);
-}
-
 export function bytesToBase64Url(bytes: Uint8Array): string {
   return bytesToBase64(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
-}
-
-export function base64ToBytes(b64: string): Uint8Array {
-  const binary = atob(b64);
-  const out = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    out[i] = binary.charCodeAt(i);
-  }
-  return out;
-}
-
-function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
-  return copy.buffer;
 }
 
 async function deriveAesKey(passphrase: string, salt: Uint8Array): Promise<CryptoKey> {
@@ -450,9 +432,19 @@ export async function encryptSeedWithPasskeyAssertion(
   };
 }
 
+function constantTimeEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.byteLength !== b.byteLength) return false;
+  let diff = 0;
+  for (let i = 0; i < a.byteLength; i++) {
+    diff |= a[i] ^ b[i];
+  }
+  return diff === 0;
+}
+
 export async function verifyPasskeyAssertion(params: {
   record: EncryptedPipVaultV2AssertionRecord;
   expectedChallenge: Uint8Array;
+  expectedOrigin?: string;
   credentialIdB64: string;
   authenticatorData: Uint8Array;
   clientDataJSON: Uint8Array;
@@ -464,16 +456,28 @@ export async function verifyPasskeyAssertion(params: {
   if (params.authenticatorData.byteLength < 37) {
     return false;
   }
-  // User Presence (UP, bit 0) must be set
-  if ((params.authenticatorData[32] & 0x01) === 0) {
+  // Require both User Presence (UP, bit 0) and User Verification (UV, bit 2)
+  if ((params.authenticatorData[32] & 0x05) !== 0x05) {
     return false;
   }
+  if (params.record.rpId) {
+    const expectedRpIdHash = new Uint8Array(
+      await crypto.subtle.digest(
+        "SHA-256",
+        toArrayBuffer(new TextEncoder().encode(params.record.rpId)),
+      ),
+    );
+    if (!constantTimeEqual(params.authenticatorData.subarray(0, 32), expectedRpIdHash)) {
+      return false;
+    }
+  }
 
-  let clientData: { type?: string; challenge?: string };
+  let clientData: { type?: string; challenge?: string; origin?: string };
   try {
     clientData = JSON.parse(new TextDecoder().decode(params.clientDataJSON)) as {
       type?: string;
       challenge?: string;
+      origin?: string;
     };
   } catch {
     return false;
@@ -482,6 +486,9 @@ export async function verifyPasskeyAssertion(params: {
     return false;
   }
   if (clientData.challenge !== bytesToBase64Url(params.expectedChallenge)) {
+    return false;
+  }
+  if (params.expectedOrigin && clientData.origin !== params.expectedOrigin) {
     return false;
   }
 
@@ -531,6 +538,7 @@ export async function decryptSeedWithPasskeyAssertion(
   record: EncryptedPipVaultV2AssertionRecord,
   params: {
     expectedChallenge: Uint8Array;
+    expectedOrigin?: string;
     credentialIdB64: string;
     authenticatorData: Uint8Array;
     clientDataJSON: Uint8Array;
@@ -590,13 +598,17 @@ export async function readEncryptedVaultRecord(): Promise<EncryptedPipVaultRecor
   return null;
 }
 
-export async function readUnlockedVaultSeed(): Promise<{
+export async function readUnlockedVaultSeed(nowMs = Date.now()): Promise<{
   publicKey: string;
   seed32: Uint8Array;
 } | null> {
   const res = await chrome.storage.session.get(STORAGE_PIP_VAULT_SESSION_KEY);
   const raw = res[STORAGE_PIP_VAULT_SESSION_KEY] as UnlockedVaultSessionRecord | undefined;
   if (!raw || !raw.publicKey || !raw.seedB64) {
+    return null;
+  }
+  if (!Number.isFinite(raw.unlockedAtMs) || nowMs - raw.unlockedAtMs > UNLOCKED_VAULT_TTL_MS) {
+    await chrome.storage.session.remove(STORAGE_PIP_VAULT_SESSION_KEY).catch(() => {});
     return null;
   }
   const seed32 = base64ToBytes(raw.seedB64);
@@ -611,20 +623,6 @@ async function storeUnlockedSeed(publicKey: string, seed32: Uint8Array): Promise
     unlockedAtMs: Date.now(),
   };
   await chrome.storage.session.set({ [STORAGE_PIP_VAULT_SESSION_KEY]: record });
-}
-
-export async function createOrImportPipWallet(params: {
-  passphrase: string;
-  secretKeyRaw?: string;
-}): Promise<{ publicKey: string }> {
-  const seed32 = params.secretKeyRaw?.trim()
-    ? parseSolanaSecretKey(params.secretKeyRaw)
-    : crypto.getRandomValues(new Uint8Array(32));
-
-  const encrypted = await encryptSeedWithPassphrase(seed32, params.passphrase);
-  await chrome.storage.local.set({ [STORAGE_PIP_VAULT_LOCAL_KEY]: encrypted });
-  await storeUnlockedSeed(encrypted.publicKey, seed32);
-  return { publicKey: encrypted.publicKey };
 }
 
 export async function createOrImportPipWalletWithPasskey(params: {
@@ -667,6 +665,7 @@ async function decryptVaultWithPasskeyProof(
   encrypted: EncryptedPipVaultRecord,
   proof: PasskeyUnlockPayload,
   expectedChallenge: Uint8Array,
+  expectedOrigin?: string,
 ): Promise<Uint8Array> {
   if (encrypted.version === 1) {
     throw new Error("This legacy session key uses a passphrase. Unlock it with your passphrase or wipe it to set up a Passkey.");
@@ -682,6 +681,7 @@ async function decryptVaultWithPasskeyProof(
   }
   return decryptSeedWithPasskeyAssertion(encrypted, {
     expectedChallenge,
+    expectedOrigin,
     credentialIdB64: proof.credentialIdB64,
     authenticatorData: base64ToBytes(proof.authenticatorDataB64),
     clientDataJSON: base64ToBytes(proof.clientDataJSONB64),
@@ -705,12 +705,18 @@ export async function unlockPipWallet(passphrase: string): Promise<{ publicKey: 
 export async function unlockPipWalletWithPasskey(
   proof: PasskeyUnlockPayload,
   expectedChallenge: Uint8Array,
+  expectedOrigin?: string,
 ): Promise<{ publicKey: string }> {
   const encrypted = await readEncryptedVaultRecord();
   if (!encrypted) {
     throw new Error("No 1-Click Session Key configured yet.");
   }
-  const seed32 = await decryptVaultWithPasskeyProof(encrypted, proof, expectedChallenge);
+  const seed32 = await decryptVaultWithPasskeyProof(
+    encrypted,
+    proof,
+    expectedChallenge,
+    expectedOrigin,
+  );
   await storeUnlockedSeed(encrypted.publicKey, seed32);
   return { publicKey: encrypted.publicKey };
 }
@@ -745,6 +751,7 @@ export async function exportPipWalletSecret(passphrase: string): Promise<{
 export async function exportPipWalletSecretWithPasskey(
   proof: PasskeyUnlockPayload,
   expectedChallenge: Uint8Array,
+  expectedOrigin?: string,
 ): Promise<{
   publicKey: string;
   secretKeyBase58: string;
@@ -753,7 +760,12 @@ export async function exportPipWalletSecretWithPasskey(
   if (!encrypted) {
     throw new Error("No 1-Click Session Key configured yet.");
   }
-  const seed32 = await decryptVaultWithPasskeyProof(encrypted, proof, expectedChallenge);
+  const seed32 = await decryptVaultWithPasskeyProof(
+    encrypted,
+    proof,
+    expectedChallenge,
+    expectedOrigin,
+  );
   const secretKeyBase58 = await exportSolanaSecretKeyBase58(seed32);
   return { publicKey: encrypted.publicKey, secretKeyBase58 };
 }

@@ -1,10 +1,12 @@
+import { base64ToBytes, bytesToBase64, toArrayBuffer } from "./encoding";
+import { CALOVAN_PASSKEY_RP_ID } from "./endpoints";
 import type {
   PasskeyEnrollPayload,
   PasskeyPrepareChallenge,
   PasskeyUnlockPayload,
 } from "./extensionMessages";
 
-const FALLBACK_RP_ID = "live.mcxross.xyz";
+const FALLBACK_RP_ID = CALOVAN_PASSKEY_RP_ID;
 
 interface PrfExtensionOutput {
   prf?: {
@@ -14,29 +16,6 @@ interface PrfExtensionOutput {
       second?: ArrayBuffer;
     };
   };
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = "";
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  return btoa(binary);
-}
-
-function base64ToBytes(b64: string): Uint8Array {
-  const binary = atob(b64);
-  const out = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    out[i] = binary.charCodeAt(i);
-  }
-  return out;
-}
-
-function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
-  return copy.buffer;
 }
 
 export function isPasskeySupported(): boolean {

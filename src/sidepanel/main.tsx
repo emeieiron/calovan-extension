@@ -105,7 +105,6 @@ function SidePanelApp() {
             initialMarketSymbol={snapshot.room?.marketSymbol || activeMarket}
             initialMode={pipMode}
             onRequestModeResize={handleRequestModeResize}
-            pipWindow={pip.pipWindow}
             onSendMessage={sendMessage}
             onFocusPhoenixTab={(sym) => {
               void sendMessage({ type: "FOCUS_PHOENIX_TAB", symbol: sym });

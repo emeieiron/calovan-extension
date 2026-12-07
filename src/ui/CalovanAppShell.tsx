@@ -16,6 +16,7 @@ import type {
   OrderPrefillRequest,
   UiToBackgroundMessage,
 } from "../shared/extensionMessages";
+import { resolveHeaderWalletUsdBalance } from "../shared/intentTradeMath";
 import { normalizeBaseSymbol } from "../shared/roomReducer";
 import type { ChartTimeframe, ExtensionStateSnapshot } from "../shared/roomTypes";
 import {
@@ -198,7 +199,7 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
         setRoundsError(null);
       } else if (!res) {
         // Direct fallback when rendered outside extension background (e.g. preview)
-        const direct = await fetchJupiter5mRounds(preferences.jupiterApiKey);
+        const direct = await fetchJupiter5mRounds();
         setJupiterRounds(direct);
         setRoundsError(null);
       } else if (!res.ok) {
@@ -209,7 +210,7 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
     } finally {
       setLoadingRounds(false);
     }
-  }, [onSendMessage, preferences.jupiterApiKey]);
+  }, [onSendMessage]);
 
   const shouldPollRounds = activeTab === "predict";
 
@@ -327,12 +328,44 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
     },
   ];
 
+  const headerUsdBalance = useMemo(
+    () =>
+      resolveHeaderWalletUsdBalance({
+        walletAddress: preferences.walletAddress,
+        phoenixOwnerWallet: pipWallet.phoenixOwnerWallet,
+        mainWalletUsdcBalance: pipWallet.mainWalletUsdcBalance,
+        pipWalletConfigured: pipWallet.configured,
+        pipWalletPublicKey: pipWallet.publicKey,
+        pipWalletUsdcBalance: pipWallet.usdcBalance,
+      }),
+    [
+      preferences.walletAddress,
+      pipWallet.phoenixOwnerWallet,
+      pipWallet.mainWalletUsdcBalance,
+      pipWallet.configured,
+      pipWallet.publicKey,
+      pipWallet.usdcBalance,
+    ],
+  );
+
+  const walletPillLabel =
+    headerUsdBalance !== null
+      ? headerUsdBalance >= 10_000
+        ? `$${(headerUsdBalance / 1000).toFixed(1)}K`
+        : `$${headerUsdBalance.toLocaleString("en-US", {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          })}`
+      : oneClickReady
+        ? "1-Click"
+        : "Wallet";
+
   const utilityControls = (
     <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
-      {/* Compact 1-Click / Wallet Status Pill */}
+      {/* Compact 1-Click / Wallet Balance Pill */}
       <button
         type="button"
-        className={`cal-lg-chip ${oneClickReady ? "cal-lg-chip--lime" : ""}`}
+        className={`cal-lg-chip cal-tabular ${oneClickReady ? "cal-lg-chip--lime" : ""}`}
         style={{
           height: 28,
           padding: compactStatusPill ? "0 7px" : "0 8px",
@@ -341,13 +374,15 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
         }}
         title={
           oneClickReady
-            ? "1-Click trading active — click to manage key"
-            : "Trades confirm in your browser wallet — click to enable 1-Click"
+            ? `1-Click trading active (${walletPillLabel}) — click to manage wallet`
+            : headerUsdBalance !== null
+              ? `Wallet balance ${walletPillLabel} USDC — click to manage wallet & 1-Click`
+              : "Connect wallet or enable 1-Click trading"
         }
         onClick={() => setSettingsOpen((v) => !v)}
       >
         {oneClickReady ? <Zap size={11} /> : <Wallet size={11} />}
-        {!compactStatusPill && <span>{oneClickReady ? "1-Click" : "Wallet"}</span>}
+        {!compactStatusPill && <span>{walletPillLabel}</span>}
       </button>
 
       {surface === "pip" && (
@@ -731,7 +766,6 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
           loadingRounds={loadingRounds}
           roundsError={roundsError}
           walletAddress={preferences.walletAddress}
-          jupiterApiKey={preferences.jupiterApiKey}
           pipWallet={pipWallet}
           surface={surface}
           wide={isPredictSplitWide}

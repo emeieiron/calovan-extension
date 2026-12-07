@@ -12,6 +12,7 @@ import {
   DEFAULT_PREFERENCES,
   type ExtensionStateSnapshot,
 } from "../shared/roomTypes";
+import { STORAGE_PREFS_KEY, STORAGE_SESSION_STATE_KEY } from "../shared/storageKeys";
 
 export const EMPTY_EXTENSION_STATE: ExtensionStateSnapshot = {
   stateVersion: 0,
@@ -29,7 +30,6 @@ export const EMPTY_EXTENSION_STATE: ExtensionStateSnapshot = {
   preferences: DEFAULT_PREFERENCES,
   pipWallet: DEFAULT_PIP_WALLET_STATUS,
   markPrices: {},
-  lastPrefillNotice: null,
 };
 
 interface UseExtensionStateOptions {
@@ -189,8 +189,8 @@ export function useExtensionState(
       areaName: string,
     ) => {
       if (
-        (areaName === "local" && changes["calovan_prefs_v1"]) ||
-        (areaName === "session" && changes["calovan_session_state_v1"])
+        (areaName === "local" && changes[STORAGE_PREFS_KEY]) ||
+        (areaName === "session" && changes[STORAGE_SESSION_STATE_KEY])
       ) {
         void hydrateFromBackground();
       }

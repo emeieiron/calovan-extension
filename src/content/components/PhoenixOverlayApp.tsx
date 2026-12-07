@@ -28,7 +28,6 @@ import {
   roomParticipantDisplayLabel,
 } from "../../shared/identicon";
 import { parseRoomInvite } from "../../shared/roomInvite";
-import { normalizeBaseSymbol } from "../../shared/roomReducer";
 import {
   ROOM_REACTIONS,
   type ChartTimeframe,
@@ -116,7 +115,7 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
           resolve({ error: "Wallet signing timed out." });
         }, 60_000);
         const onMsg = (event: MessageEvent) => {
-          if (event.source !== window) return;
+          if (event.source !== window || event.origin !== window.location.origin) return;
           const data = event.data as {
             source?: string;
             type?: string;
@@ -152,7 +151,7 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
             transactionBase64: params.transactionBase64,
             sendDirectly: params.sendDirectly,
           },
-          "*",
+          window.location.origin,
         );
       });
     },
@@ -167,7 +166,7 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
         resolve(null);
       }, 1_000);
       const onMsg = (event: MessageEvent) => {
-        if (event.source !== window) return;
+        if (event.source !== window || event.origin !== window.location.origin) return;
         const data = event.data as {
           source?: string;
           type?: string;
@@ -187,7 +186,10 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
         resolve(data.address ?? null);
       };
       window.addEventListener("message", onMsg);
-      window.postMessage({ source: "calovan-content", type: "READ_WALLET", requestId }, "*");
+      window.postMessage(
+        { source: "calovan-content", type: "READ_WALLET", requestId },
+        window.location.origin,
+      );
     });
   }, []);
 
@@ -333,24 +335,10 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
     }
   }, [snapshot.room, pip.isOpen, pip.closePip]);
 
-  const executePipOrder = useCallback(
-    async (request: OrderPrefillRequest): Promise<OrderPrefillResult | undefined> => {
-      const targetSym = normalizeBaseSymbol(request.marketId);
-      const currentSym = normalizeBaseSymbol(marketSymbol);
-      if (targetSym === currentSym && !request.focusTab) {
-        return runPrefill(request);
-      }
-      const res = await sendMessage({ type: "APPLY_SETUP_TO_TAB", prefill: request });
-      if (res?.ok && res.prefill) return res.prefill;
-      return undefined;
-    },
-    [marketSymbol, runPrefill, sendMessage],
-  );
-
   // Listen to MAIN-world page bridge (URL transitions + native TradingView chart events)
   useEffect(() => {
     const onWindowMessage = (event: MessageEvent) => {
-      if (event.source !== window) return;
+      if (event.source !== window || event.origin !== window.location.origin) return;
       const data = event.data as
         | {
             source?: string;
@@ -453,7 +441,10 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
     };
 
     window.addEventListener("message", onWindowMessage);
-    window.postMessage({ source: "calovan-content", type: "TV_REQUEST_STATUS" }, "*");
+    window.postMessage(
+      { source: "calovan-content", type: "TV_REQUEST_STATUS" },
+      window.location.origin,
+    );
     return () => window.removeEventListener("message", onWindowMessage);
   }, [sendMessage]);
 
@@ -493,7 +484,10 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
         : null,
     };
 
-    window.postMessage({ source: "calovan-content", type: "TV_SYNC_STATE", payload }, "*");
+    window.postMessage(
+      { source: "calovan-content", type: "TV_SYNC_STATE", payload },
+      window.location.origin,
+    );
   }, [snapshot.room, snapshot.markPrices, marketSymbol, laserEnabled]);
 
   // Re-clamp bar on BOTH window resize AND bar/pill content resize (e.g., entering room or opening Side Panel)
@@ -521,7 +515,10 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
   }, [reclampBar]);
 
   const sendQuickTool = useCallback((action: TvQuickToolAction) => {
-    window.postMessage({ source: "calovan-content", type: "TV_QUICK_TOOL", payload: action }, "*");
+    window.postMessage(
+      { source: "calovan-content", type: "TV_QUICK_TOOL", payload: action },
+      window.location.origin,
+    );
   }, []);
 
   // Pointer & keyboard drag handlers on dedicated drag handle button
@@ -1121,9 +1118,7 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
             initialMarketSymbol={room?.marketSymbol || marketSymbol}
             initialMode={pipMode}
             onRequestModeResize={handleRequestPipModeResize}
-            pipWindow={pip.pipWindow}
             onSendMessage={sendMessage}
-            onExecuteOrder={executePipOrder}
             onFocusPhoenixTab={(sym) => {
               void sendMessage({ type: "FOCUS_PHOENIX_TAB", symbol: sym });
             }}

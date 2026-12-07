@@ -9,7 +9,6 @@ import type {
 import type {
   ChartTimeframe,
   ExtensionStateSnapshot,
-  PhoenixCandle,
   PipWalletStatusSnapshot,
   PipWalletUnlockMethod,
   RoomReactionKind,
@@ -144,7 +143,6 @@ export type UiToBackgroundMessage =
   | { type: "PHOENIX_EXECUTE_PIP_ORDER"; order: PhoenixPipOrderRequest }
   | { type: "PHOENIX_AUTHORIZE_DELEGATE"; revoke?: boolean }
   | { type: "CONNECT_WALLET_VIA_SIGNER" }
-  | { type: "PIP_WALLET_CREATE_OR_IMPORT"; passphrase: string; secretKeyRaw?: string }
   | {
       type: "PIP_WALLET_CREATE_OR_IMPORT_PASSKEY";
       passkey: PasskeyEnrollPayload;
@@ -188,7 +186,6 @@ export type UiToBackgroundMessage =
       outcomeLabel?: string;
     }
   | { type: "JUPITER_FETCH_POSITIONS"; ownerPubkey?: string }
-  | { type: "FETCH_CANDLES"; symbol: string; timeframe: ChartTimeframe }
   | { type: "FETCH_ASSET_CATALOG"; force?: boolean }
   | { type: "FETCH_ASSET_ICON_DATA_URL"; url: string }
   | { type: "CLEAR_ERROR" };
@@ -223,8 +220,7 @@ export type BackgroundToOffscreenMessage =
       authToken: string;
       startMuted: boolean;
     }
-  | { type: "OFFSCREEN_VOICE_SET_MUTED"; muted: boolean }
-  | { type: "OFFSCREEN_VOICE_DISCONNECT" };
+  | { type: "OFFSCREEN_VOICE_SET_MUTED"; muted: boolean };
 
 /** Messages sent from Offscreen Document back to Background SW. */
 export type OffscreenToBackgroundMessage =
@@ -238,14 +234,11 @@ export type OffscreenToBackgroundMessage =
   | { type: "OFFSCREEN_ROOM_EVENT"; sessionGeneration: number; event: unknown }
   | { type: "OFFSCREEN_VOICE_STATE"; sessionGeneration: number; voice: VoiceStateSnapshot }
   | { type: "OFFSCREEN_VOICE_NEEDS_MIC_PERMISSION"; sessionGeneration: number }
-  | { type: "OFFSCREEN_MARK_PRICES"; sessionGeneration: number; mids: Record<string, number> }
-  | { type: "OFFSCREEN_CANDLE_TICK"; symbol: string; timeframe: string; candle: PhoenixCandle };
+  | { type: "OFFSCREEN_MARK_PRICES"; sessionGeneration: number; mids: Record<string, number> };
 
 /** Messages broadcast from Background SW to all UI surfaces & content scripts. */
 export type BackgroundToUiMessage =
   | { type: "STATE_SNAPSHOT"; state: ExtensionStateSnapshot }
-  | { type: "CANDLE_TICK"; symbol: string; timeframe: string; candle: PhoenixCandle }
-  | { type: "NAVIGATE_PHOENIX_MARKET"; symbol: string }
   | { type: "PREFILL_ORDER_FORM"; prefill: OrderPrefillRequest }
   | {
       type: "SIGN_JUPITER_TX";
@@ -268,7 +261,6 @@ export type BackgroundResponse =
   | {
       ok: true;
       state?: ExtensionStateSnapshot;
-      candles?: PhoenixCandle[];
       prefill?: OrderPrefillResult;
       phoenixCollateral?: { freeCollateralUsd: number | null; effectiveCollateralUsd: number | null };
       walletBalances?: { walletAddress: string; solBalance: number; usdcBalance: number };
@@ -293,4 +285,4 @@ export type BackgroundResponse =
       assetCatalog?: CachedAssetCatalog;
       iconDataUrl?: string | null;
     }
-  | { ok: false; error: string };
+  | { ok: false; error: string; state?: ExtensionStateSnapshot };

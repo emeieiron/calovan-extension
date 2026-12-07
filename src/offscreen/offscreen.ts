@@ -452,7 +452,6 @@ const OFFSCREEN_COMMAND_TYPES = new Set([
   "OFFSCREEN_UPDATE_PHOENIX_CONTEXT",
   "OFFSCREEN_VOICE_CONNECT",
   "OFFSCREEN_VOICE_SET_MUTED",
-  "OFFSCREEN_VOICE_DISCONNECT",
 ]);
 
 chrome.runtime.onMessage.addListener(
@@ -537,12 +536,6 @@ chrome.runtime.onMessage.addListener(
 
         case "OFFSCREEN_VOICE_SET_MUTED": {
           await voiceClient.setMuted(rawMsg.muted);
-          sendResponse({ ok: true });
-          return;
-        }
-
-        case "OFFSCREEN_VOICE_DISCONNECT": {
-          await voiceClient.disconnect();
           sendResponse({ ok: true });
           return;
         }

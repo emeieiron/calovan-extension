@@ -1,3 +1,4 @@
+import { base64ToBytes, bytesToBase58, bytesToBase64 } from "../shared/encoding";
 import {
   PhoenixTradingViewBridge,
   type TvQuickToolAction,
@@ -14,43 +15,6 @@ interface WalletStandardWallet {
   chains?: readonly string[];
   accounts?: readonly WalletStandardAccount[];
   features: Record<string, unknown>;
-}
-
-const BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
-
-function base64ToBytes(b64: string): Uint8Array {
-  const binary = atob(b64);
-  const out = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
-  return out;
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = "";
-  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
-  return btoa(binary);
-}
-
-function bytesToBase58(bytes: Uint8Array): string {
-  if (bytes.length === 0) return "";
-  const digits = [0];
-  for (let i = 0; i < bytes.length; i++) {
-    let carry = bytes[i];
-    for (let j = 0; j < digits.length; j++) {
-      carry += digits[j] << 8;
-      digits[j] = carry % 58;
-      carry = (carry / 58) | 0;
-    }
-    while (carry > 0) {
-      digits.push(carry % 58);
-      carry = (carry / 58) | 0;
-    }
-  }
-  let leadingZeros = "";
-  for (let i = 0; i < bytes.length && bytes[i] === 0; i++) leadingZeros += "1";
-  let encoded = "";
-  for (let i = digits.length - 1; i >= 0; i--) encoded += BASE58_ALPHABET[digits[i]];
-  return leadingZeros + encoded;
 }
 
 /**
@@ -95,7 +59,10 @@ function bytesToBase58(bytes: Uint8Array): string {
   } catch {}
 
   function notifyUrl(): void {
-    window.postMessage({ source: SOURCE, type: "URL_CHANGED", url: window.location.href }, "*");
+    window.postMessage(
+      { source: SOURCE, type: "URL_CHANGED", url: window.location.href },
+      window.location.origin,
+    );
   }
 
   const origPush = history.pushState.bind(history);
@@ -249,7 +216,7 @@ function bytesToBase58(bytes: Uint8Array): string {
   tvBridge.start();
 
   window.addEventListener("message", (event) => {
-    if (event.source !== window) return;
+    if (event.source !== window || event.origin !== window.location.origin) return;
     const data = event.data as
       | {
           source?: string;
@@ -270,7 +237,7 @@ function bytesToBase58(bytes: Uint8Array): string {
           requestId: data.requestId,
           address: extractPublicKey(),
         },
-        "*",
+        window.location.origin,
       );
       return;
     }
@@ -285,7 +252,7 @@ function bytesToBase58(bytes: Uint8Array): string {
               requestId: data.requestId,
               ...result,
             },
-            "*",
+            window.location.origin,
           );
         },
       );

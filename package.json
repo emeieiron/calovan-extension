@@ -3,10 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Calovan Live — Collaborative trading rooms hooked into Solana venues (starting with phoenix.trade).",
+  "description": "Calovan Live — Phoenix Perps, Jupiter Predictions, Passkey 1-Click trading, Always-On-Top PiP, and collaborative voice trading rooms.",
   "scripts": {
     "icons": "node scripts/generate-icons.mjs",
-    "build": "node scripts/generate-icons.mjs && node scripts/build.mjs",
+    "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "check": "npm run typecheck && npm test && npm run build"
@@ -14,7 +14,7 @@
   "dependencies": {
     "@cloudflare/realtimekit": "^2.2.0",
     "@ellipsis-labs/rise": "^0.13.0",
-    "@solana/web3.js": "^3.2.1",
+    "@solana/kit": "^8.6.0",
     "lucide-react": "^0.511.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"

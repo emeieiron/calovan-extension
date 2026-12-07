@@ -8,6 +8,8 @@ import {
   parseAssetManifest,
   type CachedAssetCatalog,
 } from "../shared/assetCatalog";
+import { base64ToBytes, bytesToBase64 } from "../shared/encoding";
+import { CALOVAN_ROOM_BASE_URL, PHOENIX_URL_PATTERNS } from "../shared/endpoints";
 import type {
   BackgroundResponse,
   BackgroundToOffscreenMessage,
@@ -38,6 +40,13 @@ import {
   type VoiceStateSnapshot,
 } from "../shared/roomTypes";
 import {
+  STORAGE_INSTALL_KEY,
+  STORAGE_PASSKEY_CHALLENGES_KEY,
+  STORAGE_PIP_TRACKER_KEY,
+  STORAGE_PREFS_KEY,
+  STORAGE_SESSION_STATE_KEY,
+} from "../shared/storageKeys";
+import {
   buildJupiterOrder,
   executeJupiterSignedOrder,
   fetchJupiter5mRounds,
@@ -46,7 +55,6 @@ import {
 } from "../venues/jupiter/jupiterPredictionApi";
 import { phoenixSiteAdapter } from "../venues/phoenix/phoenixAdapter";
 import {
-  fetchPhoenixCandles,
   fetchPhoenixTraderCollateral,
   isValidSolanaAddress,
 } from "../venues/phoenix/phoenixApi";
@@ -57,7 +65,6 @@ import {
 import {
   fetchPhoenixOnChainDelegation,
   fetchSolAndUsdcBalances,
-  resetSolanaRpcCooldowns,
   sendSignedWireTransaction,
 } from "../venues/solanaRpc";
 import {
@@ -70,12 +77,11 @@ import {
   shouldAutoSnapOnTabSwitch,
 } from "./autoPipPolicy";
 import {
+  checkPhoenixAuthorizationReadiness,
   resolveJupiterExecutionRoute,
   resolvePhoenixExecutionRoute,
 } from "./hybridExecutionPolicy";
 import {
-  bytesToBase64,
-  createOrImportPipWallet,
   createOrImportPipWalletWithPasskey,
   exportPipWalletSecret,
   exportPipWalletSecretWithPasskey,
@@ -97,21 +103,30 @@ import {
   requestVoiceTokenApi,
 } from "./roomApi";
 import {
+  isExtensionPageSender,
+  isHostedSignerSender,
+  isOffscreenSender,
+  isPasskeyAuthSender,
+  isTrustedCalovanUiSender,
+  sanitizePreferencePatch,
+} from "./senderSecurity";
+import {
   isMatchingGeneration,
   SerializedStateStore,
   shouldPersistErrorToRoomSession,
 } from "./stateStore";
 
-const STORAGE_PREFS_KEY = "calovan_prefs_v1";
-const STORAGE_INSTALL_KEY = "calovan_install_id_v1";
-const STORAGE_SESSION_STATE_KEY = "calovan_session_state_v1";
-const STORAGE_PIP_TRACKER_KEY = "calovan_pip_tracker_v1";
 const VOICE_REFRESH_ALARM = "calovan_voice_refresh";
 const OFFSCREEN_URL = "offscreen.html";
 const PIP_PAGE_PATH = "pip.html";
 const PASSKEY_AUTH_PAGE_PATH = "passkey-auth.html";
 const PASSKEY_CHALLENGE_TTL_MS = 2 * 60_000;
 const PASSKEY_AUTH_REQ_TTL_MS = 5 * 60_000;
+
+// Lock chrome.storage.session strictly to trusted extension contexts (never content scripts)
+try {
+  void chrome.storage.session?.setAccessLevel?.({ accessLevel: "TRUSTED_CONTEXTS" }).catch(() => {});
+} catch {}
 
 const DEFAULT_VOICE_STATE: VoiceStateSnapshot = {
   status: "IDLE",
@@ -146,14 +161,10 @@ const ephemeralSignerWindowIds = new Set<number>();
 const ephemeralSignerTabIds = new Set<number>();
 let hostedSignerProbeCache: { origin: string; ok: boolean; checkedAtMs: number } | null = null;
 
-const pendingPasskeyChallenges = new Map<string, { challenge: Uint8Array; expiresAtMs: number }>();
 const pendingPasskeyAuthRequests = new Map<string, PendingPasskeyAuthRequest>();
 
-function prunePasskeyPending(): void {
+function prunePasskeyAuthRequests(): void {
   const now = Date.now();
-  for (const [key, entry] of pendingPasskeyChallenges.entries()) {
-    if (entry.expiresAtMs <= now) pendingPasskeyChallenges.delete(key);
-  }
   for (const [key, entry] of pendingPasskeyAuthRequests.entries()) {
     if (now - entry.createdAtMs > PASSKEY_AUTH_REQ_TTL_MS) {
       pendingPasskeyAuthRequests.delete(key);
@@ -161,14 +172,36 @@ function prunePasskeyPending(): void {
   }
 }
 
-function consumePasskeyChallenge(challengeB64: string): Uint8Array {
-  prunePasskeyPending();
-  const entry = pendingPasskeyChallenges.get(challengeB64);
-  if (!entry) {
+async function storePasskeyChallenge(challengeB64: string): Promise<void> {
+  const now = Date.now();
+  const stored = await chrome.storage.session.get(STORAGE_PASSKEY_CHALLENGES_KEY);
+  const existing = (stored[STORAGE_PASSKEY_CHALLENGES_KEY] as Record<string, number> | undefined) ?? {};
+  const next: Record<string, number> = {};
+  for (const [k, exp] of Object.entries(existing)) {
+    if (typeof exp === "number" && exp > now) next[k] = exp;
+  }
+  next[challengeB64] = now + PASSKEY_CHALLENGE_TTL_MS;
+  await chrome.storage.session.set({ [STORAGE_PASSKEY_CHALLENGES_KEY]: next });
+}
+
+async function consumePasskeyChallenge(challengeB64: string): Promise<Uint8Array> {
+  const now = Date.now();
+  const stored = await chrome.storage.session.get(STORAGE_PASSKEY_CHALLENGES_KEY);
+  const existing = (stored[STORAGE_PASSKEY_CHALLENGES_KEY] as Record<string, number> | undefined) ?? {};
+  const exp = existing[challengeB64];
+  const next: Record<string, number> = {};
+  for (const [k, v] of Object.entries(existing)) {
+    if (k !== challengeB64 && typeof v === "number" && v > now) next[k] = v;
+  }
+  await chrome.storage.session.set({ [STORAGE_PASSKEY_CHALLENGES_KEY]: next });
+  if (typeof exp !== "number" || exp <= now) {
     throw new Error("Passkey challenge expired. Please try again.");
   }
-  pendingPasskeyChallenges.delete(challengeB64);
-  return entry.challenge;
+  return base64ToBytes(challengeB64);
+}
+
+async function clearPasskeyChallenges(): Promise<void> {
+  await chrome.storage.session.remove(STORAGE_PASSKEY_CHALLENGES_KEY).catch(() => {});
 }
 
 interface PipTrackerState {
@@ -216,8 +249,6 @@ interface PersistedSessionState {
   voice: VoiceStateSnapshot;
   pipWallet: PipWalletStatusSnapshot;
   markPrices: Record<string, number>;
-  lastPrefillNotice: string | null;
-  pendingUnmuteAfterPermission: boolean;
 }
 
 const DEFAULT_SESSION_STATE: PersistedSessionState = {
@@ -229,8 +260,6 @@ const DEFAULT_SESSION_STATE: PersistedSessionState = {
   voice: DEFAULT_VOICE_STATE,
   pipWallet: DEFAULT_PIP_WALLET_STATUS,
   markPrices: {},
-  lastPrefillNotice: null,
-  pendingUnmuteAfterPermission: false,
 };
 
 const sessionStore = new SerializedStateStore<PersistedSessionState>({
@@ -300,7 +329,6 @@ function toSnapshot(
     preferences,
     pipWallet: session.pipWallet,
     markPrices: session.markPrices,
-    lastPrefillNotice: session.lastPrefillNotice,
   };
 }
 
@@ -415,9 +443,8 @@ async function connectRoomVoice(
   sessionGeneration: number,
   startMuted: boolean,
 ): Promise<void> {
-  const prefs = await getPreferences();
   try {
-    const issued = await requestVoiceTokenApi(prefs.roomBaseUrl, roomId, participantToken);
+    const issued = await requestVoiceTokenApi(CALOVAN_ROOM_BASE_URL, roomId, participantToken);
     // Abort if the user already left/ended or switched rooms while the token request was in flight
     const latest = await getSessionState();
     if (!latest.room || !isMatchingGeneration(sessionGeneration, latest.sessionGeneration)) {
@@ -452,7 +479,7 @@ async function connectRoomVoice(
 async function navigateActivePhoenixTab(symbol: string): Promise<void> {
   const targetUrl = phoenixSiteAdapter.buildMarketUrl(symbol);
   const tabs = await chrome.tabs.query({
-    url: ["https://www.phoenix.trade/*", "https://phoenix.trade/*"],
+    url: PHOENIX_URL_PATTERNS,
   });
   const activePhoenix = tabs.find((t) => t.active) ?? tabs[0];
   if (activePhoenix?.id !== undefined) {
@@ -480,7 +507,6 @@ async function handleStartOrJoinSuccess(
       busy: false,
       error: null,
       voice: DEFAULT_VOICE_STATE,
-      pendingUnmuteAfterPermission: false,
     }),
     { pushToTabs: true },
   );
@@ -488,7 +514,7 @@ async function handleStartOrJoinSuccess(
   await sendToOffscreen({
     type: "OFFSCREEN_CONNECT_ROOM",
     sessionGeneration: snap.sessionGeneration,
-    roomBaseUrl: prefs.roomBaseUrl,
+    roomBaseUrl: CALOVAN_ROOM_BASE_URL,
     roomId: initialRoom.roomId,
     participantId: initialRoom.participantId,
     participantToken: initialRoom.participantToken,
@@ -541,7 +567,6 @@ async function teardownRoom(
         busy: false,
         error: notice,
         voice: DEFAULT_VOICE_STATE,
-        pendingUnmuteAfterPermission: false,
       };
     },
     { pushToTabs: true },
@@ -582,7 +607,7 @@ async function handleOffscreenEvent(msg: OffscreenToBackgroundMessage): Promise<
         await sendToOffscreen({
           type: "OFFSCREEN_CONNECT_ROOM",
           sessionGeneration: session.sessionGeneration,
-          roomBaseUrl: prefs.roomBaseUrl,
+          roomBaseUrl: CALOVAN_ROOM_BASE_URL,
           roomId: session.room.roomId,
           participantId: session.room.participantId,
           participantToken: session.room.participantToken,
@@ -700,7 +725,6 @@ async function handleOffscreenEvent(msg: OffscreenToBackgroundMessage): Promise<
         }
         return {
           ...prev,
-          pendingUnmuteAfterPermission: true,
           voice: {
             ...prev.voice,
             micMuted: true,
@@ -725,21 +749,12 @@ async function handleOffscreenEvent(msg: OffscreenToBackgroundMessage): Promise<
         };
       });
       return;
-
-    case "OFFSCREEN_CANDLE_TICK":
-      broadcastToUis({
-        type: "CANDLE_TICK",
-        symbol: msg.symbol,
-        timeframe: msg.timeframe,
-        candle: msg.candle,
-      });
-      return;
   }
 }
 
 async function focusPhoenixTab(symbol?: string): Promise<void> {
   const tabs = await chrome.tabs.query({
-    url: ["https://www.phoenix.trade/*", "https://phoenix.trade/*"],
+    url: PHOENIX_URL_PATTERNS,
   });
   const target = tabs.find((t) => t.active) ?? tabs[0];
   if (target?.id !== undefined) {
@@ -767,7 +782,7 @@ async function applySetupToActivePhoenixTab(
 ): Promise<OrderPrefillResult | undefined> {
   const symbol = normalizeBaseSymbol(prefill.marketId) || "SOL";
   const tabs = await chrome.tabs.query({
-    url: ["https://www.phoenix.trade/*", "https://phoenix.trade/*"],
+    url: PHOENIX_URL_PATTERNS,
   });
   let targetTab = tabs.find((t) => {
     const ctx = t.url ? phoenixSiteAdapter.parseMarketFromUrl(t.url) : null;
@@ -812,7 +827,7 @@ async function applySetupToActivePhoenixTab(
 async function seedPhoenixTabTracker(): Promise<void> {
   try {
     const tabs = await chrome.tabs.query({
-      url: ["https://www.phoenix.trade/*", "https://phoenix.trade/*"],
+      url: PHOENIX_URL_PATTERNS,
     });
     await pipTrackerStore.update((prev) => {
       const nextPhoenixTabs: PipTrackerState["phoenixTabs"] = {};
@@ -959,6 +974,14 @@ async function refreshPipWalletStatus(queryRpc = true): Promise<PipWalletStatusS
   let usdcBalance = publicKey && currentSession.pipWallet.publicKey === publicKey
     ? currentSession.pipWallet.usdcBalance
     : null;
+  let mainWalletSolBalance =
+    mainWallet && currentSession.pipWallet.phoenixOwnerWallet === mainWallet
+      ? currentSession.pipWallet.mainWalletSolBalance
+      : null;
+  let mainWalletUsdcBalance =
+    mainWallet && currentSession.pipWallet.phoenixOwnerWallet === mainWallet
+      ? currentSession.pipWallet.mainWalletUsdcBalance
+      : null;
   let phoenixTraderExists =
     mainWallet && currentSession.pipWallet.phoenixOwnerWallet === mainWallet
       ? currentSession.pipWallet.phoenixTraderExists
@@ -977,7 +1000,7 @@ async function refreshPipWalletStatus(queryRpc = true): Promise<PipWalletStatusS
     const errors: string[] = [];
     if (publicKey) {
       try {
-        const balances = await fetchSolAndUsdcBalances(publicKey, prefs.solanaRpcUrl);
+        const balances = await fetchSolAndUsdcBalances(publicKey);
         solBalance = balances.solBalance;
         usdcBalance = balances.usdcBalance;
       } catch (err) {
@@ -989,21 +1012,28 @@ async function refreshPipWalletStatus(queryRpc = true): Promise<PipWalletStatusS
     }
 
     if (mainWallet) {
-      try {
-        const del = await fetchPhoenixOnChainDelegation(
-          mainWallet,
-          publicKey,
-          prefs.solanaRpcUrl,
-        );
-        phoenixTraderExists = del.traderAccountExists;
-        phoenixPositionAuthority = del.currentPositionAuthority;
-        phoenixDelegated = del.isDelegatedToExpectedKey;
-      } catch (err) {
+      const [delOutcome, mainBalOutcome] = await Promise.allSettled([
+        fetchPhoenixOnChainDelegation(mainWallet, publicKey),
+        fetchSolAndUsdcBalances(mainWallet),
+      ]);
+      if (delOutcome.status === "fulfilled") {
+        phoenixTraderExists = delOutcome.value.traderAccountExists;
+        phoenixPositionAuthority = delOutcome.value.currentPositionAuthority;
+        phoenixDelegated = delOutcome.value.isDelegatedToExpectedKey;
+      } else {
         errors.push(
-          err instanceof Error ? err.message : "Could not inspect Phoenix on-chain delegation.",
+          delOutcome.reason instanceof Error
+            ? delOutcome.reason.message
+            : "Could not inspect Phoenix on-chain delegation.",
         );
       }
+      if (mainBalOutcome.status === "fulfilled") {
+        mainWalletSolBalance = mainBalOutcome.value.solBalance;
+        mainWalletUsdcBalance = mainBalOutcome.value.usdcBalance;
+      }
     } else {
+      mainWalletSolBalance = null;
+      mainWalletUsdcBalance = null;
       phoenixTraderExists = null;
       phoenixPositionAuthority = null;
       phoenixDelegated = false;
@@ -1021,6 +1051,8 @@ async function refreshPipWalletStatus(queryRpc = true): Promise<PipWalletStatusS
     publicKey,
     solBalance,
     usdcBalance,
+    mainWalletSolBalance,
+    mainWalletUsdcBalance,
     phoenixOwnerWallet: mainWallet || null,
     phoenixTraderExists,
     phoenixPositionAuthority,
@@ -1165,7 +1197,7 @@ async function requestWalletViaOption1(params: {
 }): Promise<CompanionSignOutcome> {
   if (params.preferExistingTab !== false) {
     const phoenixTabs = await chrome.tabs.query({
-      url: ["https://www.phoenix.trade/*", "https://phoenix.trade/*"],
+      url: PHOENIX_URL_PATTERNS,
     });
     const usableTabs = phoenixTabs.filter(
       (t) => t.id !== undefined && !ephemeralSignerTabIds.has(t.id),
@@ -1205,8 +1237,7 @@ async function requestWalletViaOption1(params: {
     }
   }
 
-  const prefs = await getPreferences();
-  const baseUrl = prefs.roomBaseUrl.replace(/\/+$/, "");
+  const baseUrl = CALOVAN_ROOM_BASE_URL;
   const hostedLive = await isHostedSignerLive(baseUrl);
 
   if (!hostedLive) {
@@ -1217,7 +1248,7 @@ async function requestWalletViaOption1(params: {
     });
   }
 
-  const requestId = `sign-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+  const requestId = `sign_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
   const req: PendingCompanionSignRequest = {
     requestId,
     mode: params.mode,
@@ -1280,7 +1311,7 @@ async function resolveMainWalletAddress(options: {
   }
 
   const phoenixTabs = await chrome.tabs.query({
-    url: ["https://www.phoenix.trade/*", "https://phoenix.trade/*"],
+    url: PHOENIX_URL_PATTERNS,
   });
   const usableTab = phoenixTabs.find(
     (t) => t.id !== undefined && !ephemeralSignerTabIds.has(t.id),
@@ -1349,14 +1380,7 @@ let assetCatalogRefreshPromise: Promise<CachedAssetCatalog | null> | null = null
 const assetIconDataUrlCache = new Map<string, string>();
 
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
-  const bytes = new Uint8Array(buffer);
-  let binary = "";
-  const chunkSize = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    const slice = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
-    binary += String.fromCharCode(...slice);
-  }
-  return btoa(binary);
+  return bytesToBase64(new Uint8Array(buffer));
 }
 
 async function readCachedAssetCatalog(): Promise<CachedAssetCatalog | null> {
@@ -1834,8 +1858,13 @@ chrome.runtime.onMessage.addListener(
     sendResponse: (res: BackgroundResponse) => void,
   ) => {
     if (!rawMsg || typeof rawMsg.type !== "string") return;
+    const runtimeId = chrome.runtime.id;
 
     if (rawMsg.type.startsWith("OFFSCREEN_")) {
+      if (!isOffscreenSender(sender, runtimeId)) {
+        sendResponse({ ok: false, error: "Unauthorized offscreen message sender." });
+        return;
+      }
       (async () => {
         await handleOffscreenEvent(rawMsg as OffscreenToBackgroundMessage);
         sendResponse({ ok: true });
@@ -1844,6 +1873,31 @@ chrome.runtime.onMessage.addListener(
     }
 
     const msg = rawMsg as UiToBackgroundMessage;
+
+    if (msg.type === "SIGNER_GET_PENDING" || msg.type === "SIGNER_COMPLETE") {
+      if (!isHostedSignerSender(sender, runtimeId, CALOVAN_ROOM_BASE_URL)) {
+        sendResponse({ ok: false, error: "Unauthorized signer origin." });
+        return;
+      }
+    } else if (msg.type === "PASSKEY_AUTH_GET_PENDING") {
+      if (!isPasskeyAuthSender(sender, runtimeId)) {
+        sendResponse({ ok: false, error: "Unauthorized passkey request sender." });
+        return;
+      }
+    } else if (
+      msg.type === "PIP_WALLET_CREATE_OR_IMPORT_PASSKEY" ||
+      msg.type === "PIP_WALLET_PASSKEY_PREPARE" ||
+      msg.type === "PIP_WALLET_UNLOCK_PASSKEY" ||
+      msg.type === "PIP_WALLET_EXPORT_PASSKEY"
+    ) {
+      if (!isExtensionPageSender(sender, runtimeId)) {
+        sendResponse({ ok: false, error: "Passkey vault operations require an extension page." });
+        return;
+      }
+    } else if (!isTrustedCalovanUiSender(sender, runtimeId)) {
+      sendResponse({ ok: false, error: "Unauthorized message sender." });
+      return;
+    }
 
     if (msg.type === "OPEN_SIDE_PANEL") {
       const winId = sender.tab?.windowId;
@@ -1894,7 +1948,7 @@ chrome.runtime.onMessage.addListener(
             const { clearedRoom } = await teardownRoom(null);
             if (clearedRoom) {
               void leaveRoomApi(
-                prefs.roomBaseUrl,
+                CALOVAN_ROOM_BASE_URL,
                 clearedRoom.roomId,
                 clearedRoom.participantToken,
               ).catch(() => {});
@@ -1907,7 +1961,7 @@ chrome.runtime.onMessage.addListener(
             const startGen = busySnap.sessionGeneration;
             const participantId = await resolveParticipantId(prefs);
             const joined = await createRoomApi({
-              baseUrl: prefs.roomBaseUrl,
+              baseUrl: CALOVAN_ROOM_BASE_URL,
               marketId: normalizeBaseSymbol(msg.marketId) || msg.marketId,
               marketSymbol: normalizeBaseSymbol(msg.marketSymbol) || msg.marketSymbol,
               participantId,
@@ -1919,7 +1973,7 @@ chrome.runtime.onMessage.addListener(
             // If another action superseded this start while HTTP was in-flight, abort cleanly
             const latest = await getSessionState();
             if (!isMatchingGeneration(startGen, latest.sessionGeneration)) {
-              void leaveRoomApi(prefs.roomBaseUrl, joined.roomId, joined.participantToken).catch(
+              void leaveRoomApi(CALOVAN_ROOM_BASE_URL, joined.roomId, joined.participantToken).catch(
                 () => {},
               );
               sendResponse({ ok: true, state: await getFullSnapshot() });
@@ -1938,7 +1992,7 @@ chrome.runtime.onMessage.addListener(
                 busy: false,
                 error: "Enter a valid 6-character room code or invite link.",
               }));
-              sendResponse({ ok: false, error: "Invalid room code or invite link.", state } as BackgroundResponse);
+              sendResponse({ ok: false, error: "Invalid room code or invite link.", state });
               return;
             }
             const prefs = await getPreferences();
@@ -1952,7 +2006,7 @@ chrome.runtime.onMessage.addListener(
               const { clearedRoom } = await teardownRoom(null);
               if (clearedRoom) {
                 void leaveRoomApi(
-                  prefs.roomBaseUrl,
+                  CALOVAN_ROOM_BASE_URL,
                   clearedRoom.roomId,
                   clearedRoom.participantToken,
                 ).catch(() => {});
@@ -1966,7 +2020,7 @@ chrome.runtime.onMessage.addListener(
             const joinGen = busySnap.sessionGeneration;
             const participantId = await resolveParticipantId(prefs);
             const joined = await joinRoomApi({
-              baseUrl: prefs.roomBaseUrl,
+              baseUrl: CALOVAN_ROOM_BASE_URL,
               roomId: invite.roomId,
               participantId,
               avatarSeed: javaHashCode(participantId),
@@ -1975,7 +2029,7 @@ chrome.runtime.onMessage.addListener(
             });
             const latest = await getSessionState();
             if (!isMatchingGeneration(joinGen, latest.sessionGeneration)) {
-              void leaveRoomApi(prefs.roomBaseUrl, joined.roomId, joined.participantToken).catch(
+              void leaveRoomApi(CALOVAN_ROOM_BASE_URL, joined.roomId, joined.participantToken).catch(
                 () => {},
               );
               sendResponse({ ok: true, state: await getFullSnapshot() });
@@ -1987,25 +2041,24 @@ chrome.runtime.onMessage.addListener(
           }
 
           case "LEAVE_ROOM": {
-            const prefs = await getPreferences();
             const { snapshot, clearedRoom } = await teardownRoom(null);
             if (clearedRoom) {
               const closeSoloRoom = shouldCloseRoomOnLeave(clearedRoom) && clearedRoom.isHost;
               if (closeSoloRoom) {
                 void endRoomApi(
-                  prefs.roomBaseUrl,
+                  CALOVAN_ROOM_BASE_URL,
                   clearedRoom.roomId,
                   clearedRoom.participantToken,
                 ).catch(() =>
                   leaveRoomApi(
-                    prefs.roomBaseUrl,
+                    CALOVAN_ROOM_BASE_URL,
                     clearedRoom.roomId,
                     clearedRoom.participantToken,
                   ).catch(() => {}),
                 );
               } else {
                 void leaveRoomApi(
-                  prefs.roomBaseUrl,
+                  CALOVAN_ROOM_BASE_URL,
                   clearedRoom.roomId,
                   clearedRoom.participantToken,
                 ).catch(() => {});
@@ -2016,24 +2069,23 @@ chrome.runtime.onMessage.addListener(
           }
 
           case "END_ROOM": {
-            const prefs = await getPreferences();
             const { snapshot, clearedRoom } = await teardownRoom(null);
             if (clearedRoom) {
               if (clearedRoom.isHost) {
                 void endRoomApi(
-                  prefs.roomBaseUrl,
+                  CALOVAN_ROOM_BASE_URL,
                   clearedRoom.roomId,
                   clearedRoom.participantToken,
                 ).catch(() =>
                   leaveRoomApi(
-                    prefs.roomBaseUrl,
+                    CALOVAN_ROOM_BASE_URL,
                     clearedRoom.roomId,
                     clearedRoom.participantToken,
                   ).catch(() => {}),
                 );
               } else {
                 void leaveRoomApi(
-                  prefs.roomBaseUrl,
+                  CALOVAN_ROOM_BASE_URL,
                   clearedRoom.roomId,
                   clearedRoom.participantToken,
                 ).catch(() => {});
@@ -2115,10 +2167,11 @@ chrome.runtime.onMessage.addListener(
           }
 
           case "UPDATE_PREFERENCES": {
-            const nextPrefs = await savePreferences(msg.patch);
+            const safePatch = sanitizePreferencePatch(msg.patch);
+            const nextPrefs = await savePreferences(safePatch);
             const session = await getSessionState();
             if (session.room) {
-              if (msg.patch.displayName !== undefined) {
+              if (safePatch.displayName !== undefined) {
                 await sendToOffscreen({
                   type: "OFFSCREEN_SEND_COMMAND",
                   command: {
@@ -2137,10 +2190,7 @@ chrome.runtime.onMessage.addListener(
               });
             }
             const state = await updateSessionState((prev) => ({ ...prev }), { pushToTabs: true });
-            if (msg.patch.solanaRpcUrl !== undefined) {
-              resetSolanaRpcCooldowns();
-            }
-            if (msg.patch.walletAddress !== undefined || msg.patch.solanaRpcUrl !== undefined) {
+            if (safePatch.walletAddress !== undefined) {
               void refreshPipWalletStatus(true);
             }
             sendResponse({ ok: true, state });
@@ -2206,7 +2256,6 @@ chrome.runtime.onMessage.addListener(
             const state = await updateSessionState(
               (prev) => ({
                 ...prev,
-                pendingUnmuteAfterPermission: false,
                 voice: { ...prev.voice, error: null },
               }),
               { pushToTabs: true },
@@ -2291,7 +2340,7 @@ chrome.runtime.onMessage.addListener(
               sendResponse({ ok: true });
               return;
             }
-            const balances = await fetchSolAndUsdcBalances(target, prefs.solanaRpcUrl);
+            const balances = await fetchSolAndUsdcBalances(target);
             sendResponse({
               ok: true,
               walletBalances: {
@@ -2338,17 +2387,6 @@ chrome.runtime.onMessage.addListener(
             return;
           }
 
-          case "PIP_WALLET_CREATE_OR_IMPORT": {
-            await createOrImportPipWallet({
-              passphrase: msg.passphrase,
-              secretKeyRaw: msg.secretKeyRaw,
-            });
-            const pipWallet = await refreshPipWalletStatus(true);
-            const state = await getFullSnapshot();
-            sendResponse({ ok: true, pipWallet, state });
-            return;
-          }
-
           case "PIP_WALLET_CREATE_OR_IMPORT_PASSKEY": {
             await createOrImportPipWalletWithPasskey({
               passkey: msg.passkey,
@@ -2362,7 +2400,7 @@ chrome.runtime.onMessage.addListener(
           }
 
           case "PIP_WALLET_PASSKEY_PREPARE": {
-            prunePasskeyPending();
+            prunePasskeyAuthRequests();
             const encrypted = await readEncryptedVaultRecord();
             if (!encrypted) {
               sendResponse({ ok: false, error: "No 1-Click Session Key configured yet." });
@@ -2377,10 +2415,7 @@ chrome.runtime.onMessage.addListener(
             }
             const challenge = crypto.getRandomValues(new Uint8Array(32));
             const challengeB64 = bytesToBase64(challenge);
-            pendingPasskeyChallenges.set(challengeB64, {
-              challenge,
-              expiresAtMs: Date.now() + PASSKEY_CHALLENGE_TTL_MS,
-            });
+            await storePasskeyChallenge(challengeB64);
             sendResponse({
               ok: true,
               passkeyChallenge: {
@@ -2403,8 +2438,9 @@ chrome.runtime.onMessage.addListener(
           }
 
           case "PIP_WALLET_UNLOCK_PASSKEY": {
-            const expectedChallenge = consumePasskeyChallenge(msg.proof.challengeB64);
-            await unlockPipWalletWithPasskey(msg.proof, expectedChallenge);
+            const expectedChallenge = await consumePasskeyChallenge(msg.proof.challengeB64);
+            const expectedOrigin = chrome.runtime.getURL("").replace(/\/$/, "");
+            await unlockPipWalletWithPasskey(msg.proof, expectedChallenge, expectedOrigin);
             pendingPasskeyAuthRequests.clear();
             const pipWallet = await refreshPipWalletStatus(true);
             const state = await getFullSnapshot();
@@ -2422,7 +2458,7 @@ chrome.runtime.onMessage.addListener(
 
           case "PIP_WALLET_WIPE": {
             await wipePipWallet();
-            pendingPasskeyChallenges.clear();
+            await clearPasskeyChallenges();
             pendingPasskeyAuthRequests.clear();
             const pipWallet = await refreshPipWalletStatus(false);
             const state = await getFullSnapshot();
@@ -2437,10 +2473,12 @@ chrome.runtime.onMessage.addListener(
           }
 
           case "PIP_WALLET_EXPORT_PASSKEY": {
-            const expectedChallenge = consumePasskeyChallenge(msg.proof.challengeB64);
+            const expectedChallenge = await consumePasskeyChallenge(msg.proof.challengeB64);
+            const expectedOrigin = chrome.runtime.getURL("").replace(/\/$/, "");
             const exportedSecret = await exportPipWalletSecretWithPasskey(
               msg.proof,
               expectedChallenge,
+              expectedOrigin,
             );
             pendingPasskeyAuthRequests.clear();
             sendResponse({ ok: true, exportedSecret });
@@ -2448,7 +2486,7 @@ chrome.runtime.onMessage.addListener(
           }
 
           case "OPEN_PASSKEY_AUTH": {
-            prunePasskeyPending();
+            prunePasskeyAuthRequests();
             if (msg.action === "import") {
               // Validate secret key immediately before opening the Passkey window
               parseSolanaSecretKey(msg.secretKeyRaw ?? "");
@@ -2494,8 +2532,12 @@ chrome.runtime.onMessage.addListener(
           }
 
           case "PASSKEY_AUTH_GET_PENDING": {
-            prunePasskeyPending();
+            prunePasskeyAuthRequests();
             const req = pendingPasskeyAuthRequests.get(msg.requestId) ?? null;
+            if (req) {
+              // Consume single-use auth request immediately so secretKeyRaw is wiped from SW memory
+              pendingPasskeyAuthRequests.delete(msg.requestId);
+            }
             sendResponse({ ok: true, pendingPasskeyAuth: req });
             return;
           }
@@ -2508,7 +2550,6 @@ chrome.runtime.onMessage.addListener(
           }
 
           case "PHOENIX_AUTHORIZE_DELEGATE": {
-            const prefs = await getPreferences();
             const vault = await readEncryptedVaultRecord();
             if (!vault && !msg.revoke) {
               sendResponse({
@@ -2535,11 +2576,30 @@ chrome.runtime.onMessage.addListener(
               return;
             }
 
+            // Refresh on-chain account & SOL gas status before popping wallet signer
+            const curPip = (await getSessionState()).pipWallet;
+            const needsCheck =
+              curPip.phoenixOwnerWallet !== ownerWallet ||
+              curPip.mainWalletSolBalance === null ||
+              curPip.phoenixTraderExists === null ||
+              curPip.lastCheckedAtMs === null ||
+              Date.now() - curPip.lastCheckedAtMs > 15_000;
+            const freshPip = needsCheck ? await refreshPipWalletStatus(true) : curPip;
+            const readiness = checkPhoenixAuthorizationReadiness(freshPip, ownerWallet, {
+              revoke: Boolean(msg.revoke),
+            });
+            if (!readiness.ready) {
+              sendResponse({
+                ok: false,
+                error: readiness.blocker ?? "Wallet is not ready to sign Phoenix delegation.",
+              });
+              return;
+            }
+
             const newPositionAuthority = msg.revoke ? ownerWallet : vault!.publicKey;
             const built = await buildPhoenixDelegateTransaction({
               ownerWallet,
               newPositionAuthority,
-              rpcUrl: prefs.solanaRpcUrl,
             });
 
             const signOutcome = await requestWalletViaOption1({
@@ -2560,10 +2620,7 @@ chrome.runtime.onMessage.addListener(
 
             let signature = signOutcome.signature ?? "";
             if (!signature && signOutcome.signedTransactionBase64) {
-              signature = await sendSignedWireTransaction(
-                signOutcome.signedTransactionBase64,
-                prefs.solanaRpcUrl,
-              );
+              signature = await sendSignedWireTransaction(signOutcome.signedTransactionBase64);
             }
             if (!signature) {
               sendResponse({ ok: false, error: "Wallet did not return a transaction signature." });
@@ -2590,7 +2647,6 @@ chrome.runtime.onMessage.addListener(
           }
 
           case "PHOENIX_EXECUTE_PIP_ORDER": {
-            const prefs = await getPreferences();
             const ownerWallet = await resolveMainWalletAddress({
               allowInteractiveConnect: true,
               venue: "phoenix",
@@ -2636,16 +2692,12 @@ chrome.runtime.onMessage.addListener(
                 ownerWallet,
                 signerWallet: unlocked.publicKey,
                 order: msg.order,
-                rpcUrl: prefs.solanaRpcUrl,
               });
               const signed = await signWireTransactionWithSeed(
                 built.transactionBase64,
                 unlocked.seed32,
               );
-              const signature = await sendSignedWireTransaction(
-                signed.signedTransactionBase64,
-                prefs.solanaRpcUrl,
-              );
+              const signature = await sendSignedWireTransaction(signed.signedTransactionBase64);
 
               await broadcastTradeCalloutIfInRoom({
                 action: msg.order.orderType === "limit" ? "limit" : "opened",
@@ -2687,7 +2739,6 @@ chrome.runtime.onMessage.addListener(
               ownerWallet,
               signerWallet: ownerWallet,
               order: msg.order,
-              rpcUrl: prefs.solanaRpcUrl,
             });
 
             const signOutcome = await requestWalletViaOption1({
@@ -2708,10 +2759,7 @@ chrome.runtime.onMessage.addListener(
 
             let signature = signOutcome.signature ?? null;
             if (!signature && signOutcome.signedTransactionBase64) {
-              signature = await sendSignedWireTransaction(
-                signOutcome.signedTransactionBase64,
-                prefs.solanaRpcUrl,
-              );
+              signature = await sendSignedWireTransaction(signOutcome.signedTransactionBase64);
             }
 
             await broadcastTradeCalloutIfInRoom({
@@ -2735,39 +2783,33 @@ chrome.runtime.onMessage.addListener(
           }
 
           case "JUPITER_FETCH_5M_ROUNDS": {
-            const prefs = await getPreferences();
-            const jupiterRounds = await fetchJupiter5mRounds(prefs.jupiterApiKey);
+            const jupiterRounds = await fetchJupiter5mRounds();
             sendResponse({ ok: true, jupiterRounds });
             return;
           }
 
           case "JUPITER_FETCH_EVENTS": {
-            const prefs = await getPreferences();
             const jupiterEvents = await fetchJupiterEvents({
               category: msg.category,
               query: msg.query,
-              apiKey: prefs.jupiterApiKey,
             });
             sendResponse({ ok: true, jupiterEvents });
             return;
           }
 
           case "JUPITER_QUOTE_5M_ORDER": {
-            const prefs = await getPreferences();
             // Always quote balance-agnostically (dummy pubkey) so live payout previews never throw "Insufficient funds"
             const built = await buildJupiterOrder({
               ownerPubkey: undefined,
               marketId: msg.marketId,
               isYes: msg.isYes ?? true,
               depositUsd: msg.depositUsd,
-              apiKey: prefs.jupiterApiKey,
             });
             sendResponse({ ok: true, jupiterQuote: built.quote });
             return;
           }
 
           case "JUPITER_PLACE_5M_BET": {
-            const prefs = await getPreferences();
             const curStatus = (await getSessionState()).pipWallet;
             const shouldRefreshPip =
               curStatus.configured &&
@@ -2798,7 +2840,6 @@ chrome.runtime.onMessage.addListener(
                 marketId: msg.marketId,
                 isYes: orderIsYes,
                 depositUsd: msg.depositUsd,
-                apiKey: prefs.jupiterApiKey,
               });
 
               if (!built.transactionBase64) {
@@ -2826,14 +2867,10 @@ chrome.runtime.onMessage.addListener(
                 const exec = await executeJupiterSignedOrder({
                   signedTransactionBase64: signed.signedTransactionBase64,
                   executionContext: built.executionContext,
-                  apiKey: prefs.jupiterApiKey,
                 });
                 signature = exec.signature ?? signature;
               } else {
-                signature = await sendSignedWireTransaction(
-                  signed.signedTransactionBase64,
-                  prefs.solanaRpcUrl,
-                );
+                signature = await sendSignedWireTransaction(signed.signedTransactionBase64);
               }
 
               void refreshPipWalletStatus(true);
@@ -2866,7 +2903,6 @@ chrome.runtime.onMessage.addListener(
               marketId: msg.marketId,
               isYes: orderIsYes,
               depositUsd: msg.depositUsd,
-              apiKey: prefs.jupiterApiKey,
             });
 
             if (!ownerPubkey) {
@@ -2923,14 +2959,10 @@ chrome.runtime.onMessage.addListener(
               const exec = await executeJupiterSignedOrder({
                 signedTransactionBase64: signOutcome.signedTransactionBase64,
                 executionContext: built.executionContext,
-                apiKey: prefs.jupiterApiKey,
               });
               signature = exec.signature;
             } else if (sendDirectly && !signature && signOutcome.signedTransactionBase64) {
-              signature = await sendSignedWireTransaction(
-                signOutcome.signedTransactionBase64,
-                prefs.solanaRpcUrl,
-              );
+              signature = await sendSignedWireTransaction(signOutcome.signedTransactionBase64);
             }
 
             sendResponse({
@@ -2965,9 +2997,7 @@ chrome.runtime.onMessage.addListener(
               return;
             }
             const lists = await Promise.all(
-              owners.map((owner) =>
-                fetchJupiterPositions(owner, prefs.jupiterApiKey).catch(() => []),
-              ),
+              owners.map((owner) => fetchJupiterPositions(owner).catch(() => [])),
             );
             const seen = new Set<string>();
             const merged = lists.flat().filter((pos) => {
@@ -2976,12 +3006,6 @@ chrome.runtime.onMessage.addListener(
               return true;
             });
             sendResponse({ ok: true, jupiterPositions: merged });
-            return;
-          }
-
-          case "FETCH_CANDLES": {
-            const candles = await fetchPhoenixCandles(msg.symbol, msg.timeframe, 140);
-            sendResponse({ ok: true, candles });
             return;
           }
 
@@ -3013,9 +3037,9 @@ chrome.runtime.onMessage.addListener(
             (prev) => ({ ...prev, busy: false, error: message }),
             { pushToTabs: true },
           );
-          sendResponse({ ok: false, error: message, state } as BackgroundResponse);
+          sendResponse({ ok: false, error: message, state });
         } else {
-          sendResponse({ ok: false, error: message } as BackgroundResponse);
+          sendResponse({ ok: false, error: message });
         }
       }
     })();

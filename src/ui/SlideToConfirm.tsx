@@ -102,6 +102,7 @@ export const SlideToConfirm: React.FC<SlideToConfirmProps> = ({
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     if (!enabled) {
+      e.stopPropagation();
       if (!working) onDisabledAttempt?.();
       return;
     }
@@ -265,8 +266,6 @@ export const SlideToConfirm: React.FC<SlideToConfirmProps> = ({
           <ArrowRight size={17} strokeWidth={2.5} />
         )}
       </div>
-
-      <style>{`@keyframes calovan-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }`}</style>
     </div>
   );
 };

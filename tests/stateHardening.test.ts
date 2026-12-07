@@ -41,7 +41,6 @@ function makeSnapshot(
           laserPointers: {},
           tradeCallouts: [],
           activeCalloutBanner: null,
-          activeAlertBanner: null,
           reactions: [],
           notice: null,
           endsAt: 0,
@@ -59,7 +58,6 @@ function makeSnapshot(
     preferences: DEFAULT_PREFERENCES,
     pipWallet: DEFAULT_PIP_WALLET_STATUS,
     markPrices: {},
-    lastPrefillNotice: null,
   };
 }
 

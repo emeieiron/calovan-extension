@@ -13,7 +13,11 @@ import {
   Wallet,
   Zap,
 } from "lucide-react";
-import { MIN_OPTION2_SOL_GAS } from "../background/hybridExecutionPolicy";
+import {
+  checkPhoenixAuthorizationReadiness,
+  MIN_DELEGATE_TX_SOL_GAS,
+  MIN_OPTION2_SOL_GAS,
+} from "../background/hybridExecutionPolicy";
 import type { BackgroundResponse, UiToBackgroundMessage } from "../shared/extensionMessages";
 import { createVaultPasskey, verifyVaultPasskey } from "../shared/passkeyClient";
 import type { ExtensionStateSnapshot } from "../shared/roomTypes";
@@ -275,6 +279,17 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
     pipWallet.solBalance !== null &&
     pipWallet.solBalance < MIN_OPTION2_SOL_GAS;
 
+  const mainSolLow =
+    Boolean(preferences.walletAddress.trim()) &&
+    pipWallet.phoenixOwnerWallet === preferences.walletAddress.trim() &&
+    pipWallet.mainWalletSolBalance !== null &&
+    pipWallet.mainWalletSolBalance < MIN_DELEGATE_TX_SOL_GAS;
+
+  const authReadiness = checkPhoenixAuthorizationReadiness(pipWallet, preferences.walletAddress);
+  const revokeReadiness = checkPhoenixAuthorizationReadiness(pipWallet, preferences.walletAddress, {
+    revoke: true,
+  });
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       {/* Header */}
@@ -380,8 +395,42 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
               <Wallet size={10} />
               Main Wallet
             </div>
-            <div className="cal-tabular" style={{ fontSize: 12, fontWeight: 600, marginTop: 1 }}>
-              {preferences.walletAddress ? shortAddr(preferences.walletAddress) : "Not connected"}
+            <div
+              className="cal-tabular"
+              style={{
+                fontSize: 12,
+                fontWeight: 600,
+                marginTop: 1,
+                display: "flex",
+                alignItems: "center",
+                gap: 6,
+                flexWrap: "wrap",
+              }}
+            >
+              <span>
+                {preferences.walletAddress ? shortAddr(preferences.walletAddress) : "Not connected"}
+              </span>
+              {preferences.walletAddress &&
+                pipWallet.phoenixOwnerWallet === preferences.walletAddress.trim() && (
+                  <>
+                    {pipWallet.mainWalletUsdcBalance !== null && (
+                      <span style={{ fontSize: 10.5, fontWeight: 600, color: "#D6DCE6" }}>
+                        · ${pipWallet.mainWalletUsdcBalance.toFixed(2)}
+                      </span>
+                    )}
+                    {pipWallet.mainWalletSolBalance !== null && (
+                      <span
+                        style={{
+                          fontSize: 10.5,
+                          fontWeight: 600,
+                          color: mainSolLow ? "#F5B942" : "#8B93A1",
+                        }}
+                      >
+                        · {pipWallet.mainWalletSolBalance.toFixed(4)} SOL
+                      </span>
+                    )}
+                  </>
+                )}
             </div>
           </div>
           <div style={{ display: "flex", gap: 5, flexShrink: 0 }}>
@@ -567,23 +616,11 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                 </button>
               </div>
 
-              <div
-                className="cal-tabular"
-                style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, fontSize: 11 }}
-              >
-                <div style={{ padding: "6px 8px", borderRadius: 9, background: "rgba(255,255,255,0.04)" }}>
-                  <div style={{ fontSize: 9, color: "#8B93A1" }}>SOL Gas</div>
-                  <strong style={{ color: solLow ? "#F5B942" : "#F5F7FA" }}>
-                    {pipWallet.solBalance !== null ? `${pipWallet.solBalance.toFixed(4)} SOL` : "—"}
-                  </strong>
+              {pipWallet.unlockMethod === "passkey_assertion" && (
+                <div style={{ fontSize: 10, color: "#7C8594", lineHeight: 1.35 }}>
+                  Passkey-gated unlock (this authenticator did not expose WebAuthn PRF hardware key derivation).
                 </div>
-                <div style={{ padding: "6px 8px", borderRadius: 9, background: "rgba(255,255,255,0.04)" }}>
-                  <div style={{ fontSize: 9, color: "#8B93A1" }}>USDC (5m)</div>
-                  <strong style={{ color: (pipWallet.usdcBalance ?? 0) >= 5 ? "#C4F564" : "#F5F7FA" }}>
-                    {pipWallet.usdcBalance !== null ? `$${pipWallet.usdcBalance.toFixed(2)}` : "—"}
-                  </strong>
-                </div>
-              </div>
+              )}
 
               {!pipWallet.unlocked ? (
                 isLegacyPassphraseVault ? (
@@ -595,9 +632,10 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                         style={{ flex: 1, height: 32, fontSize: 11 }}
                         placeholder="Legacy passphrase to unlock"
                         value={legacyPassphrase}
+                        disabled={solLow}
                         onChange={(e) => setLegacyPassphrase(e.target.value)}
                         onKeyDown={(e) => {
-                          if (e.key === "Enter" && legacyPassphrase) {
+                          if (e.key === "Enter" && legacyPassphrase && !solLow) {
                             void runAction(
                               "unlock",
                               { type: "PIP_WALLET_UNLOCK", passphrase: legacyPassphrase },
@@ -613,7 +651,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                         type="button"
                         className="cal-pill-btn cal-btn-primary"
                         style={{ height: 32, padding: "0 12px", fontSize: 11 }}
-                        disabled={busyAction !== null || !legacyPassphrase}
+                        disabled={busyAction !== null || !legacyPassphrase || solLow}
                         onClick={() =>
                           void runAction(
                             "unlock",
@@ -629,21 +667,30 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                         Unlock
                       </button>
                     </div>
-                    <div style={{ fontSize: 10, color: "#7C8594" }}>
-                      Legacy passphrase key. Wipe below to switch to Passkey.
+                    <div style={{ fontSize: 10, color: solLow ? "#F5B942" : "#7C8594" }}>
+                      {solLow
+                        ? `Add ≥ ${MIN_OPTION2_SOL_GAS} SOL gas to this key to unlock 1-Click.`
+                        : "Legacy passphrase key. Wipe below to switch to Passkey."}
                     </div>
                   </div>
                 ) : (
-                  <button
-                    type="button"
-                    className="cal-pill-btn cal-btn-primary"
-                    style={{ width: "100%", height: 34, fontSize: 12 }}
-                    disabled={busyAction !== null}
-                    onClick={() => void handlePasskeyUnlock()}
-                  >
-                    <Fingerprint size={14} />
-                    {busyAction === "unlock" ? "Waiting for Passkey…" : "Unlock with Passkey"}
-                  </button>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                    <button
+                      type="button"
+                      className="cal-pill-btn cal-btn-primary"
+                      style={{ width: "100%", height: 34, fontSize: 12 }}
+                      disabled={busyAction !== null || solLow}
+                      onClick={() => void handlePasskeyUnlock()}
+                    >
+                      <Fingerprint size={14} />
+                      {busyAction === "unlock" ? "Waiting for Passkey…" : "Unlock with Passkey"}
+                    </button>
+                    {solLow && (
+                      <div style={{ fontSize: 10.5, color: "#F5B942", lineHeight: 1.4 }}>
+                        Add ≥ {MIN_OPTION2_SOL_GAS} SOL gas to this key to unlock 1-Click.
+                      </div>
+                    )}
+                  </div>
                 )
               ) : (
                 <div
@@ -660,7 +707,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                     <span style={{ fontSize: 11, fontWeight: 600, display: "inline-flex", alignItems: "center", gap: 4 }}>
                       <ShieldCheck size={12} color={pipWallet.phoenixDelegated ? "#C4F564" : "#64D9E7"} />
-                      Phoenix Trade Authority
+                      Phoenix Trade Permission
                     </span>
                     <span
                       style={{
@@ -669,45 +716,66 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                         color: pipWallet.phoenixDelegated ? "#C4F564" : "#F5B942",
                       }}
                     >
-                      {pipWallet.phoenixDelegated ? "Authorized" : "Pending"}
+                      {pipWallet.phoenixDelegated ? "Authorized" : "Not authorized"}
                     </span>
                   </div>
+                  <div style={{ fontSize: 10.5, color: "#8B93A1", lineHeight: 1.4 }}>
+                    {pipWallet.phoenixDelegated
+                      ? "Trade-only session permission active (cannot withdraw funds). Revoking submits a Solana transaction from your Main Wallet."
+                      : "One-time on-chain setup (not a trade): lets your session key place Phoenix orders without wallet popups. Cannot withdraw funds — your Main Wallet pays a tiny SOL fee once."}
+                  </div>
                   {!pipWallet.phoenixDelegated ? (
-                    <button
-                      type="button"
-                      className="cal-pill-btn cal-btn-primary"
-                      style={{ height: 30, fontSize: 11 }}
-                      disabled={busyAction !== null}
-                      onClick={() =>
-                        void runAction(
-                          "delegate",
-                          { type: "PHOENIX_AUTHORIZE_DELEGATE", revoke: false },
-                          (res) => {
-                            if (res.delegationResult) setNotice(res.delegationResult.message);
-                          },
-                        )
-                      }
-                    >
-                      {busyAction === "delegate" ? "Approve in Wallet…" : "Authorize Phoenix 1-Click"}
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        className="cal-pill-btn cal-btn-primary"
+                        style={{ height: 30, fontSize: 11 }}
+                        disabled={busyAction !== null || !authReadiness.ready}
+                        onClick={() =>
+                          void runAction(
+                            "delegate",
+                            { type: "PHOENIX_AUTHORIZE_DELEGATE", revoke: false },
+                            (res) => {
+                              if (res.delegationResult) setNotice(res.delegationResult.message);
+                            },
+                          )
+                        }
+                      >
+                        {busyAction === "delegate"
+                          ? "Approve in Wallet…"
+                          : "Authorize Phoenix 1-Click"}
+                      </button>
+                      {!authReadiness.ready && authReadiness.blocker && (
+                        <div style={{ fontSize: 10.5, color: "#F5B942", lineHeight: 1.4 }}>
+                          {authReadiness.blocker}
+                        </div>
+                      )}
+                    </>
                   ) : (
-                    <button
-                      type="button"
-                      className="cal-lg-chip"
-                      style={{ height: 28, color: "#FF766B", borderColor: "rgba(255,118,107,0.34)" }}
-                      disabled={busyAction !== null}
-                      onClick={() =>
-                        void runAction(
-                          "revoke",
-                          { type: "PHOENIX_AUTHORIZE_DELEGATE", revoke: true },
-                          (res) => {
-                            if (res.delegationResult) setNotice(res.delegationResult.message);
-                          },
-                        )
-                      }
-                    >
-                      {busyAction === "revoke" ? "Revoking…" : "Revoke Trade Authority"}
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        className="cal-lg-chip"
+                        style={{ height: 28, color: "#FF766B", borderColor: "rgba(255,118,107,0.34)" }}
+                        disabled={busyAction !== null || !revokeReadiness.ready}
+                        onClick={() =>
+                          void runAction(
+                            "revoke",
+                            { type: "PHOENIX_AUTHORIZE_DELEGATE", revoke: true },
+                            (res) => {
+                              if (res.delegationResult) setNotice(res.delegationResult.message);
+                            },
+                          )
+                        }
+                      >
+                        {busyAction === "revoke" ? "Revoking…" : "Revoke Trade Permission"}
+                      </button>
+                      {!revokeReadiness.ready && revokeReadiness.blocker && (
+                        <div style={{ fontSize: 10.5, color: "#F5B942", lineHeight: 1.4 }}>
+                          {revokeReadiness.blocker}
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
               )}

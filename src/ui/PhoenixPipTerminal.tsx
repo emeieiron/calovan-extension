@@ -1,8 +1,6 @@
 import React from "react";
 import type {
   BackgroundResponse,
-  OrderPrefillRequest,
-  OrderPrefillResult,
   UiToBackgroundMessage,
 } from "../shared/extensionMessages";
 import type { ExtensionStateSnapshot } from "../shared/roomTypes";
@@ -16,13 +14,9 @@ interface PhoenixPipTerminalProps {
   defaultTab?: CalovanMainTab;
   defaultPredictCategory?: PredictViewMode;
   onRequestModeResize?: (mode: "mini" | "full") => void;
-  pipWindow?: Window | null;
   onSendMessage: (
     msg: UiToBackgroundMessage,
   ) => Promise<BackgroundResponse | undefined> | Promise<unknown> | void;
-  onExecuteOrder?: (
-    request: OrderPrefillRequest,
-  ) => Promise<OrderPrefillResult | undefined>;
   onFocusPhoenixTab: (symbol: string) => void;
   onPinOnTop?: () => void;
   onClose: () => void;

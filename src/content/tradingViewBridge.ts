@@ -188,7 +188,7 @@ interface TrackedPositionLine {
 }
 
 function postToContent(payload: Record<string, unknown>): void {
-  window.postMessage({ source: BRIDGE_SOURCE, ...payload }, "*");
+  window.postMessage({ source: BRIDGE_SOURCE, ...payload }, window.location.origin);
 }
 
 export class PhoenixTradingViewBridge {

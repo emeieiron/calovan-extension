@@ -1,4 +1,6 @@
-export const DEFAULT_ROOM_BASE_URL = "https://live.mcxross.xyz";
+import { CALOVAN_ROOM_BASE_URL } from "./endpoints";
+
+export const DEFAULT_ROOM_BASE_URL = CALOVAN_ROOM_BASE_URL;
 
 export type ChartTimeframe =
   | "ONE_MINUTE"
@@ -44,15 +46,6 @@ export const TIMEFRAME_MS: Record<ChartTimeframe, number> = {
   ONE_MONTH: 2_592_000_000,
 };
 
-export const QUICK_TIMEFRAMES: ChartTimeframe[] = [
-  "ONE_MINUTE",
-  "FIVE_MINUTES",
-  "FIFTEEN_MINUTES",
-  "ONE_HOUR",
-  "FOUR_HOURS",
-  "ONE_DAY",
-];
-
 export type RoomReactionKind = "watching" | "setup" | "taking" | "fire";
 
 export const ROOM_REACTIONS: ReadonlyArray<{ kind: RoomReactionKind; label: string }> = [
@@ -77,7 +70,6 @@ export interface RoomParticipant {
   id: string;
   avatarSeed: number;
   displayName?: string;
-  avatarUrl?: string;
   venue?: string;
   role: "owner" | "editor";
 }
@@ -270,13 +262,7 @@ export type RoomSocketCommand =
       pnlPercent?: number;
       marketSymbol?: string;
     }
-  | { type: "react"; kind: RoomReactionKind; drawingId?: string }
-  | {
-      type: "price_alert_hit";
-      symbol: string;
-      targetPrice: number;
-      direction: "above" | "below";
-    };
+  | { type: "react"; kind: RoomReactionKind; drawingId?: string };
 
 export type RoomSocketEvent =
   | ({ type: "snapshot" } & RoomSnapshotDto)
@@ -302,7 +288,6 @@ export type RoomSocketEvent =
     }
   | { type: "trade_callout"; callout: RoomTradeCallout }
   | { type: "reaction_added"; reaction: RoomReaction }
-  | { type: "price_alert_hit"; alert: RoomPriceAlertHit }
   | { type: "room_ended" }
   | { type: "error"; message: string; code?: string; drawingId?: string };
 
@@ -314,9 +299,6 @@ export interface UserPreferences {
   autoFollowMarket: boolean;
   autoPipOnClose: boolean;
   autoPipOnTabSwitch: boolean;
-  jupiterApiKey: string;
-  solanaRpcUrl: string;
-  roomBaseUrl: string;
 }
 
 export const DEFAULT_PREFERENCES: UserPreferences = {
@@ -327,9 +309,6 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   autoFollowMarket: true,
   autoPipOnClose: true,
   autoPipOnTabSwitch: true,
-  jupiterApiKey: "",
-  solanaRpcUrl: "",
-  roomBaseUrl: DEFAULT_ROOM_BASE_URL,
 };
 
 export type PipWalletUnlockMethod = "passkey_prf" | "passkey_assertion" | "passphrase";
@@ -341,6 +320,8 @@ export interface PipWalletStatusSnapshot {
   publicKey: string | null;
   solBalance: number | null;
   usdcBalance: number | null;
+  mainWalletSolBalance: number | null;
+  mainWalletUsdcBalance: number | null;
   phoenixOwnerWallet: string | null;
   phoenixTraderExists: boolean | null;
   phoenixPositionAuthority: string | null;
@@ -356,6 +337,8 @@ export const DEFAULT_PIP_WALLET_STATUS: PipWalletStatusSnapshot = {
   publicKey: null,
   solBalance: null,
   usdcBalance: null,
+  mainWalletSolBalance: null,
+  mainWalletUsdcBalance: null,
   phoenixOwnerWallet: null,
   phoenixTraderExists: null,
   phoenixPositionAuthority: null,
@@ -402,7 +385,6 @@ export interface ActiveRoomState {
   laserPointers: Record<string, RoomLaserPointer>;
   tradeCallouts: RoomTradeCallout[];
   activeCalloutBanner: RoomTradeCallout | null;
-  activeAlertBanner: RoomPriceAlertHit | null;
   reactions: RoomReaction[];
   notice: string | null;
   endsAt: number;
@@ -418,5 +400,4 @@ export interface ExtensionStateSnapshot {
   preferences: UserPreferences;
   pipWallet: PipWalletStatusSnapshot;
   markPrices: Record<string, number>;
-  lastPrefillNotice: string | null;
 }

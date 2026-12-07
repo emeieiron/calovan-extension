@@ -1,16 +1,14 @@
 import { useEffect, useState } from "react";
+import { CALOVAN_ASSET_ICON_HOSTS, CALOVAN_ASSET_WORKER_URL } from "./endpoints";
 import { normalizeBaseSymbol } from "./roomReducer";
 
-export const DEFAULT_EDGE_WORKER_URL = "https://markets.mcxross.xyz";
+export const DEFAULT_EDGE_WORKER_URL = CALOVAN_ASSET_WORKER_URL;
 export const ASSET_MANIFEST_PATH = "/v1/assets/manifest.json";
 export const ASSET_CATALOG_STORAGE_KEY = "calovan_asset_catalog_v1";
 export const ASSET_CATALOG_TTL_MS = 6 * 60 * 60 * 1_000;
 export const MAX_ASSET_ICON_BYTES = 1024 * 1024;
 
-export const TRUSTED_ASSET_ICON_HOSTS = new Set<string>([
-  "markets.mcxross.xyz",
-  "flare.mcxross.xyz",
-]);
+export const TRUSTED_ASSET_ICON_HOSTS = new Set<string>(CALOVAN_ASSET_ICON_HOSTS);
 
 export interface AssetCatalogEntry {
   symbol: string;
@@ -393,9 +391,4 @@ export function useAssetCatalogState(): {
 
 export function useAssetCatalog(): Record<string, AssetCatalogEntry> {
   return useAssetCatalogState().assets;
-}
-
-export function useAssetMetadata(symbol: string): AssetCatalogEntry | null {
-  const assets = useAssetCatalog();
-  return lookupAssetMetadata(assets, symbol);
 }

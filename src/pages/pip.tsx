@@ -143,7 +143,6 @@ function StandalonePipApp() {
             defaultTab={defaultTab}
             defaultPredictCategory={defaultPredictCategory}
             onRequestModeResize={handleRequestModeResize}
-            pipWindow={docPip.pipWindow}
             onSendMessage={sendMessage}
             onFocusPhoenixTab={(sym) => {
               void sendMessage({ type: "FOCUS_PHOENIX_TAB", symbol: sym });
@@ -164,7 +163,6 @@ function StandalonePipApp() {
       defaultTab={defaultTab}
       defaultPredictCategory={defaultPredictCategory}
       onRequestModeResize={handleRequestModeResize}
-      pipWindow={window}
       onSendMessage={sendMessage}
       onFocusPhoenixTab={(sym) => {
         void sendMessage({ type: "FOCUS_PHOENIX_TAB", symbol: sym });

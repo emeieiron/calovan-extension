@@ -26,6 +26,11 @@ import {
 import { normalizeBaseSymbol } from "../shared/roomReducer";
 import type { PipWalletStatusSnapshot } from "../shared/roomTypes";
 import {
+  readStoredUsd,
+  saveStoredUsd,
+  STORAGE_PERPS_AMOUNT_KEY,
+} from "../shared/storageKeys";
+import {
   DEFAULT_PERP_VENUE_ID,
   PERP_VENUES,
   getPerpVenue,
@@ -36,8 +41,6 @@ import { AssetIcon } from "./AssetIcon";
 import { ClampedPopover, useDismissOnOutside } from "./ClampedPopover";
 import { PerpVenueIcon } from "./PerpVenueIcon";
 import { SlideToConfirm } from "./SlideToConfirm";
-
-export type IntentVenue = PerpVenueId;
 
 export interface IntentMirrorSeed {
   id: number;
@@ -70,23 +73,7 @@ interface IntentTradePanelProps {
   ) => Promise<BackgroundResponse | undefined> | Promise<unknown> | void;
 }
 
-const STORAGE_PERPS_AMOUNT_KEY = "calovan_intent_phoenix_usd_v1";
 const LEVERAGE_SCRUB_STEP_PX = 18;
-
-function readStoredUsd(key: string, fallback: number): number {
-  try {
-    const raw = window.localStorage.getItem(key);
-    const val = raw ? Number(raw) : NaN;
-    if (Number.isFinite(val) && val > 0) return val;
-  } catch {}
-  return fallback;
-}
-
-function saveStoredUsd(key: string, value: number): void {
-  try {
-    window.localStorage.setItem(key, String(value));
-  } catch {}
-}
 
 function formatUsdBalance(usd: number): string {
   if (!Number.isFinite(usd) || usd <= 0) return "$0.00";
@@ -119,11 +106,22 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
   const [isLong, setIsLong] = useState(true);
   const [leverage, setLeverage] = useState(5);
 
-  const [amountText, setAmountText] = useState(() =>
-    formatIntentAmount(readStoredUsd(STORAGE_PERPS_AMOUNT_KEY, 100)),
-  );
+  const [amountText, setAmountText] = useState(() => formatIntentAmount(100));
   const [amountFocused, setAmountFocused] = useState(false);
   const amountInputRef = useRef<HTMLInputElement | null>(null);
+  const amountDirtyRef = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    void readStoredUsd(STORAGE_PERPS_AMOUNT_KEY).then((saved) => {
+      if (active && saved !== null && !amountDirtyRef.current) {
+        setAmountText(formatIntentAmount(saved));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const [openMenu, setOpenMenu] = useState<"market" | "venue" | "leverage" | null>(null);
   const activeMenuWrapRef = useRef<HTMLDivElement | null>(null);
@@ -231,11 +229,13 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
 
   const updateAmount = (val: number) => {
     if (!Number.isFinite(val) || val <= 0) return;
+    amountDirtyRef.current = true;
     setAmountText(formatIntentAmount(val));
     saveStoredUsd(STORAGE_PERPS_AMOUNT_KEY, val);
   };
 
   const handleAmountChange = (raw: string) => {
+    amountDirtyRef.current = true;
     const cleaned = sanitizeAmountInput(raw);
     setAmountText(cleaned);
     const num = Number(cleaned);

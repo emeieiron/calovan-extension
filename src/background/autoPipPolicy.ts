@@ -26,7 +26,6 @@ export interface AnchorWindowRect {
 
 export const PIP_MINI_WIDTH = 392;
 export const PIP_MINI_HEIGHT = 138;
-export const PIP_MINI_CALLOUT_HEIGHT = 188;
 export const PIP_FULL_WIDTH = 412;
 export const PIP_FULL_HEIGHT = 532;
 

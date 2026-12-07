@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { resolveJupiterExecutionRoute } from "../background/hybridExecutionPolicy";
 import type { BackgroundResponse, UiToBackgroundMessage } from "../shared/extensionMessages";
-import { formatPrice } from "../shared/identicon";
+import { formatCompactUsd, formatPrice } from "../shared/identicon";
 import {
   formatIntentAmount,
   hasInsufficientFunds,
@@ -30,6 +30,11 @@ import {
 } from "../shared/intentTradeMath";
 import { normalizeBaseSymbol } from "../shared/roomReducer";
 import type { PipWalletStatusSnapshot } from "../shared/roomTypes";
+import {
+  readStoredUsd,
+  saveStoredUsd,
+  STORAGE_JUPITER_AMOUNT_KEY,
+} from "../shared/storageKeys";
 import {
   buildJupiterOrder,
   fetchJupiterEvents,
@@ -60,7 +65,6 @@ interface PredictPanelProps {
   loadingRounds: boolean;
   roundsError: string | null;
   walletAddress: string;
-  jupiterApiKey?: string;
   pipWallet: PipWalletStatusSnapshot;
   surface?: "popup" | "sidepanel" | "pip" | "overlay";
   wide?: boolean;
@@ -71,8 +75,6 @@ interface PredictPanelProps {
     msg: UiToBackgroundMessage,
   ) => Promise<BackgroundResponse | undefined> | Promise<unknown> | void;
 }
-
-const STORAGE_JUPITER_AMOUNT_KEY = "calovan_intent_jup_usd_v1";
 
 const PREDICT_CATEGORIES: ReadonlyArray<{
   id: PredictViewMode;
@@ -87,21 +89,6 @@ const PREDICT_CATEGORIES: ReadonlyArray<{
   { id: "tech", label: "Tech" },
 ];
 
-function readStoredStake(): number {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_JUPITER_AMOUNT_KEY);
-    const val = raw ? Number(raw) : NaN;
-    if (Number.isFinite(val) && val >= JUPITER_MIN_DEPOSIT_USD) return val;
-  } catch {}
-  return 10;
-}
-
-function saveStoredStake(val: number): void {
-  try {
-    window.localStorage.setItem(STORAGE_JUPITER_AMOUNT_KEY, String(val));
-  } catch {}
-}
-
 function formatCountdown(remainingSec: number): string {
   const s = Math.max(0, Math.floor(remainingSec));
   const mins = Math.floor(s / 60);
@@ -113,13 +100,6 @@ function formatCents(priceUsd: number): string {
   if (!Number.isFinite(priceUsd) || priceUsd <= 0) return "—";
   const c = Math.max(1, Math.min(99, Math.round(priceUsd * 100)));
   return `${c}¢`;
-}
-
-function formatCompactUsd(val: number): string {
-  if (!Number.isFinite(val) || val <= 0) return "—";
-  if (val >= 1_000_000) return `$${(val / 1_000_000).toFixed(val >= 10_000_000 ? 0 : 1)}M`;
-  if (val >= 1_000) return `$${(val / 1_000).toFixed(val >= 10_000 ? 0 : 1)}K`;
-  return `$${Math.round(val)}`;
 }
 
 function formatShortDate(sec: number | null): string | null {
@@ -202,6 +182,7 @@ const EventThumb: React.FC<{
           alt=""
           loading={eager ? "eager" : "lazy"}
           decoding="async"
+          referrerPolicy="no-referrer"
           onLoad={() => {
             loadedEventThumbUrls.add(imageUrl);
             setLoaded(true);
@@ -251,7 +232,6 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
   loadingRounds,
   roundsError,
   walletAddress,
-  jupiterApiKey,
   pipWallet,
   surface = "popup",
   wide = false,
@@ -280,9 +260,22 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
   const eventsReqIdRef = useRef(0);
 
   // Shared stake / quote / execution state
-  const [amountText, setAmountText] = useState(() => formatIntentAmount(readStoredStake()));
+  const [amountText, setAmountText] = useState(() => formatIntentAmount(10));
   const [amountFocused, setAmountFocused] = useState(false);
   const amountInputRef = useRef<HTMLInputElement | null>(null);
+  const stakeDirtyRef = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    void readStoredUsd(STORAGE_JUPITER_AMOUNT_KEY, JUPITER_MIN_DEPOSIT_USD).then((saved) => {
+      if (active && saved !== null && !stakeDirtyRef.current) {
+        setAmountText(formatIntentAmount(saved));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
   const [quote, setQuote] = useState<JupiterOrderQuote | null>(null);
   const [positions, setPositions] = useState<JupiterOpenPosition[]>([]);
   const [submitting, setSubmitting] = useState(false);
@@ -346,7 +339,6 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
           list = await fetchJupiterEvents({
             category: opts.cat,
             query: cleanQ || undefined,
-            apiKey: jupiterApiKey,
           });
           if (eventsReqIdRef.current !== reqId) return;
         } else if (!res.ok) {
@@ -367,7 +359,7 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
         }
       }
     },
-    [onSendMessage, jupiterApiKey],
+    [onSendMessage],
   );
 
   const isEventBrowseMode = searchOpen ? searchQuery.trim().length > 0 : category !== "5m";
@@ -435,7 +427,6 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
               marketId: activeMarketId,
               isYes: activeOrderIsYes,
               depositUsd: parsedAmount,
-              apiKey: jupiterApiKey,
             }).catch(() => null);
             if (!cancelled && direct) setQuote(direct.quote);
           }
@@ -446,7 +437,7 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [activeMarketId, activeOrderIsYes, parsedAmount, validAmount, onSendMessage, jupiterApiKey]);
+  }, [activeMarketId, activeOrderIsYes, parsedAmount, validAmount, onSendMessage]);
 
   // Load open Jupiter positions (only shown when non-empty)
   const loadPositions = useCallback(async () => {
@@ -514,16 +505,18 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
 
   const updateStake = (val: number) => {
     if (!Number.isFinite(val) || val <= 0) return;
+    stakeDirtyRef.current = true;
     setAmountText(formatIntentAmount(val));
-    saveStoredStake(val);
+    saveStoredUsd(STORAGE_JUPITER_AMOUNT_KEY, val);
   };
 
   const handleStakeChange = (raw: string) => {
+    stakeDirtyRef.current = true;
     const cleaned = sanitizeAmountInput(raw);
     setAmountText(cleaned);
     const num = Number(cleaned);
     if (Number.isFinite(num) && num >= JUPITER_MIN_DEPOSIT_USD) {
-      saveStoredStake(num);
+      saveStoredUsd(STORAGE_JUPITER_AMOUNT_KEY, num);
     }
   };
 

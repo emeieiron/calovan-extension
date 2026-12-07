@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, Search } from "lucide-react";
 import { lookupAssetMetadata, useAssetCatalogState } from "../shared/assetCatalog";
-import { formatPrice, formatSignedPercent } from "../shared/identicon";
+import { formatCompactUsd, formatPrice, formatSignedPercent } from "../shared/identicon";
 import { normalizeBaseSymbol } from "../shared/roomReducer";
 import type { PhoenixCandle } from "../shared/roomTypes";
 import type { PhoenixMarketMeta } from "../venues/phoenix/phoenixApi";
@@ -22,14 +22,6 @@ interface MarketSparklineCardProps {
   markets?: PhoenixMarketMeta[];
   marketOptions?: string[];
   onSelectSymbol?: (nextSymbol: string) => void;
-}
-
-function formatCompactUsd(val: number): string {
-  if (!Number.isFinite(val) || val <= 0) return "—";
-  if (val >= 1_000_000_000) return `$${(val / 1_000_000_000).toFixed(2)}B`;
-  if (val >= 1_000_000) return `$${(val / 1_000_000).toFixed(val >= 100_000_000 ? 0 : 1)}M`;
-  if (val >= 1_000) return `$${(val / 1_000).toFixed(val >= 100_000 ? 0 : 1)}K`;
-  return `$${Math.round(val)}`;
 }
 
 /**

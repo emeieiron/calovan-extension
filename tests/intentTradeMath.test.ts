@@ -6,6 +6,7 @@ import {
   formatIntentAmount,
   hasInsufficientFunds,
   intentLeverageStops,
+  resolveHeaderWalletUsdBalance,
   resolvePredictAvailableBalance,
   rubberBand,
   sanitizeAmountInput,
@@ -196,5 +197,40 @@ describe("intentTradeMath (Calovan Intent Trading sizing, leverage stops, liquid
         pipWalletUsdcBalance: 50,
       }),
     ).toBe(0);
+  });
+
+  it("resolves header Wallet pill USD balance cleanly across unconnected, main, and 1-Click accounts", () => {
+    expect(
+      resolveHeaderWalletUsdBalance({
+        walletAddress: "",
+        phoenixOwnerWallet: null,
+        mainWalletUsdcBalance: null,
+        pipWalletConfigured: false,
+        pipWalletPublicKey: null,
+        pipWalletUsdcBalance: null,
+      }),
+    ).toBeNull();
+
+    expect(
+      resolveHeaderWalletUsdBalance({
+        walletAddress: "3wof2CW87d97TXJSDpbD5jBkheTqA83TZRuJosg1iKuT",
+        phoenixOwnerWallet: "3wof2CW87d97TXJSDpbD5jBkheTqA83TZRuJosg1iKuT",
+        mainWalletUsdcBalance: 0,
+        pipWalletConfigured: true,
+        pipWalletPublicKey: "8jtn2CW87d97TXJSDpbD5jBkheTqA83TZRuJosg1ZNDf",
+        pipWalletUsdcBalance: 0,
+      }),
+    ).toBe(0);
+
+    expect(
+      resolveHeaderWalletUsdBalance({
+        walletAddress: "3wof2CW87d97TXJSDpbD5jBkheTqA83TZRuJosg1iKuT",
+        phoenixOwnerWallet: "3wof2CW87d97TXJSDpbD5jBkheTqA83TZRuJosg1iKuT",
+        mainWalletUsdcBalance: 120.5,
+        pipWalletConfigured: true,
+        pipWalletPublicKey: "8jtn2CW87d97TXJSDpbD5jBkheTqA83TZRuJosg1ZNDf",
+        pipWalletUsdcBalance: 24.25,
+      }),
+    ).toBe(144.75);
   });
 });

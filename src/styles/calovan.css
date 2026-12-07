@@ -55,19 +55,6 @@ button {
   font-variant-numeric: tabular-nums;
 }
 
-/* Ambient dark obsidian backdrop giving Popup, Side Panel & PiP real light to refract */
-.cal-glass-stage {
-  position: relative;
-  min-height: 100%;
-  background:
-    radial-gradient(280px 210px at 14% 12%, rgba(196, 245, 100, 0.14), transparent 68%),
-    radial-gradient(260px 210px at 88% 20%, rgba(100, 217, 231, 0.13), transparent 70%),
-    radial-gradient(300px 240px at 52% 94%, rgba(135, 82, 243, 0.13), transparent 72%),
-    linear-gradient(180deg var(--in-oklab), #06090f 0%, #04060a 100%);
-  color: var(--cal-text-primary);
-  isolation: isolate;
-}
-
 /* ===== LIQUID GLASS OPTICAL SURFACE (backed by liquidglass.dev createGlass) ===== */
 .cal-lg-surface {
   position: relative;
@@ -607,40 +594,6 @@ button {
   background: rgba(0, 0, 0, 0.5);
 }
 
-/* Legacy .cal-switch fallback */
-.cal-switch {
-  position: relative;
-  width: 38px;
-  height: 22px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.1);
-  padding: 0;
-  transition: background-color 160ms var(--cal-ease), border-color 160ms var(--cal-ease);
-  flex-shrink: 0;
-}
-
-.cal-switch[aria-checked="true"] {
-  background: var(--cal-accent);
-  border-color: var(--cal-accent);
-}
-
-.cal-switch-thumb {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 16px;
-  height: 16px;
-  border-radius: 999px;
-  background: var(--cal-text-secondary);
-  transition: transform 160ms var(--cal-ease), background-color 160ms var(--cal-ease);
-}
-
-.cal-switch[aria-checked="true"] .cal-switch-thumb {
-  transform: translateX(16px);
-  background: #070a06;
-}
-
 .cal-scroll {
   overflow-y: auto;
   scrollbar-width: thin;
@@ -1131,6 +1084,15 @@ button {
 .cal-market-picker-trigger:focus-visible {
   outline: 2px solid rgba(196, 245, 100, 0.55);
   outline-offset: 1px;
+}
+
+@keyframes calovan-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .cal-lg-popover button:not(:disabled):hover {

@@ -22,6 +22,7 @@ import {
   type Blockhash,
   type Instruction,
 } from "@solana/kit";
+import { PHOENIX_API_BASE } from "../../shared/endpoints";
 import type { PhoenixPipOrderRequest } from "../../shared/extensionMessages";
 import { normalizeBaseSymbol } from "../../shared/roomReducer";
 import {
@@ -30,7 +31,6 @@ import {
   resolveSolanaRpcUrl,
 } from "../solanaRpc";
 
-const PHOENIX_API_URL = "https://perp-api.phoenix.trade";
 const DEFAULT_MARKET_SLIPPAGE_BPS = 150; // 1.5% protective price band for IOC market orders
 
 let cachedClient: { rpcUrl: string; client: PhoenixClient } | null = null;
@@ -41,7 +41,7 @@ export function getPhoenixRiseClient(rpcUrl?: string): PhoenixClient {
     return cachedClient.client;
   }
   const client = createPhoenixClient({
-    apiUrl: PHOENIX_API_URL,
+    apiUrl: PHOENIX_API_BASE,
     rpcUrl: resolvedRpc,
     ws: false,
     pdaCache: { maxEntries: 512 },
