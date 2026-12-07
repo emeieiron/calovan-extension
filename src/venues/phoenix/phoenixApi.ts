@@ -274,13 +274,21 @@ export async function fetchPhoenixTraderCollateral(
   url.searchParams.set("traderPdaIndex", "0");
 
   const res = await fetch(url.toString(), { headers: { Accept: "application/json" } });
-  if (res.status === 404 || !res.ok) {
+  if (res.status === 404) {
+    // Wallet has never initialized/funded a Phoenix trader account -> unequivocally $0 free margin
+    return { freeCollateralUsd: 0, effectiveCollateralUsd: 0 };
+  }
+  if (!res.ok) {
     return { freeCollateralUsd: null, effectiveCollateralUsd: null };
   }
   const data = (await res.json()) as {
     snapshot?: { subaccounts?: RawPhoenixSubaccountSnapshot[] };
   };
-  return extractPhoenixFreeCollateral(data.snapshot?.subaccounts ?? []);
+  const subaccounts = data.snapshot?.subaccounts ?? [];
+  if (subaccounts.length === 0) {
+    return { freeCollateralUsd: 0, effectiveCollateralUsd: 0 };
+  }
+  return extractPhoenixFreeCollateral(subaccounts);
 }
 
 export function mapPhoenixSubaccountsToPositions(

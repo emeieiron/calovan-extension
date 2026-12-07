@@ -40,6 +40,7 @@ interface RoomMiniChartProps {
   markPrice: number;
   change24h: number | null;
   timeframe: ChartTimeframe;
+  height?: number;
   onChangeTimeframe: (tf: ChartTimeframe) => void;
   onSendMessage: (msg: UiToBackgroundMessage) => Promise<void> | void;
 }
@@ -147,6 +148,7 @@ export const RoomMiniChart: React.FC<RoomMiniChartProps> = ({
   markPrice,
   change24h,
   timeframe,
+  height = 172,
   onChangeTimeframe,
   onSendMessage,
 }) => {
@@ -157,11 +159,12 @@ export const RoomMiniChart: React.FC<RoomMiniChartProps> = ({
   const [hoverPoint, setHoverPoint] = useState<ChartPoint | null>(null);
   const [chartWidth, setChartWidth] = useState(352);
 
+  const canvasBoxRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const lastLaserSentRef = useRef(0);
   const laserActiveRef = useRef(false);
 
-  const chartHeight = 172;
+  const chartHeight = height;
 
   useEffect(() => {
     if (!canDraw && tool !== "POINTER" && tool !== "LASER") {
@@ -171,7 +174,7 @@ export const RoomMiniChart: React.FC<RoomMiniChartProps> = ({
   }, [canDraw, tool]);
 
   useEffect(() => {
-    const el = svgRef.current;
+    const el = canvasBoxRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     const update = () => {
       const rect = el.getBoundingClientRect();
@@ -194,7 +197,8 @@ export const RoomMiniChart: React.FC<RoomMiniChartProps> = ({
     }
   }, [tool, onSendMessage]);
 
-  const visibleCandles = useMemo(() => candles.slice(-52), [candles]);
+  const maxCandles = chartWidth >= 480 ? 74 : 52;
+  const visibleCandles = useMemo(() => candles.slice(-maxCandles), [candles, maxCandles]);
 
   const geom = useMemo(
     () =>
@@ -206,7 +210,7 @@ export const RoomMiniChart: React.FC<RoomMiniChartProps> = ({
         width: chartWidth,
         height: chartHeight,
       }),
-    [visibleCandles, room.drawings, markPrice, timeframe, chartWidth],
+    [visibleCandles, room.drawings, markPrice, timeframe, chartWidth, chartHeight],
   );
 
   const draftDrawing = useMemo(() => {
@@ -687,6 +691,7 @@ export const RoomMiniChart: React.FC<RoomMiniChartProps> = ({
 
       {/* 2. Interactive Candlestick + Synced Drawings SVG Canvas */}
       <div
+        ref={canvasBoxRef}
         style={{
           position: "relative",
           width: "100%",

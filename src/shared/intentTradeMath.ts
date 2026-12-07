@@ -150,3 +150,32 @@ export function hasInsufficientFunds(
   if (!Number.isFinite(requiredUsd) || requiredUsd <= 0) return false;
   return requiredUsd > Math.max(0, availableUsd) + 1e-6;
 }
+
+/**
+ * Resolves the spendable USDC balance across the user's linked main wallet and/or unlocked
+ * 1-Click session key for Jupiter Predictions so unfunded accounts disable the slider upfront.
+ */
+export function resolvePredictAvailableBalance(params: {
+  walletAddress: string;
+  walletUsdcBalance: number | null;
+  pipWalletConfigured: boolean;
+  pipWalletUnlocked: boolean;
+  pipWalletUsdcBalance: number | null;
+}): number | null {
+  const hasMainWallet = params.walletAddress.trim().length > 0;
+  const hasActivePip = params.pipWalletConfigured && params.pipWalletUnlocked;
+
+  if (hasMainWallet && hasActivePip) {
+    if (params.walletUsdcBalance !== null && params.pipWalletUsdcBalance !== null) {
+      return Math.max(params.walletUsdcBalance, params.pipWalletUsdcBalance);
+    }
+    return null;
+  }
+  if (hasMainWallet) {
+    return params.walletUsdcBalance;
+  }
+  if (hasActivePip) {
+    return params.pipWalletUsdcBalance;
+  }
+  return null;
+}

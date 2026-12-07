@@ -33,6 +33,7 @@ import {
 } from "../venues/perpsRegistry";
 import type { PhoenixMarketMeta } from "../venues/phoenix/phoenixApi";
 import { AssetIcon } from "./AssetIcon";
+import { ClampedPopover, useDismissOnOutside } from "./ClampedPopover";
 import { PerpVenueIcon } from "./PerpVenueIcon";
 import { SlideToConfirm } from "./SlideToConfirm";
 
@@ -125,6 +126,7 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
   const amountInputRef = useRef<HTMLInputElement | null>(null);
 
   const [openMenu, setOpenMenu] = useState<"market" | "venue" | "leverage" | null>(null);
+  const activeMenuWrapRef = useRef<HTMLDivElement | null>(null);
   const [freeCollateralUsd, setFreeCollateralUsd] = useState<number | null>(null);
   const [attemptedInsufficient, setAttemptedInsufficient] = useState(false);
 
@@ -186,6 +188,8 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
   useEffect(() => {
     void loadPhoenixCollateral();
   }, [loadPhoenixCollateral]);
+
+  useDismissOnOutside(openMenu !== null, activeMenuWrapRef, () => setOpenMenu(null));
 
   const parsedAmountUsd = Number(amountText);
   const validAmountUsd = Number.isFinite(parsedAmountUsd) && parsedAmountUsd > 0;
@@ -334,6 +338,7 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
           void loadPhoenixCollateral();
         } else {
           setReceipt({ status: "failed", title: "Order not placed", subtitle: ex.message });
+          void loadPhoenixCollateral();
         }
       } else {
         setReceipt({
@@ -341,6 +346,7 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
           title: "Order not placed",
           subtitle: res && !res.ok ? res.error : "Could not reach execution service.",
         });
+        void loadPhoenixCollateral();
       }
     } catch (err) {
       setReceipt({
@@ -432,12 +438,7 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
   const slideLabel = `Slide to ${isLong ? "Long" : "Short"} ${symbol}${notionalLabel ? ` · ${notionalLabel}` : ""}`;
 
   return (
-    <div
-      onClick={() => {
-        if (openMenu) setOpenMenu(null);
-      }}
-      style={{ display: "flex", flexDirection: "column", gap: 12, position: "relative" }}
-    >
+    <div style={{ display: "flex", flexDirection: "column", gap: 12, position: "relative" }}>
       {/* 1. Liquid Glass Perps Intent Composer Card */}
       <div
         className="cal-lg-card"
@@ -484,7 +485,10 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
           <span>on</span>
 
           {/* Market Token */}
-          <div style={{ position: "relative", display: "inline-flex" }}>
+          <div
+            ref={openMenu === "market" ? activeMenuWrapRef : undefined}
+            style={{ position: "relative", display: "inline-flex" }}
+          >
             <button
               type="button"
               onClick={(e) => {
@@ -501,15 +505,14 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
             </button>
 
             {openMenu === "market" && (
-              <div
+              <ClampedPopover
                 className="cal-lg-popover cal-scroll"
-                onClick={(e) => e.stopPropagation()}
                 style={{
                   position: "absolute",
                   top: "calc(100% + 6px)",
                   left: 0,
                   zIndex: 40,
-                  minWidth: 168,
+                  width: 204,
                   maxHeight: 205,
                   display: "flex",
                   flexDirection: "column",
@@ -576,14 +579,17 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
                     </button>
                   );
                 })}
-              </div>
+              </ClampedPopover>
             )}
           </div>
 
           <span>via</span>
 
           {/* Extensible Perps Venue Token */}
-          <div style={{ position: "relative", display: "inline-flex" }}>
+          <div
+            ref={openMenu === "venue" ? activeMenuWrapRef : undefined}
+            style={{ position: "relative", display: "inline-flex" }}
+          >
             <button
               type="button"
               onClick={(e) => {
@@ -600,15 +606,14 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
             </button>
 
             {openMenu === "venue" && (
-              <div
+              <ClampedPopover
                 className="cal-lg-popover"
-                onClick={(e) => e.stopPropagation()}
                 style={{
                   position: "absolute",
                   top: "calc(100% + 6px)",
                   left: 0,
                   zIndex: 40,
-                  minWidth: 168,
+                  minWidth: 184,
                   display: "flex",
                   flexDirection: "column",
                   gap: 2,
@@ -655,7 +660,7 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
                 >
                   More perp venues coming soon
                 </div>
-              </div>
+              </ClampedPopover>
             )}
           </div>
 
@@ -737,7 +742,10 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
           <span>at</span>
 
           {/* Leverage Token */}
-          <div style={{ position: "relative", display: "inline-flex" }}>
+          <div
+            ref={openMenu === "leverage" ? activeMenuWrapRef : undefined}
+            style={{ position: "relative", display: "inline-flex" }}
+          >
             <button
               type="button"
               onClick={(e) => e.stopPropagation()}
@@ -763,15 +771,14 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
             </button>
 
             {openMenu === "leverage" && (
-              <div
+              <ClampedPopover
                 className="cal-lg-popover cal-scroll"
-                onClick={(e) => e.stopPropagation()}
                 style={{
                   position: "absolute",
                   top: "calc(100% + 6px)",
                   left: 0,
                   zIndex: 40,
-                  minWidth: 88,
+                  minWidth: 92,
                   maxHeight: 190,
                   display: "flex",
                   flexDirection: "column",
@@ -807,7 +814,7 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
                     </button>
                   );
                 })}
-              </div>
+              </ClampedPopover>
             )}
           </div>
 
@@ -820,7 +827,8 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
-            gap: 8,
+            flexWrap: "wrap",
+            gap: "6px 8px",
             paddingTop: 10,
             borderTop: "1px solid rgba(255, 255, 255, 0.08)",
           }}
@@ -848,8 +856,7 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
               fontSize: 11,
               color: "#8B93A1",
               textAlign: "right",
-              overflow: "hidden",
-              textOverflow: "ellipsis",
+              marginLeft: "auto",
               whiteSpace: "nowrap",
             }}
           >

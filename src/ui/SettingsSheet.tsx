@@ -2,8 +2,6 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   Check,
-  ChevronDown,
-  ChevronUp,
   Copy,
   Fingerprint,
   KeyRound,
@@ -42,7 +40,6 @@ function shortAddr(addr: string | null | undefined): string {
  * Unified Settings sheet (tucked cleanly behind the single gear icon):
  * 1. Wallet & 1-Click Trading (no "Option 1 / Option 2" engineering jargon)
  * 2. Room & Extension Preferences (Display name, Privacy, Auto-PiP)
- * 3. Collapsible Advanced fold (Custom Solana RPC & Jupiter API Key)
  */
 export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   snapshot,
@@ -75,14 +72,10 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
 
   const [aliasDraft, setAliasDraft] = useState(preferences.displayName);
   const [walletDraft, setWalletDraft] = useState(preferences.walletAddress);
-  const [rpcDraft, setRpcDraft] = useState(preferences.solanaRpcUrl);
-  const [jupKeyDraft, setJupKeyDraft] = useState(preferences.jupiterApiKey);
-  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [manualWalletOpen, setManualWalletOpen] = useState(false);
 
   const aliasFocusedRef = useRef(false);
   const walletFocusedRef = useRef(false);
-  const jupKeyFocusedRef = useRef(false);
 
   useEffect(() => {
     if (!aliasFocusedRef.current) setAliasDraft(preferences.displayName);
@@ -91,10 +84,6 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   useEffect(() => {
     if (!walletFocusedRef.current) setWalletDraft(preferences.walletAddress);
   }, [preferences.walletAddress]);
-
-  useEffect(() => {
-    if (!jupKeyFocusedRef.current) setJupKeyDraft(preferences.jupiterApiKey);
-  }, [preferences.jupiterApiKey]);
 
   const runAction = async (
     actionName: string,
@@ -353,8 +342,9 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
         </div>
       )}
 
-      {/* Group 1: Wallet & 1-Click Trading */}
-      <div className="cal-lg-card" style={{ padding: 12, display: "flex", flexDirection: "column", gap: 10 }}>
+      <div className="cal-settings-grid">
+        {/* Group 1: Wallet & 1-Click Trading */}
+        <div className="cal-lg-card" style={{ padding: 12, display: "flex", flexDirection: "column", gap: 10 }}>
         <div
           style={{
             fontSize: 10,
@@ -935,72 +925,6 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
           onChange={(v) => void onSendMessage({ type: "UPDATE_PREFERENCES", patch: { autoPipOnClose: v } })}
         />
       </div>
-
-      {/* Group 3: Collapsible Advanced */}
-      <div className="cal-lg-card" style={{ padding: "9px 12px", display: "flex", flexDirection: "column", gap: 8 }}>
-        <button
-          type="button"
-          className="cal-btn-ghost"
-          onClick={() => setAdvancedOpen((v) => !v)}
-          style={{
-            padding: 0,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            fontSize: 11,
-            fontWeight: 600,
-            color: "#8B93A1",
-          }}
-        >
-          <span>ADVANCED (RPC &amp; API KEYS)</span>
-          {advancedOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-        </button>
-
-        {advancedOpen && (
-          <div style={{ display: "flex", flexDirection: "column", gap: 8, paddingTop: 2 }}>
-            <div style={{ display: "flex", gap: 6 }}>
-              <input
-                type="url"
-                className="cal-input"
-                style={{ flex: 1, height: 32, fontSize: 11 }}
-                placeholder="Custom Solana RPC URL (optional)"
-                value={rpcDraft}
-                onChange={(e) => setRpcDraft(e.target.value)}
-              />
-              <button
-                type="button"
-                className="cal-lg-chip"
-                onClick={() =>
-                  void runAction(
-                    "rpc",
-                    { type: "UPDATE_PREFERENCES", patch: { solanaRpcUrl: rpcDraft.trim() } },
-                    () => setNotice("Saved RPC endpoint."),
-                  )
-                }
-              >
-                Save
-              </button>
-            </div>
-            <input
-              type="password"
-              className="cal-input"
-              style={{ height: 32, fontSize: 11 }}
-              placeholder="Jupiter API key (optional · portal.jup.ag)"
-              value={jupKeyDraft}
-              onFocus={() => {
-                jupKeyFocusedRef.current = true;
-              }}
-              onChange={(e) => setJupKeyDraft(e.target.value)}
-              onBlur={() => {
-                jupKeyFocusedRef.current = false;
-                void onSendMessage({
-                  type: "UPDATE_PREFERENCES",
-                  patch: { jupiterApiKey: jupKeyDraft.trim() },
-                });
-              }}
-            />
-          </div>
-        )}
       </div>
     </div>
   );

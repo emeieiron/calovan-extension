@@ -140,6 +140,7 @@ export type UiToBackgroundMessage =
   | { type: "SET_DOCUMENT_PIP_OPEN"; open: boolean }
   | { type: "APPLY_SETUP_TO_TAB"; prefill: OrderPrefillRequest }
   | { type: "PHOENIX_FETCH_COLLATERAL" }
+  | { type: "FETCH_WALLET_BALANCES"; walletAddress?: string }
   | { type: "PHOENIX_EXECUTE_PIP_ORDER"; order: PhoenixPipOrderRequest }
   | { type: "PHOENIX_AUTHORIZE_DELEGATE"; revoke?: boolean }
   | { type: "CONNECT_WALLET_VIA_SIGNER" }
@@ -270,6 +271,7 @@ export type BackgroundResponse =
       candles?: PhoenixCandle[];
       prefill?: OrderPrefillResult;
       phoenixCollateral?: { freeCollateralUsd: number | null; effectiveCollateralUsd: number | null };
+      walletBalances?: { walletAddress: string; solBalance: number; usdcBalance: number };
       phoenixExecution?: PhoenixOrderExecutionResult;
       pipWallet?: PipWalletStatusSnapshot;
       passkeyChallenge?: PasskeyPrepareChallenge;

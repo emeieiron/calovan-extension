@@ -6,6 +6,7 @@ import {
   formatIntentAmount,
   hasInsufficientFunds,
   intentLeverageStops,
+  resolvePredictAvailableBalance,
   rubberBand,
   sanitizeAmountInput,
 } from "../src/shared/intentTradeMath";
@@ -120,5 +121,80 @@ describe("intentTradeMath (Calovan Intent Trading sizing, leverage stops, liquid
     expect(hasInsufficientFunds(50, 50)).toBe(false);
     expect(hasInsufficientFunds(50, 120)).toBe(false);
     expect(hasInsufficientFunds(0, 0)).toBe(false);
+  });
+
+  it("resolves spendable Predict USDC balance across main wallet and active 1-Click session key", () => {
+    // Unconnected account stays unknown (null) so user can slide to trigger wallet connect
+    expect(
+      resolvePredictAvailableBalance({
+        walletAddress: "",
+        walletUsdcBalance: null,
+        pipWalletConfigured: false,
+        pipWalletUnlocked: false,
+        pipWalletUsdcBalance: null,
+      }),
+    ).toBeNull();
+
+    // Linked main wallet with $0 USDC resolves immediately to 0 (disables unfunded slider upfront)
+    expect(
+      resolvePredictAvailableBalance({
+        walletAddress: "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
+        walletUsdcBalance: 0,
+        pipWalletConfigured: false,
+        pipWalletUnlocked: false,
+        pipWalletUsdcBalance: null,
+      }),
+    ).toBe(0);
+
+    // Active 1-Click session wallet alone with $0 USDC resolves immediately to 0
+    expect(
+      resolvePredictAvailableBalance({
+        walletAddress: "",
+        walletUsdcBalance: null,
+        pipWalletConfigured: true,
+        pipWalletUnlocked: true,
+        pipWalletUsdcBalance: 0,
+      }),
+    ).toBe(0);
+
+    // Both linked main wallet and unlocked 1-Click wallet present: uses max spendable balance
+    expect(
+      resolvePredictAvailableBalance({
+        walletAddress: "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
+        walletUsdcBalance: 0,
+        pipWalletConfigured: true,
+        pipWalletUnlocked: true,
+        pipWalletUsdcBalance: 0,
+      }),
+    ).toBe(0);
+    expect(
+      resolvePredictAvailableBalance({
+        walletAddress: "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
+        walletUsdcBalance: 0,
+        pipWalletConfigured: true,
+        pipWalletUnlocked: true,
+        pipWalletUsdcBalance: 42.5,
+      }),
+    ).toBe(42.5);
+    expect(
+      resolvePredictAvailableBalance({
+        walletAddress: "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
+        walletUsdcBalance: 120,
+        pipWalletConfigured: true,
+        pipWalletUnlocked: true,
+        pipWalletUsdcBalance: 0,
+      }),
+    ).toBe(120);
+
+    // Locked 1-Click key does not override an unfunded linked main wallet
+    expect(
+      resolvePredictAvailableBalance({
+        walletAddress: "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
+        walletUsdcBalance: 0,
+        pipWalletConfigured: true,
+        pipWalletUnlocked: false,
+        pipWalletUsdcBalance: 50,
+      }),
+    ).toBe(0);
   });
 });

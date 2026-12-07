@@ -84,7 +84,7 @@ export function parsePhoenixMarketStats(
   };
 }
 
-function parseLevels(rawLevels: unknown, limit = 6): PhoenixBookLevel[] {
+function parseLevels(rawLevels: unknown, limit = 10): PhoenixBookLevel[] {
   if (!Array.isArray(rawLevels)) return [];
   const out: PhoenixBookLevel[] = [];
   for (const row of rawLevels) {
@@ -104,8 +104,8 @@ export function parsePhoenixL2Book(
   fallbackSymbol: string,
 ): PhoenixOrderBook | null {
   const symbol = normalizeBaseSymbol(String(raw.coin ?? raw.symbol ?? fallbackSymbol)) || fallbackSymbol;
-  const bids = parseLevels(raw.bids, 5);
-  const asks = parseLevels(raw.asks, 5);
+  const bids = parseLevels(raw.bids, 10);
+  const asks = parseLevels(raw.asks, 10);
   if (bids.length === 0 && asks.length === 0) return null;
 
   const bestBid = bids[0]?.price ?? null;

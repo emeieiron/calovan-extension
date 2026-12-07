@@ -1878,6 +1878,13 @@ chrome.runtime.onMessage.addListener(
                 state = await getFullSnapshot();
               }
             }
+            if (
+              state.pipWallet.lastCheckedAtMs === null &&
+              (state.pipWallet.configured || state.preferences.walletAddress.trim().length > 0)
+            ) {
+              // Hydrate live balances & Phoenix delegation in background so UI can gate unfunded sliders upfront
+              void refreshPipWalletStatus(true);
+            }
             sendResponse({ ok: true, state });
             return;
           }
@@ -2274,6 +2281,25 @@ chrome.runtime.onMessage.addListener(
             const prefs = await getPreferences();
             const phoenixCollateral = await fetchPhoenixTraderCollateral(prefs.walletAddress);
             sendResponse({ ok: true, phoenixCollateral });
+            return;
+          }
+
+          case "FETCH_WALLET_BALANCES": {
+            const prefs = await getPreferences();
+            const target = (msg.walletAddress ?? prefs.walletAddress).trim();
+            if (!target || !isValidSolanaAddress(target)) {
+              sendResponse({ ok: true });
+              return;
+            }
+            const balances = await fetchSolAndUsdcBalances(target, prefs.solanaRpcUrl);
+            sendResponse({
+              ok: true,
+              walletBalances: {
+                walletAddress: target,
+                solBalance: balances.solBalance,
+                usdcBalance: balances.usdcBalance,
+              },
+            });
             return;
           }
 

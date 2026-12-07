@@ -1034,3 +1034,106 @@ button {
 [data-calovan-theme="flat"] .cal-shimmer--cyan {
   background: #132026;
 }
+
+/* ===== CONTAINER-AWARE RESPONSIVE LAYOUT (Wide Side Panel & Resized PiP) ===== */
+.cal-shell-container {
+  container-type: inline-size;
+  container-name: cal-shell;
+}
+
+.cal-shell-inner {
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+}
+
+.cal-predict-events-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+@container cal-shell (min-width: 480px) {
+  .cal-predict-events-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px;
+  }
+}
+
+@container cal-shell (min-width: 820px) {
+  .cal-predict-events-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+}
+
+.cal-settings-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+@container cal-shell (min-width: 480px) {
+  .cal-settings-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.cal-room-lobby-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+@container cal-shell (min-width: 480px) {
+  .cal-room-lobby-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+  }
+}
+
+.cal-room-secondary-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 11px;
+  align-items: start;
+}
+
+@container cal-shell (min-width: 480px) {
+  .cal-room-secondary-grid {
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  }
+}
+
+.cal-market-picker-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex-shrink: 0;
+  margin: -5px -8px;
+  padding: 5px 8px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  transition: background-color 140ms var(--cal-ease), border-color 140ms var(--cal-ease);
+}
+
+.cal-market-picker-trigger:hover,
+.cal-market-picker-trigger.is-open {
+  background: rgba(255, 255, 255, 0.055);
+  border-color: rgba(255, 255, 255, 0.09);
+}
+
+.cal-market-picker-trigger:focus-visible {
+  outline: 2px solid rgba(196, 245, 100, 0.55);
+  outline-offset: 1px;
+}
+
+.cal-lg-popover button:not(:disabled):hover {
+  background: rgba(255, 255, 255, 0.08) !important;
+  color: #ffffff !important;
+}
