@@ -11,7 +11,6 @@ import {
   Flame,
   Globe,
   Landmark,
-  RefreshCw,
   Search,
   Sparkles,
   Trophy,
@@ -817,7 +816,7 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
     }
   };
 
-  const handleRefresh = () => {
+  const handleRefresh = useCallback(() => {
     void loadPredictBalances(true);
     void loadPositions();
     void loadProfile();
@@ -831,7 +830,37 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
       return;
     }
     void loadEvents({ cat: category, force: true });
-  };
+  }, [
+    loadPredictBalances,
+    loadPositions,
+    loadProfile,
+    loadTradingStatus,
+    searchOpen,
+    searchQuery,
+    category,
+    onRefreshRounds,
+    loadEvents,
+  ]);
+
+  // Silently refresh predictions & balances when returning focus (replaces manual Refresh button)
+  const lastFocusRefreshRef = useRef(0);
+  useEffect(() => {
+    const refreshOnReturn = () => {
+      const now = Date.now();
+      if (now - lastFocusRefreshRef.current < 15_000) return;
+      lastFocusRefreshRef.current = now;
+      handleRefresh();
+    };
+    const onVis = () => {
+      if (document.visibilityState === "visible") refreshOnReturn();
+    };
+    window.addEventListener("focus", refreshOnReturn);
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      window.removeEventListener("focus", refreshOnReturn);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [handleRefresh]);
 
   if (receipt) {
     const failed = receipt.status === "failed";
@@ -1189,8 +1218,8 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
           </div>
         )}
 
-        <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
-          {!searchOpen && (
+        {!searchOpen && (
+          <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
             <button
               type="button"
               className="cal-lg-icon-btn"
@@ -1204,17 +1233,8 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
             >
               <Search size={11} />
             </button>
-          )}
-          <button
-            type="button"
-            className="cal-lg-icon-btn"
-            title="Refresh predictions"
-            style={{ width: 28, height: 28 }}
-            onClick={handleRefresh}
-          >
-            <RefreshCw size={11} />
-          </button>
-        </div>
+          </div>
+        )}
       </div>
 
       {/* 2A. 5-MINUTE CRYPTO ROUNDS VIEW */}

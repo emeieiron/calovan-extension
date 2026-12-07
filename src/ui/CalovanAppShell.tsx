@@ -19,10 +19,7 @@ import type {
 import { resolveHeaderWalletUsdBalance } from "../shared/intentTradeMath";
 import { normalizeBaseSymbol } from "../shared/roomReducer";
 import type { ChartTimeframe, ExtensionStateSnapshot } from "../shared/roomTypes";
-import {
-  fetchJupiter5mRounds,
-  type Jupiter5mRound,
-} from "../venues/jupiter/jupiterPredictionApi";
+import { fetchJupiter5mRounds, type Jupiter5mRound } from "../venues/jupiter/jupiterPredictionApi";
 import {
   PhoenixMarketStreamClient,
   type PhoenixStreamSnapshot,
@@ -59,7 +56,6 @@ export interface CalovanAppShellProps {
   onOpenSidePanel?: () => void;
   onFocusPhoenixTab?: (symbol: string) => void;
   onApplySetup?: (prefill: OrderPrefillRequest) => void;
-  onDetectWallet?: () => Promise<string | null>;
   tvConnected?: boolean;
   laserEnabled?: boolean;
   onToggleLaser?: () => void;
@@ -87,7 +83,6 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
   onOpenSidePanel,
   onFocusPhoenixTab,
   onApplySetup,
-  onDetectWallet,
   tvConnected = false,
   laserEnabled = false,
   onToggleLaser,
@@ -444,12 +439,7 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
       </button>
 
       {onClose && (
-        <button
-          type="button"
-          className="cal-lg-icon-btn"
-          title="Close"
-          onClick={onClose}
-        >
+        <button type="button" className="cal-lg-icon-btn" title="Close" onClick={onClose}>
           <X size={13} />
         </button>
       )}
@@ -580,7 +570,6 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
           snapshot={snapshot}
           surface={surface}
           onSendMessage={onSendMessage}
-          onDetectWallet={onDetectWallet}
           onClose={() => setSettingsOpen(false)}
         />
       ) : activeTab === "perps" ? (
@@ -810,8 +799,7 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
     </div>
   );
 
-  const surfaceTone =
-    activeTab === "predict" || activeTab === "room" ? "cyan" : "obsidian";
+  const surfaceTone = activeTab === "predict" || activeTab === "room" ? "cyan" : "obsidian";
 
   if (isFloatingSurface) {
     return (

@@ -8,7 +8,6 @@ import {
   Fingerprint,
   KeyRound,
   Lock,
-  RefreshCw,
   Sparkles,
   Trash2,
   Unlock,
@@ -38,7 +37,6 @@ interface SettingsSheetProps {
   onSendMessage: (
     msg: UiToBackgroundMessage,
   ) => Promise<BackgroundResponse | undefined> | Promise<unknown> | void;
-  onDetectWallet?: () => Promise<string | null>;
   onClose: () => void;
 }
 
@@ -58,7 +56,6 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   snapshot,
   surface = "popup",
   onSendMessage,
-  onDetectWallet,
   onClose,
 }) => {
   const { preferences, pipWallet } = snapshot;
@@ -101,6 +98,29 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
 
   const aliasFocusedRef = useRef(false);
   const walletFocusedRef = useRef(false);
+  const lastAutoRefreshAtRef = useRef(0);
+
+  // Auto-refresh balances, delegation & page wallet detection on open and when returning focus
+  useEffect(() => {
+    const triggerSilentRefresh = () => {
+      const now = Date.now();
+      if (now - lastAutoRefreshAtRef.current < 5_000) return;
+      lastAutoRefreshAtRef.current = now;
+      void Promise.resolve(onSendMessage({ type: "PIP_WALLET_REFRESH_STATUS" })).catch(() => {});
+    };
+
+    triggerSilentRefresh();
+    const onFocus = () => triggerSilentRefresh();
+    const onVis = () => {
+      if (document.visibilityState === "visible") triggerSilentRefresh();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [onSendMessage]);
 
   useEffect(() => {
     if (pipWallet.solBalance !== null) {
@@ -314,19 +334,6 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
     setManualWalletOpen(false);
   };
 
-  const handleDetectWallet = async () => {
-    if (!onDetectWallet) return;
-    setError(null);
-    const detected = await onDetectWallet();
-    if (detected && isValidSolanaAddress(detected)) {
-      setWalletDraft(detected);
-      await onSendMessage({ type: "LINK_WALLET", walletAddress: detected });
-      setNotice(`Linked ${shortAddr(detected)} from page.`);
-    } else {
-      setError("Connect Phantom or Solflare on phoenix.trade first.");
-    }
-  };
-
   const solLow =
     pipWallet.configured &&
     pipWallet.solBalance !== null &&
@@ -406,23 +413,6 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
         >
           <ArrowLeft size={15} />
           <span>Settings</span>
-        </button>
-
-        <button
-          type="button"
-          className="cal-lg-icon-btn"
-          title="Refresh balances & venue status"
-          disabled={busyAction !== null}
-          onClick={() => void runAction("refresh", { type: "PIP_WALLET_REFRESH_STATUS" })}
-        >
-          <RefreshCw
-            size={12}
-            style={
-              busyAction === "refresh"
-                ? { animation: "calovan-spin 0.8s linear infinite" }
-                : undefined
-            }
-          />
         </button>
       </div>
 
@@ -536,15 +526,6 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                 </div>
               </div>
               <div style={{ display: "flex", gap: 5, flexShrink: 0 }}>
-                {onDetectWallet && (
-                  <button
-                    type="button"
-                    className="cal-lg-chip"
-                    onClick={() => void handleDetectWallet()}
-                  >
-                    Detect
-                  </button>
-                )}
                 <button
                   type="button"
                   className={`cal-lg-chip ${!hasMainWallet ? "cal-lg-chip--lime" : ""}`}

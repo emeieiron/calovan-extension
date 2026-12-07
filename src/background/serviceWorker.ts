@@ -977,6 +977,8 @@ async function closeAutoStandalonePipIfOpen(): Promise<void> {
 
 // --- Hybrid Option 1 + Option 2 Wallet Vault & Companion Signer Helpers ---
 
+let suppressAutoDetectWallet = false;
+
 async function refreshPipWalletStatus(queryRpc = true): Promise<PipWalletStatusSnapshot> {
   const [encrypted, unlocked, prefs, currentSession] = await Promise.all([
     readEncryptedVaultRecord(),
@@ -986,7 +988,18 @@ async function refreshPipWalletStatus(queryRpc = true): Promise<PipWalletStatusS
   ]);
 
   const publicKey = encrypted?.publicKey ?? null;
-  const mainWallet = isValidSolanaAddress(prefs.walletAddress) ? prefs.walletAddress.trim() : "";
+  let mainWallet = isValidSolanaAddress(prefs.walletAddress) ? prefs.walletAddress.trim() : "";
+
+  // Auto-detect an already-connected wallet on any open Phoenix tab (replaces manual Detect button)
+  if (queryRpc && !mainWallet && !suppressAutoDetectWallet) {
+    const detected = await resolveMainWalletAddress({
+      allowInteractiveConnect: false,
+      venue: "calovan",
+    }).catch(() => "");
+    if (detected && isValidSolanaAddress(detected)) {
+      mainWallet = detected.trim();
+    }
+  }
 
   let solBalance =
     publicKey && currentSession.pipWallet.publicKey === publicKey
@@ -2253,7 +2266,9 @@ chrome.runtime.onMessage.addListener(
           }
 
           case "LINK_WALLET": {
-            const nextPrefs = await savePreferences({ walletAddress: msg.walletAddress.trim() });
+            const trimmed = msg.walletAddress.trim();
+            suppressAutoDetectWallet = !trimmed;
+            const nextPrefs = await savePreferences({ walletAddress: trimmed });
             const session = await getSessionState();
             if (session.room) {
               await sendToOffscreen({
@@ -2431,6 +2446,7 @@ chrome.runtime.onMessage.addListener(
           }
 
           case "CONNECT_WALLET_VIA_SIGNER": {
+            suppressAutoDetectWallet = false;
             const addr = await resolveMainWalletAddress({
               allowInteractiveConnect: true,
               venue: "calovan",

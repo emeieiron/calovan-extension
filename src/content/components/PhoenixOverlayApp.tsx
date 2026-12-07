@@ -18,10 +18,7 @@ import {
   PIP_MINI_HEIGHT,
   PIP_MINI_WIDTH,
 } from "../../background/autoPipPolicy";
-import type {
-  OrderPrefillRequest,
-  OrderPrefillResult,
-} from "../../shared/extensionMessages";
+import type { OrderPrefillRequest, OrderPrefillResult } from "../../shared/extensionMessages";
 import {
   formatPrice,
   formatSignedPercent,
@@ -89,14 +86,17 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
   const pillRef = useRef<HTMLDivElement | null>(null);
   const dragOffsetRef = useRef({ x: 0, y: 0 });
 
-  const runPrefill = useCallback(async (prefill: OrderPrefillRequest): Promise<OrderPrefillResult> => {
-    const result = await phoenixSiteAdapter.prefillOrderForm(prefill);
-    setPrefillToast(result);
-    setTimeout(() => {
-      setPrefillToast((prev) => (prev === result ? null : prev));
-    }, 6_500);
-    return result;
-  }, []);
+  const runPrefill = useCallback(
+    async (prefill: OrderPrefillRequest): Promise<OrderPrefillResult> => {
+      const result = await phoenixSiteAdapter.prefillOrderForm(prefill);
+      setPrefillToast(result);
+      setTimeout(() => {
+        setPrefillToast((prev) => (prev === result ? null : prev));
+      }, 6_500);
+      return result;
+    },
+    [],
+  );
 
   const signJupiterTxFromPage = useCallback(
     (params: {
@@ -198,6 +198,35 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
     onSignJupiterTx: signJupiterTxFromPage,
     onReadWalletFromTab: detectWalletFromPage,
   });
+
+  // Silently auto-detect an already-connected Phoenix page wallet (no manual Detect button needed)
+  const autoDetectedWalletRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (snapshot.preferences.walletAddress.trim()) return;
+    let cancelled = false;
+
+    const tryAutoDetect = async () => {
+      const detected = await detectWalletFromPage();
+      if (cancelled || !detected || autoDetectedWalletRef.current === detected) return;
+      autoDetectedWalletRef.current = detected;
+      await sendMessage({ type: "LINK_WALLET", walletAddress: detected });
+    };
+
+    void tryAutoDetect();
+    const hydrateTimer = window.setTimeout(() => void tryAutoDetect(), 1_600);
+    const onFocus = () => void tryAutoDetect();
+    const onVis = () => {
+      if (document.visibilityState === "visible") void tryAutoDetect();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(hydrateTimer);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [snapshot.preferences.walletAddress, detectWalletFromPage, sendMessage]);
 
   const [pipMode, setPipMode] = useState<"mini" | "full">("mini");
   const autoOpenedDocPipRef = useRef(false);
@@ -339,21 +368,19 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
   useEffect(() => {
     const onWindowMessage = (event: MessageEvent) => {
       if (event.source !== window || event.origin !== window.location.origin) return;
-      const data = event.data as
-        | {
-            source?: string;
-            type?: string;
-            url?: string;
-            connected?: boolean;
-            chartSymbol?: string | null;
-            drawing?: SyncedChartDrawing;
-            drawingId?: string | null;
-            timeframe?: ChartTimeframe;
-            viewport?: RoomViewport;
-            timeMs?: number | null;
-            price?: number | null;
-          }
-        | null;
+      const data = event.data as {
+        source?: string;
+        type?: string;
+        url?: string;
+        connected?: boolean;
+        chartSymbol?: string | null;
+        drawing?: SyncedChartDrawing;
+        drawingId?: string | null;
+        timeframe?: ChartTimeframe;
+        viewport?: RoomViewport;
+        timeMs?: number | null;
+        price?: number | null;
+      } | null;
       if (!data || data.source !== "calovan-page-bridge") return;
 
       switch (data.type) {
@@ -458,8 +485,7 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
   // Push live room state into MAIN-world TradingView bridge whenever room/prices/laser change
   useEffect(() => {
     const room = snapshot.room;
-    const activeMark =
-      snapshot.markPrices[(room?.marketSymbol || marketSymbol).toUpperCase()] ?? 0;
+    const activeMark = snapshot.markPrices[(room?.marketSymbol || marketSymbol).toUpperCase()] ?? 0;
 
     const payload: TvSyncStatePayload = {
       pageMarketSymbol: marketSymbol,
@@ -503,9 +529,7 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
   useEffect(() => {
     window.addEventListener("resize", reclampBar);
     const obs =
-      typeof ResizeObserver === "function"
-        ? new ResizeObserver(() => reclampBar())
-        : null;
+      typeof ResizeObserver === "function" ? new ResizeObserver(() => reclampBar()) : null;
     if (obs && pillRef.current) obs.observe(pillRef.current);
     reclampBar();
     return () => {
@@ -636,224 +660,228 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
               height: 44,
             }}
           >
-          {/* Accessible Drag Handle */}
-          <button
-            type="button"
-            aria-label="Move Calovan bar. Use arrow keys to move."
-            onPointerDown={handleDragPointerDown}
-            onPointerMove={handleDragPointerMove}
-            onLostPointerCapture={handleDragLostCapture}
-            onKeyDown={handleDragKeyDown}
-            style={{
-              width: 24,
-              height: 28,
-              border: "none",
-              borderRadius: 999,
-              background: "transparent",
-              color: "#8B8D89",
-              display: "inline-flex",
-              alignItems: "center",
-              justifyContent: "center",
-              cursor: dragging ? "grabbing" : "grab",
-              touchAction: "none",
-              WebkitUserSelect: "none",
-              userSelect: "none",
-              padding: 0,
-            }}
-          >
-            <GripVertical size={14} />
-          </button>
+            {/* Accessible Drag Handle */}
+            <button
+              type="button"
+              aria-label="Move Calovan bar. Use arrow keys to move."
+              onPointerDown={handleDragPointerDown}
+              onPointerMove={handleDragPointerMove}
+              onLostPointerCapture={handleDragLostCapture}
+              onKeyDown={handleDragKeyDown}
+              style={{
+                width: 24,
+                height: 28,
+                border: "none",
+                borderRadius: 999,
+                background: "transparent",
+                color: "#8B8D89",
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                cursor: dragging ? "grabbing" : "grab",
+                touchAction: "none",
+                WebkitUserSelect: "none",
+                userSelect: "none",
+                padding: 0,
+              }}
+            >
+              <GripVertical size={14} />
+            </button>
 
-          {!room ? (
-            <>
-              <button
-                type="button"
-                onClick={() => setDrawerOpen((v) => !v)}
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 8,
-                  background: "transparent",
-                  border: "none",
-                  padding: "0 4px 0 0",
-                  fontSize: 13,
-                  fontWeight: 600,
-                }}
-              >
-                <CalovanLogo size={20} framed />
-                <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-                  <span>Calovan ·</span>
-                  <AssetIcon symbol={marketSymbol} size={15} />
-                  <span>{marketSymbol}</span>
-                </span>
-                <span style={{ color: "#8B8D89", fontWeight: 500, fontSize: 12 }}>Live Room</span>
-                {drawerOpen ? <ChevronUp size={14} color="#8B8D89" /> : <ChevronDown size={14} color="#8B8D89" />}
-              </button>
-              {pip.supported && (
+            {!room ? (
+              <>
                 <button
                   type="button"
-                  title={
-                    pip.isOpen
-                      ? "Close Phoenix Picture-in-Picture"
-                      : "Open always-on-top Phoenix Picture-in-Picture"
-                  }
-                  onClick={handleToggleHeaderPip}
+                  onClick={() => setDrawerOpen((v) => !v)}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 8,
+                    background: "transparent",
+                    border: "none",
+                    padding: "0 4px 0 0",
+                    fontSize: 13,
+                    fontWeight: 600,
+                  }}
+                >
+                  <CalovanLogo size={20} framed />
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                    <span>Calovan ·</span>
+                    <AssetIcon symbol={marketSymbol} size={15} />
+                    <span>{marketSymbol}</span>
+                  </span>
+                  <span style={{ color: "#8B8D89", fontWeight: 500, fontSize: 12 }}>Live Room</span>
+                  {drawerOpen ? (
+                    <ChevronUp size={14} color="#8B8D89" />
+                  ) : (
+                    <ChevronDown size={14} color="#8B8D89" />
+                  )}
+                </button>
+                {pip.supported && (
+                  <button
+                    type="button"
+                    title={
+                      pip.isOpen
+                        ? "Close Phoenix Picture-in-Picture"
+                        : "Open always-on-top Phoenix Picture-in-Picture"
+                    }
+                    onClick={handleToggleHeaderPip}
+                    style={{
+                      width: 30,
+                      height: 30,
+                      borderRadius: 999,
+                      border: `1px solid ${pip.isOpen ? "#64D9E7" : "#2A2A2A"}`,
+                      background: pip.isOpen ? "#232323" : "transparent",
+                      color: pip.isOpen ? "#64D9E7" : "#A3A3A3",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    <PictureInPicture2 size={14} />
+                  </button>
+                )}
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setDrawerOpen((v) => !v)}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 7,
+                    background: "transparent",
+                    border: "none",
+                    padding: "0 2px",
+                    fontSize: 13,
+                    fontWeight: 600,
+                  }}
+                >
+                  <span className={room.connected ? "cal-dot-live" : "cal-dot-offline"} />
+                  <AssetIcon symbol={room.marketSymbol} size={16} />
+                  <span className="cal-tabular">
+                    {room.marketSymbol} · {room.roomId}
+                  </span>
+                </button>
+
+                <RoomAvatarStack
+                  participants={room.participants}
+                  activeSpeakerId={voice.activeSpeakerId}
+                  size={22}
+                />
+
+                {/* Mic Toggle */}
+                <button
+                  type="button"
+                  title={voice.micMuted ? "Unmute voice" : "Mute voice"}
+                  onClick={() => void sendMessage({ type: "TOGGLE_MIC" })}
                   style={{
                     width: 30,
                     height: 30,
                     borderRadius: 999,
-                    border: `1px solid ${pip.isOpen ? "#64D9E7" : "#2A2A2A"}`,
-                    background: pip.isOpen ? "#232323" : "transparent",
-                    color: pip.isOpen ? "#64D9E7" : "#A3A3A3",
+                    border: `1px solid ${voice.micMuted ? "#2A2A2A" : "#C4F564"}`,
+                    background: voice.micMuted ? "#232323" : "#C4F564",
+                    color: voice.micMuted ? "#F5F5F5" : "#0A0A0A",
                     display: "inline-flex",
                     alignItems: "center",
                     justifyContent: "center",
                   }}
                 >
-                  <PictureInPicture2 size={14} />
+                  {voice.micMuted ? <MicOff size={14} /> : <Mic size={14} />}
                 </button>
-              )}
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                onClick={() => setDrawerOpen((v) => !v)}
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 7,
-                  background: "transparent",
-                  border: "none",
-                  padding: "0 2px",
-                  fontSize: 13,
-                  fontWeight: 600,
-                }}
-              >
-                <span className={room.connected ? "cal-dot-live" : "cal-dot-offline"} />
-                <AssetIcon symbol={room.marketSymbol} size={16} />
-                <span className="cal-tabular">
-                  {room.marketSymbol} · {room.roomId}
-                </span>
-              </button>
 
-              <RoomAvatarStack
-                participants={room.participants}
-                activeSpeakerId={voice.activeSpeakerId}
-                size={22}
-              />
-
-              {/* Mic Toggle */}
-              <button
-                type="button"
-                title={voice.micMuted ? "Unmute voice" : "Mute voice"}
-                onClick={() => void sendMessage({ type: "TOGGLE_MIC" })}
-                style={{
-                  width: 30,
-                  height: 30,
-                  borderRadius: 999,
-                  border: `1px solid ${voice.micMuted ? "#2A2A2A" : "#C4F564"}`,
-                  background: voice.micMuted ? "#232323" : "#C4F564",
-                  color: voice.micMuted ? "#F5F5F5" : "#0A0A0A",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                {voice.micMuted ? <MicOff size={14} /> : <Mic size={14} />}
-              </button>
-
-              {/* Reactions Tray Button */}
-              <button
-                type="button"
-                title="Quick room reactions"
-                onClick={() => setReactionsOpen((v) => !v)}
-                style={{
-                  width: 30,
-                  height: 30,
-                  borderRadius: 999,
-                  border: `1px solid ${reactionsOpen ? "#C4F564" : "#2A2A2A"}`,
-                  background: reactionsOpen ? "#232323" : "transparent",
-                  color: reactionsOpen ? "#C4F564" : "#A3A3A3",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                <Sparkles size={14} />
-              </button>
-
-              {/* Live Laser Pointer Toggle (directly on Phoenix's TradingView chart) */}
-              <button
-                type="button"
-                title={
-                  laserEnabled
-                    ? "Disable laser pointer on TradingView"
-                    : "Share live laser pointer on TradingView (or hold Alt)"
-                }
-                onClick={() => setLaserEnabled((v) => !v)}
-                style={{
-                  width: 30,
-                  height: 30,
-                  borderRadius: 999,
-                  border: `1px solid ${laserEnabled ? "#C4F564" : "#2A2A2A"}`,
-                  background: laserEnabled ? "#232323" : "transparent",
-                  color: laserEnabled ? "#C4F564" : "#A3A3A3",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                <Crosshair size={14} />
-              </button>
-
-              {/* Always-On-Top Phoenix Picture-in-Picture Toggle */}
-              {pip.supported && (
+                {/* Reactions Tray Button */}
                 <button
                   type="button"
-                  title={
-                    pip.isOpen
-                      ? "Close Phoenix Picture-in-Picture"
-                      : "Pop out always-on-top Phoenix PiP terminal"
-                  }
-                  onClick={handleToggleHeaderPip}
+                  title="Quick room reactions"
+                  onClick={() => setReactionsOpen((v) => !v)}
                   style={{
                     width: 30,
                     height: 30,
                     borderRadius: 999,
-                    border: `1px solid ${pip.isOpen ? "#64D9E7" : "#2A2A2A"}`,
-                    background: pip.isOpen ? "#232323" : "transparent",
-                    color: pip.isOpen ? "#64D9E7" : "#A3A3A3",
+                    border: `1px solid ${reactionsOpen ? "#C4F564" : "#2A2A2A"}`,
+                    background: reactionsOpen ? "#232323" : "transparent",
+                    color: reactionsOpen ? "#C4F564" : "#A3A3A3",
                     display: "inline-flex",
                     alignItems: "center",
                     justifyContent: "center",
                   }}
                 >
-                  <PictureInPicture2 size={14} />
+                  <Sparkles size={14} />
                 </button>
-              )}
 
-              {/* Drawer Expand */}
-              <button
-                type="button"
-                title={drawerOpen ? "Collapse room drawer" : "Open room drawer"}
-                onClick={() => setDrawerOpen((v) => !v)}
-                style={{
-                  width: 28,
-                  height: 28,
-                  borderRadius: 999,
-                  border: "none",
-                  background: "transparent",
-                  color: "#A3A3A3",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                {drawerOpen ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
-              </button>
-            </>
-          )}
+                {/* Live Laser Pointer Toggle (directly on Phoenix's TradingView chart) */}
+                <button
+                  type="button"
+                  title={
+                    laserEnabled
+                      ? "Disable laser pointer on TradingView"
+                      : "Share live laser pointer on TradingView (or hold Alt)"
+                  }
+                  onClick={() => setLaserEnabled((v) => !v)}
+                  style={{
+                    width: 30,
+                    height: 30,
+                    borderRadius: 999,
+                    border: `1px solid ${laserEnabled ? "#C4F564" : "#2A2A2A"}`,
+                    background: laserEnabled ? "#232323" : "transparent",
+                    color: laserEnabled ? "#C4F564" : "#A3A3A3",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <Crosshair size={14} />
+                </button>
+
+                {/* Always-On-Top Phoenix Picture-in-Picture Toggle */}
+                {pip.supported && (
+                  <button
+                    type="button"
+                    title={
+                      pip.isOpen
+                        ? "Close Phoenix Picture-in-Picture"
+                        : "Pop out always-on-top Phoenix PiP terminal"
+                    }
+                    onClick={handleToggleHeaderPip}
+                    style={{
+                      width: 30,
+                      height: 30,
+                      borderRadius: 999,
+                      border: `1px solid ${pip.isOpen ? "#64D9E7" : "#2A2A2A"}`,
+                      background: pip.isOpen ? "#232323" : "transparent",
+                      color: pip.isOpen ? "#64D9E7" : "#A3A3A3",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    <PictureInPicture2 size={14} />
+                  </button>
+                )}
+
+                {/* Drawer Expand */}
+                <button
+                  type="button"
+                  title={drawerOpen ? "Collapse room drawer" : "Open room drawer"}
+                  onClick={() => setDrawerOpen((v) => !v)}
+                  style={{
+                    width: 28,
+                    height: 28,
+                    borderRadius: 999,
+                    border: "none",
+                    background: "transparent",
+                    color: "#A3A3A3",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  {drawerOpen ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+                </button>
+              </>
+            )}
           </div>
         </GlassSurface>
 
@@ -924,73 +952,88 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
         )}
 
         {/* Floating Live Trade Callout Banner */}
-        {room?.activeCalloutBanner && (() => {
-          const callout = room.activeCalloutBanner;
-          const who = roomParticipantDisplayLabel(
-            room.participants.find((p) => p.id === callout.participantId),
-            callout.participantId,
-          );
-          return (
-            <GlassSurface
-              radius={18}
-              refraction={16}
-              bezel={0.35}
-              blur={8}
-              tone={callout.isLong ? "lime" : "coral"}
-              style={{
-                padding: "10px 12px 10px 10px",
-                width: Math.min(340, responsivePanelWidth),
-              }}
-            >
-              <div style={{ display: "flex", gap: 10, alignItems: "stretch" }}>
-                <span
-                  style={{
-                    width: 3,
-                    borderRadius: 999,
-                    background: callout.isLong ? "#C4F564" : "#FF766B",
-                    boxShadow: callout.isLong
-                      ? "0 0 10px rgba(196,245,100,0.75)"
-                      : "0 0 10px rgba(255,118,107,0.75)",
-                    flexShrink: 0,
-                  }}
-                />
-                <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 6, fontSize: 12 }}>
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                    <strong>{who}</strong>
-                    <span style={{ color: "#8B93A1", fontSize: 10 }}>Verified Callout</span>
-                  </div>
-                  <div className="cal-tabular" style={{ color: "#F5F7FA" }}>
-                    {callout.action}{" "}
-                    <strong style={{ color: callout.isLong ? "#C4F564" : "#FF766B" }}>
-                      {callout.isLong ? "LONG" : "SHORT"}{" "}
-                      {callout.marketSymbol || room.marketSymbol}
-                    </strong>{" "}
-                    @ {formatPrice(callout.price)}
-                    {callout.leverage ? ` · ${callout.leverage}x` : ""}
-                    {callout.pnlPercent !== undefined
-                      ? ` (${formatSignedPercent(callout.pnlPercent)})`
-                      : ""}
-                  </div>
-                  <button
-                    type="button"
-                    className="cal-pill-btn cal-btn-primary"
-                    style={{ height: 28, fontSize: 12 }}
-                    onClick={() =>
-                      void runPrefill({
-                        marketId: callout.marketSymbol || room.marketSymbol,
-                        isLong: callout.isLong,
-                        entryPrice: callout.price,
-                        leverage: callout.leverage,
-                      })
-                    }
+        {room?.activeCalloutBanner &&
+          (() => {
+            const callout = room.activeCalloutBanner;
+            const who = roomParticipantDisplayLabel(
+              room.participants.find((p) => p.id === callout.participantId),
+              callout.participantId,
+            );
+            return (
+              <GlassSurface
+                radius={18}
+                refraction={16}
+                bezel={0.35}
+                blur={8}
+                tone={callout.isLong ? "lime" : "coral"}
+                style={{
+                  padding: "10px 12px 10px 10px",
+                  width: Math.min(340, responsivePanelWidth),
+                }}
+              >
+                <div style={{ display: "flex", gap: 10, alignItems: "stretch" }}>
+                  <span
+                    style={{
+                      width: 3,
+                      borderRadius: 999,
+                      background: callout.isLong ? "#C4F564" : "#FF766B",
+                      boxShadow: callout.isLong
+                        ? "0 0 10px rgba(196,245,100,0.75)"
+                        : "0 0 10px rgba(255,118,107,0.75)",
+                      flexShrink: 0,
+                    }}
+                  />
+                  <div
+                    style={{
+                      flex: 1,
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 6,
+                      fontSize: 12,
+                    }}
                   >
-                    Apply on Phoenix
-                  </button>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                      }}
+                    >
+                      <strong>{who}</strong>
+                      <span style={{ color: "#8B93A1", fontSize: 10 }}>Verified Callout</span>
+                    </div>
+                    <div className="cal-tabular" style={{ color: "#F5F7FA" }}>
+                      {callout.action}{" "}
+                      <strong style={{ color: callout.isLong ? "#C4F564" : "#FF766B" }}>
+                        {callout.isLong ? "LONG" : "SHORT"}{" "}
+                        {callout.marketSymbol || room.marketSymbol}
+                      </strong>{" "}
+                      @ {formatPrice(callout.price)}
+                      {callout.leverage ? ` · ${callout.leverage}x` : ""}
+                      {callout.pnlPercent !== undefined
+                        ? ` (${formatSignedPercent(callout.pnlPercent)})`
+                        : ""}
+                    </div>
+                    <button
+                      type="button"
+                      className="cal-pill-btn cal-btn-primary"
+                      style={{ height: 28, fontSize: 12 }}
+                      onClick={() =>
+                        void runPrefill({
+                          marketId: callout.marketSymbol || room.marketSymbol,
+                          isLong: callout.isLong,
+                          entryPrice: callout.price,
+                          leverage: callout.leverage,
+                        })
+                      }
+                    >
+                      Apply on Phoenix
+                    </button>
+                  </div>
                 </div>
-              </div>
-            </GlassSurface>
-          );
-        })()}
+              </GlassSurface>
+            );
+          })()}
 
         {/* Floating Reaction Chips */}
         {room && room.reactions.length > 0 && (
@@ -1041,7 +1084,9 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
             }}
           >
             <div style={{ fontSize: 12, display: "flex", flexDirection: "column", gap: 6 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div
+                style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}
+              >
                 <strong style={{ color: "#64D9E7" }}>Phoenix Ticket Updated</strong>
                 <button
                   type="button"
@@ -1062,12 +1107,27 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
                   Set manually (or open TP/SL): {prefillToast.missingFields.join(", ")}
                 </div>
               )}
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
-                <span style={{ color: "#8B93A1", fontSize: 11 }}>Review size &amp; submit on Phoenix</span>
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: 6,
+                }}
+              >
+                <span style={{ color: "#8B93A1", fontSize: 11 }}>
+                  Review size &amp; submit on Phoenix
+                </span>
                 <button
                   type="button"
                   className="cal-btn-ghost"
-                  style={{ color: "#C4F564", fontSize: 11, display: "inline-flex", alignItems: "center", gap: 4 }}
+                  style={{
+                    color: "#C4F564",
+                    fontSize: 11,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 4,
+                  }}
                   onClick={() => void navigator.clipboard.writeText(prefillToast.fallbackCopyText)}
                 >
                   <Copy size={12} />
@@ -1099,7 +1159,6 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
               pipOpen={pip.isOpen}
               onOpenSidePanel={() => void sendMessage({ type: "OPEN_SIDE_PANEL" })}
               onApplySetup={(prefill) => void runPrefill(prefill)}
-              onDetectWallet={detectWalletFromPage}
               tvConnected={tvStatus.connected}
               laserEnabled={laserEnabled}
               onToggleLaser={() => setLaserEnabled((v) => !v)}
