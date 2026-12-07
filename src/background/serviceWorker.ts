@@ -4,6 +4,8 @@ import type {
   BackgroundToUiMessage,
   OffscreenToBackgroundMessage,
   OrderPrefillRequest,
+  OrderPrefillResult,
+  PendingCompanionSignRequest,
   UiToBackgroundMessage,
 } from "../shared/extensionMessages";
 import { javaHashCode } from "../shared/identicon";
@@ -14,15 +16,51 @@ import {
   normalizeBaseSymbol,
 } from "../shared/roomReducer";
 import {
+  DEFAULT_PIP_WALLET_STATUS,
   DEFAULT_PREFERENCES,
   type ActiveRoomState,
   type ExtensionStateSnapshot,
+  type PipWalletStatusSnapshot,
   type RoomSocketEvent,
   type UserPreferences,
   type VoiceStateSnapshot,
 } from "../shared/roomTypes";
+import {
+  buildJupiter5mOrder,
+  executeJupiterSignedOrder,
+  fetchJupiter5mRounds,
+  fetchJupiterPositions,
+} from "../venues/jupiter/jupiterPredictionApi";
 import { phoenixSiteAdapter } from "../venues/phoenix/phoenixAdapter";
-import { fetchPhoenixCandles } from "../venues/phoenix/phoenixApi";
+import { fetchPhoenixCandles, isValidSolanaAddress } from "../venues/phoenix/phoenixApi";
+import {
+  buildPhoenixDelegateTransaction,
+  buildPhoenixPerpOrderTransaction,
+} from "../venues/phoenix/phoenixTxBuilder";
+import {
+  fetchPhoenixOnChainDelegation,
+  fetchSolAndUsdcBalances,
+  sendSignedWireTransaction,
+} from "../venues/solanaRpc";
+import {
+  computePipWindowBounds,
+  shouldAutoSnapOnPhoenixClose,
+  shouldAutoSnapOnTabSwitch,
+} from "./autoPipPolicy";
+import {
+  resolveJupiterExecutionRoute,
+  resolvePhoenixExecutionRoute,
+} from "./hybridExecutionPolicy";
+import {
+  createOrImportPipWallet,
+  exportPipWalletSecret,
+  lockPipWallet,
+  readEncryptedVaultRecord,
+  readUnlockedVaultSeed,
+  signWireTransactionWithSeed,
+  unlockPipWallet,
+  wipePipWallet,
+} from "./pipWalletVault";
 import {
   createRoomApi,
   endRoomApi,
@@ -35,8 +73,10 @@ import { isMatchingGeneration, SerializedStateStore } from "./stateStore";
 const STORAGE_PREFS_KEY = "calovan_prefs_v1";
 const STORAGE_INSTALL_KEY = "calovan_install_id_v1";
 const STORAGE_SESSION_STATE_KEY = "calovan_session_state_v1";
+const STORAGE_PIP_TRACKER_KEY = "calovan_pip_tracker_v1";
 const VOICE_REFRESH_ALARM = "calovan_voice_refresh";
 const OFFSCREEN_URL = "offscreen.html";
+const PIP_PAGE_PATH = "pip.html";
 
 const DEFAULT_VOICE_STATE: VoiceStateSnapshot = {
   status: "IDLE",
@@ -49,7 +89,63 @@ const DEFAULT_VOICE_STATE: VoiceStateSnapshot = {
 // Ephemeral connection registry (rebuilt whenever UI/tabs reconnect)
 const uiPorts = new Set<chrome.runtime.Port>();
 let offscreenCreatePromise: Promise<void> | null = null;
+let pipOpenPromise: Promise<void> | null = null;
 const reactionTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+interface CompanionSignOutcome {
+  walletAddress?: string;
+  signedTransactionBase64?: string;
+  signature?: string;
+  error?: string;
+}
+
+interface ActiveCompanionSignEntry {
+  req: PendingCompanionSignRequest;
+  windowId: number | null;
+  resolve: (outcome: CompanionSignOutcome) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+const pendingCompanionSigns = new Map<string, ActiveCompanionSignEntry>();
+const ephemeralSignerWindowIds = new Set<number>();
+const ephemeralSignerTabIds = new Set<number>();
+let hostedSignerProbeCache: { origin: string; ok: boolean; checkedAtMs: number } | null = null;
+
+interface PipTrackerState {
+  phoenixTabs: Record<string, { symbol: string; windowId: number }>;
+  activeTabByWindow: Record<string, { tabId: number; isPhoenix: boolean; symbol?: string }>;
+  standalonePipWindowId: number | null;
+  standalonePipAutoOpened: boolean;
+  documentPipOpen: boolean;
+  dismissedForVisit: boolean;
+  lastPhoenixSymbol: string;
+}
+
+const DEFAULT_PIP_TRACKER: PipTrackerState = {
+  phoenixTabs: {},
+  activeTabByWindow: {},
+  standalonePipWindowId: null,
+  standalonePipAutoOpened: false,
+  documentPipOpen: false,
+  dismissedForVisit: false,
+  lastPhoenixSymbol: "SOL",
+};
+
+const pipTrackerStore = new SerializedStateStore<PipTrackerState>({
+  async load() {
+    const stored = await chrome.storage.session.get(STORAGE_PIP_TRACKER_KEY);
+    const raw = stored[STORAGE_PIP_TRACKER_KEY] as Partial<PipTrackerState> | undefined;
+    return {
+      ...DEFAULT_PIP_TRACKER,
+      ...raw,
+      phoenixTabs: { ...(raw?.phoenixTabs ?? {}) },
+      activeTabByWindow: { ...(raw?.activeTabByWindow ?? {}) },
+    };
+  },
+  async save(next) {
+    await chrome.storage.session.set({ [STORAGE_PIP_TRACKER_KEY]: next });
+  },
+});
 
 interface PersistedSessionState {
   stateVersion: number;
@@ -58,6 +154,7 @@ interface PersistedSessionState {
   busy: boolean;
   error: string | null;
   voice: VoiceStateSnapshot;
+  pipWallet: PipWalletStatusSnapshot;
   markPrices: Record<string, number>;
   lastPrefillNotice: string | null;
   pendingUnmuteAfterPermission: boolean;
@@ -70,6 +167,7 @@ const DEFAULT_SESSION_STATE: PersistedSessionState = {
   busy: false,
   error: null,
   voice: DEFAULT_VOICE_STATE,
+  pipWallet: DEFAULT_PIP_WALLET_STATUS,
   markPrices: {},
   lastPrefillNotice: null,
   pendingUnmuteAfterPermission: false,
@@ -83,6 +181,7 @@ const sessionStore = new SerializedStateStore<PersistedSessionState>({
       ...DEFAULT_SESSION_STATE,
       ...raw,
       voice: { ...DEFAULT_VOICE_STATE, ...(raw?.voice ?? {}) },
+      pipWallet: { ...DEFAULT_PIP_WALLET_STATUS, ...(raw?.pipWallet ?? {}) },
       markPrices: { ...(raw?.markPrices ?? {}) },
     };
   },
@@ -139,6 +238,7 @@ function toSnapshot(
     error: session.error,
     voice: session.voice,
     preferences,
+    pipWallet: session.pipWallet,
     markPrices: session.markPrices,
     lastPrefillNotice: session.lastPrefillNotice,
   };
@@ -576,32 +676,603 @@ async function handleOffscreenEvent(msg: OffscreenToBackgroundMessage): Promise<
   }
 }
 
-async function applySetupToActivePhoenixTab(prefill: OrderPrefillRequest): Promise<void> {
-  const symbol = normalizeBaseSymbol(prefill.marketId);
+async function focusPhoenixTab(symbol?: string): Promise<void> {
   const tabs = await chrome.tabs.query({
     url: ["https://www.phoenix.trade/*", "https://phoenix.trade/*"],
   });
-  const targetTab = tabs.find((t) => t.active) ?? tabs[0];
-  if (!targetTab?.id) {
-    await chrome.tabs.create({ url: phoenixSiteAdapter.buildMarketUrl(symbol) });
+  const target = tabs.find((t) => t.active) ?? tabs[0];
+  if (target?.id !== undefined) {
+    const updateProps: chrome.tabs.UpdateProperties = { active: true };
+    if (symbol) {
+      const clean = normalizeBaseSymbol(symbol);
+      const currentCtx = target.url ? phoenixSiteAdapter.parseMarketFromUrl(target.url) : null;
+      if (clean && currentCtx?.marketSymbol !== clean) {
+        updateProps.url = phoenixSiteAdapter.buildMarketUrl(clean);
+      }
+    }
+    await chrome.tabs.update(target.id, updateProps);
+    if (target.windowId !== undefined) {
+      await chrome.windows.update(target.windowId, { focused: true }).catch(() => {});
+    }
     return;
   }
-  const currentCtx = targetTab.url ? phoenixSiteAdapter.parseMarketFromUrl(targetTab.url) : null;
-  if (!currentCtx || currentCtx.marketSymbol !== symbol) {
-    await chrome.tabs.update(targetTab.id, {
+  await chrome.tabs.create({
+    url: phoenixSiteAdapter.buildMarketUrl(symbol || "SOL"),
+  });
+}
+
+async function applySetupToActivePhoenixTab(
+  prefill: OrderPrefillRequest,
+): Promise<OrderPrefillResult | undefined> {
+  const symbol = normalizeBaseSymbol(prefill.marketId) || "SOL";
+  const tabs = await chrome.tabs.query({
+    url: ["https://www.phoenix.trade/*", "https://phoenix.trade/*"],
+  });
+  let targetTab = tabs.find((t) => {
+    const ctx = t.url ? phoenixSiteAdapter.parseMarketFromUrl(t.url) : null;
+    return ctx?.marketSymbol === symbol;
+  }) ?? tabs.find((t) => t.active) ?? tabs[0];
+
+  if (!targetTab?.id) {
+    targetTab = await chrome.tabs.create({
       url: phoenixSiteAdapter.buildMarketUrl(symbol),
-      active: true,
+      active: prefill.focusTab ?? true,
     });
-    await new Promise((r) => setTimeout(r, 1_400));
+    await new Promise((r) => setTimeout(r, 1_800));
+  } else {
+    const currentCtx = targetTab.url ? phoenixSiteAdapter.parseMarketFromUrl(targetTab.url) : null;
+    const needsNav = !currentCtx || currentCtx.marketSymbol !== symbol;
+    if (needsNav || prefill.focusTab) {
+      await chrome.tabs.update(targetTab.id, {
+        ...(needsNav ? { url: phoenixSiteAdapter.buildMarketUrl(symbol) } : {}),
+        ...(prefill.focusTab ? { active: true } : {}),
+      });
+      if (prefill.focusTab && targetTab.windowId !== undefined) {
+        await chrome.windows.update(targetTab.windowId, { focused: true }).catch(() => {});
+      }
+      if (needsNav) {
+        await new Promise((r) => setTimeout(r, 1_500));
+      }
+    }
   }
+
+  if (targetTab.id === undefined) return undefined;
   try {
-    await chrome.tabs.sendMessage(targetTab.id, {
+    const res = (await chrome.tabs.sendMessage(targetTab.id, {
       type: "PREFILL_ORDER_FORM",
       prefill,
-    } satisfies BackgroundToUiMessage);
+    } satisfies BackgroundToUiMessage)) as { prefill?: OrderPrefillResult } | undefined;
+    return res?.prefill;
   } catch {
-    // Content script may still be initializing
+    return undefined;
   }
+}
+
+async function seedPhoenixTabTracker(): Promise<void> {
+  try {
+    const tabs = await chrome.tabs.query({
+      url: ["https://www.phoenix.trade/*", "https://phoenix.trade/*"],
+    });
+    await pipTrackerStore.update((prev) => {
+      const nextPhoenixTabs: PipTrackerState["phoenixTabs"] = {};
+      const nextActiveByWin = { ...prev.activeTabByWindow };
+      let lastSym = prev.lastPhoenixSymbol;
+      for (const tab of tabs) {
+        if (tab.id === undefined || !tab.url) continue;
+        const ctx = phoenixSiteAdapter.parseMarketFromUrl(tab.url);
+        const sym = ctx?.marketSymbol || lastSym || "SOL";
+        nextPhoenixTabs[String(tab.id)] = { symbol: sym, windowId: tab.windowId };
+        if (tab.active) {
+          lastSym = sym;
+          nextActiveByWin[String(tab.windowId)] = {
+            tabId: tab.id,
+            isPhoenix: true,
+            symbol: sym,
+          };
+        }
+      }
+      return {
+        ...prev,
+        phoenixTabs: nextPhoenixTabs,
+        activeTabByWindow: nextActiveByWin,
+        lastPhoenixSymbol: lastSym,
+      };
+    });
+  } catch {
+    // Non-fatal
+  }
+}
+
+async function isStandalonePipAlive(windowId: number | null): Promise<boolean> {
+  if (windowId === null) return false;
+  try {
+    const win = await chrome.windows.get(windowId);
+    return Boolean(win && win.id !== undefined);
+  } catch {
+    return false;
+  }
+}
+
+async function openStandalonePipWindow(
+  symbol: string | undefined,
+  anchorWindowId: number | undefined,
+  autoOpened: boolean,
+): Promise<void> {
+  if (pipOpenPromise) {
+    await pipOpenPromise;
+    return;
+  }
+  pipOpenPromise = (async () => {
+    const tracker = await pipTrackerStore.read();
+    if (await isStandalonePipAlive(tracker.standalonePipWindowId)) {
+      if (tracker.standalonePipWindowId !== null) {
+        await chrome.windows.update(tracker.standalonePipWindowId, { focused: true }).catch(() => {});
+      }
+      if (!autoOpened && tracker.standalonePipAutoOpened) {
+        await pipTrackerStore.update((prev) => ({
+          ...prev,
+          standalonePipAutoOpened: false,
+          dismissedForVisit: false,
+        }));
+      }
+      return;
+    }
+
+    const session = await getSessionState();
+    const resolvedSym =
+      normalizeBaseSymbol(symbol || session.room?.marketSymbol || tracker.lastPhoenixSymbol) ||
+      "SOL";
+
+    let anchorWin: chrome.windows.Window | null = null;
+    if (anchorWindowId !== undefined) {
+      anchorWin = await chrome.windows.get(anchorWindowId).catch(() => null);
+    }
+    if (!anchorWin) {
+      anchorWin = await chrome.windows.getLastFocused().catch(() => null);
+    }
+    const bounds = computePipWindowBounds(anchorWin, 400, 626);
+    const pipUrl = chrome.runtime.getURL(
+      `${PIP_PAGE_PATH}?symbol=${encodeURIComponent(resolvedSym)}${autoOpened ? "&auto=1" : ""}`,
+    );
+
+    const created = await chrome.windows.create({
+      url: pipUrl,
+      type: "popup",
+      left: bounds.left,
+      top: bounds.top,
+      width: bounds.width,
+      height: bounds.height,
+      focused: true,
+    });
+
+    await pipTrackerStore.update((prev) => ({
+      ...prev,
+      standalonePipWindowId: created?.id ?? null,
+      standalonePipAutoOpened: autoOpened,
+      dismissedForVisit: autoOpened ? prev.dismissedForVisit : false,
+      lastPhoenixSymbol: resolvedSym,
+    }));
+  })().finally(() => {
+    pipOpenPromise = null;
+  });
+
+  await pipOpenPromise;
+}
+
+async function closeAutoStandalonePipIfOpen(): Promise<void> {
+  const tracker = await pipTrackerStore.read();
+  if (
+    tracker.standalonePipWindowId === null ||
+    !tracker.standalonePipAutoOpened ||
+    tracker.documentPipOpen
+  ) {
+    return;
+  }
+  const winId = tracker.standalonePipWindowId;
+  await pipTrackerStore.update((prev) =>
+    prev.standalonePipWindowId === winId
+      ? { ...prev, standalonePipWindowId: null, standalonePipAutoOpened: false }
+      : prev,
+  );
+  await chrome.windows.remove(winId).catch(() => {});
+}
+
+// --- Hybrid Option 1 + Option 2 Wallet Vault & Companion Signer Helpers ---
+
+async function refreshPipWalletStatus(queryRpc = true): Promise<PipWalletStatusSnapshot> {
+  const [encrypted, unlocked, prefs, currentSession] = await Promise.all([
+    readEncryptedVaultRecord(),
+    readUnlockedVaultSeed(),
+    getPreferences(),
+    getSessionState(),
+  ]);
+
+  const publicKey = encrypted?.publicKey ?? null;
+  const mainWallet = isValidSolanaAddress(prefs.walletAddress) ? prefs.walletAddress.trim() : "";
+
+  let solBalance = publicKey && currentSession.pipWallet.publicKey === publicKey
+    ? currentSession.pipWallet.solBalance
+    : null;
+  let usdcBalance = publicKey && currentSession.pipWallet.publicKey === publicKey
+    ? currentSession.pipWallet.usdcBalance
+    : null;
+  let phoenixTraderExists =
+    mainWallet && currentSession.pipWallet.phoenixOwnerWallet === mainWallet
+      ? currentSession.pipWallet.phoenixTraderExists
+      : null;
+  let phoenixPositionAuthority =
+    mainWallet && currentSession.pipWallet.phoenixOwnerWallet === mainWallet
+      ? currentSession.pipWallet.phoenixPositionAuthority
+      : null;
+  let phoenixDelegated =
+    Boolean(publicKey) &&
+    Boolean(mainWallet) &&
+    phoenixPositionAuthority === publicKey;
+  let checkError: string | null = null;
+
+  if (queryRpc) {
+    const errors: string[] = [];
+    if (publicKey) {
+      try {
+        const balances = await fetchSolAndUsdcBalances(publicKey, prefs.solanaRpcUrl);
+        solBalance = balances.solBalance;
+        usdcBalance = balances.usdcBalance;
+      } catch (err) {
+        errors.push(err instanceof Error ? err.message : "Could not load PiP wallet balances.");
+      }
+    } else {
+      solBalance = null;
+      usdcBalance = null;
+    }
+
+    if (mainWallet) {
+      try {
+        const del = await fetchPhoenixOnChainDelegation(
+          mainWallet,
+          publicKey,
+          prefs.solanaRpcUrl,
+        );
+        phoenixTraderExists = del.traderAccountExists;
+        phoenixPositionAuthority = del.currentPositionAuthority;
+        phoenixDelegated = del.isDelegatedToExpectedKey;
+      } catch (err) {
+        errors.push(
+          err instanceof Error ? err.message : "Could not inspect Phoenix on-chain delegation.",
+        );
+      }
+    } else {
+      phoenixTraderExists = null;
+      phoenixPositionAuthority = null;
+      phoenixDelegated = false;
+    }
+
+    if (errors.length > 0) {
+      checkError = errors[0];
+    }
+  }
+
+  const nextStatus: PipWalletStatusSnapshot = {
+    configured: Boolean(encrypted),
+    unlocked: Boolean(encrypted && unlocked && unlocked.publicKey === encrypted.publicKey),
+    publicKey,
+    solBalance,
+    usdcBalance,
+    phoenixOwnerWallet: mainWallet || null,
+    phoenixTraderExists,
+    phoenixPositionAuthority,
+    phoenixDelegated,
+    lastCheckedAtMs: queryRpc ? Date.now() : currentSession.pipWallet.lastCheckedAtMs,
+    checkError,
+  };
+
+  await updateSessionState((prev) => ({ ...prev, pipWallet: nextStatus }), { pushToTabs: true });
+  return nextStatus;
+}
+
+async function isHostedSignerLive(baseUrl: string): Promise<boolean> {
+  const origin = baseUrl.replace(/\/+$/, "");
+  if (
+    hostedSignerProbeCache &&
+    hostedSignerProbeCache.origin === origin &&
+    Date.now() - hostedSignerProbeCache.checkedAtMs < 5 * 60_000
+  ) {
+    return hostedSignerProbeCache.ok;
+  }
+  try {
+    const res = await fetch(`${origin}/sign`, { method: "GET", cache: "no-store" });
+    const ct = res.headers.get("content-type") ?? "";
+    const ok = res.ok && ct.includes("text/html");
+    hostedSignerProbeCache = { origin, ok, checkedAtMs: Date.now() };
+    return ok;
+  } catch {
+    hostedSignerProbeCache = { origin, ok: false, checkedAtMs: Date.now() };
+    return false;
+  }
+}
+
+function settleCompanionSign(requestId: string, outcome: CompanionSignOutcome): void {
+  const entry = pendingCompanionSigns.get(requestId);
+  if (!entry) return;
+  pendingCompanionSigns.delete(requestId);
+  clearTimeout(entry.timer);
+  const winId = entry.windowId;
+  if (winId !== null) {
+    void chrome.windows.remove(winId).catch(() => {});
+  }
+  entry.resolve(outcome);
+}
+
+async function waitForTabComplete(tabId: number, timeoutMs = 15_000): Promise<void> {
+  const initial = await chrome.tabs.get(tabId).catch(() => null);
+  if (initial?.status === "complete") return;
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(() => {
+      chrome.tabs.onUpdated.removeListener(onUpdated);
+      resolve();
+    }, timeoutMs);
+    const onUpdated = (updatedId: number, info: { status?: string }) => {
+      if (updatedId !== tabId || info.status !== "complete") return;
+      clearTimeout(timer);
+      chrome.tabs.onUpdated.removeListener(onUpdated);
+      resolve();
+    };
+    chrome.tabs.onUpdated.addListener(onUpdated);
+  });
+}
+
+async function signViaEphemeralPhoenixPopup(params: {
+  mode: "sign_tx" | "connect_only";
+  transactionBase64?: string;
+  sendDirectly?: boolean;
+}): Promise<CompanionSignOutcome> {
+  const created = await chrome.windows.create({
+    url: "https://www.phoenix.trade/SOL",
+    type: "popup",
+    width: 440,
+    height: 540,
+    focused: true,
+  });
+  const winId = created?.id ?? null;
+  const tabId = created?.tabs?.[0]?.id ?? null;
+  if (winId !== null) ephemeralSignerWindowIds.add(winId);
+  if (tabId !== null) ephemeralSignerTabIds.add(tabId);
+
+  try {
+    if (tabId === null) {
+      return { error: "Could not open wallet signer window." };
+    }
+    await waitForTabComplete(tabId, 16_000);
+    // Allow page-bridge.js + content.js + Wallet Standard extensions to finish registering
+    await new Promise((r) => setTimeout(r, 1_100));
+
+    if (params.mode === "connect_only") {
+      const detected = (await chrome.tabs
+        .sendMessage(tabId, { type: "READ_WALLET_FROM_TAB" } satisfies BackgroundToUiMessage)
+        .catch(() => null)) as { address?: string | null } | null;
+      if (detected?.address && isValidSolanaAddress(detected.address)) {
+        return { walletAddress: detected.address };
+      }
+      return {
+        error:
+          "Connect your Solana wallet (Phantom, Solflare, or Backpack) on phoenix.trade first, or link it in Calovan settings.",
+      };
+    }
+
+    if (!params.transactionBase64) {
+      return { error: "Missing transaction payload." };
+    }
+
+    const res = (await chrome.tabs
+      .sendMessage(tabId, {
+        type: "SIGN_JUPITER_TX",
+        transactionBase64: params.transactionBase64,
+        sendDirectly: Boolean(params.sendDirectly),
+      } satisfies BackgroundToUiMessage)
+      .catch(() => ({ error: "Could not reach browser wallet on signer popup." }))) as CompanionSignOutcome;
+    return res;
+  } finally {
+    if (winId !== null) {
+      await chrome.windows.remove(winId).catch(() => {});
+      ephemeralSignerWindowIds.delete(winId);
+    }
+    if (tabId !== null) {
+      ephemeralSignerTabIds.delete(tabId);
+    }
+  }
+}
+
+/**
+ * Option 1 Non-Custodial Wallet Signer Bridge:
+ * 1. Reuses an already-open phoenix.trade tab (if present and wallet responds) — zero extra popups.
+ * 2. Otherwise (e.g. user closed phoenix.trade and is trading from PiP!), opens our sleek
+ *    https://live.mcxross.xyz/sign?req=<id> companion signer popup (auto-closes after approval).
+ * 3. If /sign isn't live yet on the configured room worker host, seamlessly falls back to an
+ *    ephemeral compact phoenix.trade signer popup so Option 1 works out-of-the-box immediately.
+ */
+async function requestWalletViaOption1(params: {
+  mode: "sign_tx" | "connect_only";
+  venue: "phoenix" | "jupiter" | "calovan";
+  title: string;
+  summary: string;
+  transactionBase64?: string;
+  sendDirectly?: boolean;
+  expectedWallet?: string;
+  preferExistingTab?: boolean;
+}): Promise<CompanionSignOutcome> {
+  if (params.preferExistingTab !== false) {
+    const phoenixTabs = await chrome.tabs.query({
+      url: ["https://www.phoenix.trade/*", "https://phoenix.trade/*"],
+    });
+    const usableTabs = phoenixTabs.filter(
+      (t) => t.id !== undefined && !ephemeralSignerTabIds.has(t.id),
+    );
+    const signTab = usableTabs.find((t) => t.active) ?? usableTabs[0];
+
+    if (signTab?.id !== undefined) {
+      if (params.mode === "connect_only") {
+        const detected = (await chrome.tabs
+          .sendMessage(signTab.id, {
+            type: "READ_WALLET_FROM_TAB",
+          } satisfies BackgroundToUiMessage)
+          .catch(() => null)) as { address?: string | null } | null;
+        if (detected?.address && isValidSolanaAddress(detected.address)) {
+          return { walletAddress: detected.address };
+        }
+      } else if (params.transactionBase64) {
+        const tabSign = (await chrome.tabs
+          .sendMessage(signTab.id, {
+            type: "SIGN_JUPITER_TX",
+            transactionBase64: params.transactionBase64,
+            sendDirectly: Boolean(params.sendDirectly),
+          } satisfies BackgroundToUiMessage)
+          .catch(() => null)) as CompanionSignOutcome | null;
+
+        if (tabSign && !tabSign.error && (tabSign.signature || tabSign.signedTransactionBase64)) {
+          return tabSign;
+        }
+        // If user explicitly rejected on the open Phoenix tab, don't pop a second window
+        if (
+          tabSign?.error &&
+          !/no solana browser wallet|could not reach/i.test(tabSign.error)
+        ) {
+          return tabSign;
+        }
+      }
+    }
+  }
+
+  const prefs = await getPreferences();
+  const baseUrl = prefs.roomBaseUrl.replace(/\/+$/, "");
+  const hostedLive = await isHostedSignerLive(baseUrl);
+
+  if (!hostedLive) {
+    return signViaEphemeralPhoenixPopup({
+      mode: params.mode,
+      transactionBase64: params.transactionBase64,
+      sendDirectly: params.sendDirectly,
+    });
+  }
+
+  const requestId = `sign-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+  const req: PendingCompanionSignRequest = {
+    requestId,
+    mode: params.mode,
+    venue: params.venue,
+    title: params.title,
+    summary: params.summary,
+    transactionBase64: params.transactionBase64,
+    sendDirectly: params.sendDirectly,
+    expectedWallet: params.expectedWallet,
+    createdAtMs: Date.now(),
+  };
+
+  return new Promise<CompanionSignOutcome>((resolve) => {
+    const timer = setTimeout(() => {
+      settleCompanionSign(requestId, { error: "Wallet signing timed out." });
+    }, 90_000);
+
+    const entry: ActiveCompanionSignEntry = {
+      req,
+      windowId: null,
+      resolve,
+      timer,
+    };
+    pendingCompanionSigns.set(requestId, entry);
+
+    void chrome.windows
+      .create({
+        url: `${baseUrl}/sign?req=${encodeURIComponent(requestId)}`,
+        type: "popup",
+        width: 420,
+        height: 520,
+        focused: true,
+      })
+      .then((win) => {
+        if (win?.id !== undefined) {
+          entry.windowId = win.id;
+          ephemeralSignerWindowIds.add(win.id);
+        }
+        if (win?.tabs?.[0]?.id !== undefined) {
+          ephemeralSignerTabIds.add(win.tabs[0].id);
+        }
+      })
+      .catch((err) => {
+        settleCompanionSign(requestId, {
+          error: err instanceof Error ? err.message : "Could not open Companion Wallet Signer.",
+        });
+      });
+  });
+}
+
+async function resolveMainWalletAddress(options: {
+  allowInteractiveConnect: boolean;
+  venue: "phoenix" | "jupiter" | "calovan";
+  title?: string;
+  summary?: string;
+}): Promise<string> {
+  const prefs = await getPreferences();
+  if (isValidSolanaAddress(prefs.walletAddress)) {
+    return prefs.walletAddress.trim();
+  }
+
+  const phoenixTabs = await chrome.tabs.query({
+    url: ["https://www.phoenix.trade/*", "https://phoenix.trade/*"],
+  });
+  const usableTab = phoenixTabs.find(
+    (t) => t.id !== undefined && !ephemeralSignerTabIds.has(t.id),
+  );
+  if (usableTab?.id !== undefined) {
+    const detected = (await chrome.tabs
+      .sendMessage(usableTab.id, { type: "READ_WALLET_FROM_TAB" } satisfies BackgroundToUiMessage)
+      .catch(() => null)) as { address?: string | null } | null;
+    if (detected?.address && isValidSolanaAddress(detected.address)) {
+      const addr = detected.address.trim();
+      await savePreferences({ walletAddress: addr });
+      await updateSessionState((prev) => ({ ...prev }), { pushToTabs: true });
+      return addr;
+    }
+  }
+
+  if (!options.allowInteractiveConnect) return "";
+
+  const connected = await requestWalletViaOption1({
+    mode: "connect_only",
+    venue: options.venue,
+    title: options.title ?? "Connect Solana Wallet",
+    summary:
+      options.summary ??
+      "Connect Phantom, Solflare, or Backpack so Calovan PiP can prepare your non-custodial transaction.",
+    preferExistingTab: false,
+  });
+
+  if (connected.walletAddress && isValidSolanaAddress(connected.walletAddress)) {
+    const addr = connected.walletAddress.trim();
+    await savePreferences({ walletAddress: addr });
+    await updateSessionState((prev) => ({ ...prev }), { pushToTabs: true });
+    return addr;
+  }
+
+  return "";
+}
+
+async function broadcastTradeCalloutIfInRoom(params: {
+  action: "opened" | "closed" | "limit";
+  isLong: boolean;
+  price: number;
+  marketSymbol: string;
+}): Promise<void> {
+  const session = await getSessionState();
+  if (!session.room) return;
+  await sendToOffscreen({
+    type: "OFFSCREEN_SEND_COMMAND",
+    command: {
+      type: "trade_callout",
+      action: params.action,
+      isLong: params.isLong,
+      price: params.price,
+      marketSymbol: params.marketSymbol,
+    },
+  });
 }
 
 // --- Top-level synchronous MV3 event listener registration ---
@@ -610,6 +1281,13 @@ chrome.runtime.onInstalled.addListener(async () => {
   await getInstallId();
   const state = await getSessionState();
   await updateActionBadge(state.room);
+  await seedPhoenixTabTracker();
+  await refreshPipWalletStatus(false);
+});
+
+chrome.runtime.onStartup.addListener(async () => {
+  await seedPhoenixTabTracker();
+  await refreshPipWalletStatus(false);
 });
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
@@ -626,6 +1304,35 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
 
 chrome.runtime.onConnect.addListener((port) => {
   uiPorts.add(port);
+  // Seed Phoenix tab tracker whenever a phoenix.trade overlay port connects (covers reloads)
+  const senderTab = port.sender?.tab;
+  if (senderTab?.id !== undefined && senderTab.url && phoenixSiteAdapter.matchesUrl(senderTab.url)) {
+    const ctx = phoenixSiteAdapter.parseMarketFromUrl(senderTab.url);
+    const tabIdKey = String(senderTab.id);
+    void pipTrackerStore.update((prev) => {
+      const sym = ctx?.marketSymbol || prev.lastPhoenixSymbol || "SOL";
+      return {
+        ...prev,
+        phoenixTabs: {
+          ...prev.phoenixTabs,
+          [tabIdKey]: { symbol: sym, windowId: senderTab.windowId },
+        },
+        ...(senderTab.active
+          ? {
+              activeTabByWindow: {
+                ...prev.activeTabByWindow,
+                [String(senderTab.windowId)]: {
+                  tabId: senderTab.id!,
+                  isPhoenix: true,
+                  symbol: sym,
+                },
+              },
+              lastPhoenixSymbol: sym,
+            }
+          : {}),
+      };
+    });
+  }
   void getFullSnapshot().then((state) => {
     try {
       port.postMessage({ type: "STATE_SNAPSHOT", state } satisfies BackgroundToUiMessage);
@@ -638,11 +1345,226 @@ chrome.runtime.onConnect.addListener((port) => {
   });
 });
 
-chrome.tabs.onUpdated.addListener(async (_tabId, changeInfo, tab) => {
+chrome.windows.onRemoved.addListener(async (windowId) => {
+  if (ephemeralSignerWindowIds.has(windowId)) {
+    ephemeralSignerWindowIds.delete(windowId);
+    for (const [reqId, entry] of pendingCompanionSigns.entries()) {
+      if (entry.windowId === windowId) {
+        entry.windowId = null;
+        settleCompanionSign(reqId, { error: "Signer window closed before approval." });
+      }
+    }
+    return;
+  }
+
+  const tracker = await pipTrackerStore.read();
+  if (tracker.standalonePipWindowId === windowId) {
+    await pipTrackerStore.update((prev) => ({
+      ...prev,
+      standalonePipWindowId: null,
+      standalonePipAutoOpened: false,
+      documentPipOpen: false,
+      dismissedForVisit: prev.standalonePipAutoOpened ? true : prev.dismissedForVisit,
+    }));
+  } else {
+    await pipTrackerStore.update((prev) => {
+      if (!prev.activeTabByWindow[String(windowId)]) return prev;
+      const nextActive = { ...prev.activeTabByWindow };
+      delete nextActive[String(windowId)];
+      return { ...prev, activeTabByWindow: nextActive };
+    });
+  }
+});
+
+chrome.tabs.onRemoved.addListener(async (tabId, removeInfo) => {
+  if (ephemeralSignerTabIds.has(tabId)) {
+    ephemeralSignerTabIds.delete(tabId);
+    return;
+  }
+  const tracker = await pipTrackerStore.read();
+  const key = String(tabId);
+  const closedPhoenix = tracker.phoenixTabs[key];
+  if (!closedPhoenix) return;
+
+  await pipTrackerStore.update((prev) => {
+    const nextPhoenixTabs = { ...prev.phoenixTabs };
+    delete nextPhoenixTabs[key];
+    return {
+      ...prev,
+      phoenixTabs: nextPhoenixTabs,
+      // Closing the Phoenix tab destroys any Document PiP anchored to it
+      documentPipOpen: false,
+      dismissedForVisit: false,
+    };
+  });
+
+  const [prefs, remainingTabs, latestTracker] = await Promise.all([
+    getPreferences(),
+    chrome.tabs.query({ url: ["https://www.phoenix.trade/*", "https://phoenix.trade/*"] }),
+    pipTrackerStore.read(),
+  ]);
+  const standaloneAlive = await isStandalonePipAlive(latestTracker.standalonePipWindowId);
+
+  if (
+    shouldAutoSnapOnPhoenixClose({
+      autoPipOnClose: prefs.autoPipOnClose,
+      isWindowClosing: removeInfo.isWindowClosing,
+      remainingPhoenixTabs: remainingTabs.length,
+      standalonePipOpen: standaloneAlive,
+    })
+  ) {
+    await openStandalonePipWindow(closedPhoenix.symbol, removeInfo.windowId, true);
+  }
+});
+
+chrome.tabs.onActivated.addListener(async (activeInfo) => {
+  if (
+    ephemeralSignerTabIds.has(activeInfo.tabId) ||
+    ephemeralSignerWindowIds.has(activeInfo.windowId)
+  ) {
+    return;
+  }
+  let tab: chrome.tabs.Tab;
+  try {
+    tab = await chrome.tabs.get(activeInfo.tabId);
+  } catch {
+    return;
+  }
+  const url = tab.url ?? "";
+  const pipUrlPrefix = chrome.runtime.getURL(PIP_PAGE_PATH);
+  const isExtPip = url.startsWith(pipUrlPrefix);
+  const isPhoenix = Boolean(url && phoenixSiteAdapter.matchesUrl(url));
+  const marketCtx = isPhoenix ? phoenixSiteAdapter.parseMarketFromUrl(url) : null;
+
+  const prevTracker = await pipTrackerStore.read();
+  const winKey = String(activeInfo.windowId);
+  const prevActive = prevTracker.activeTabByWindow[winKey];
+
+  const updatedTracker = await pipTrackerStore.update((prev) => {
+    const sym = marketCtx?.marketSymbol || prev.lastPhoenixSymbol || "SOL";
+    const nextPhoenixTabs = { ...prev.phoenixTabs };
+    if (isPhoenix) {
+      nextPhoenixTabs[String(activeInfo.tabId)] = {
+        symbol: sym,
+        windowId: activeInfo.windowId,
+      };
+    }
+    return {
+      ...prev,
+      phoenixTabs: nextPhoenixTabs,
+      activeTabByWindow: {
+        ...prev.activeTabByWindow,
+        [winKey]: {
+          tabId: activeInfo.tabId,
+          isPhoenix,
+          ...(isPhoenix ? { symbol: sym } : {}),
+        },
+      },
+      ...(isPhoenix ? { lastPhoenixSymbol: sym, dismissedForVisit: false } : {}),
+    };
+  });
+
+  if (isPhoenix) {
+    // Returning to Phoenix: tuck away any auto-opened standalone PiP popup cleanly
+    await closeAutoStandalonePipIfOpen();
+    return;
+  }
+
+  const [prefs, standaloneAlive] = await Promise.all([
+    getPreferences(),
+    isStandalonePipAlive(updatedTracker.standalonePipWindowId),
+  ]);
+
+  if (
+    shouldAutoSnapOnTabSwitch({
+      autoPipOnTabSwitch: prefs.autoPipOnTabSwitch,
+      leftPhoenixTab: Boolean(prevActive?.isPhoenix),
+      enteredPhoenixTab: isPhoenix,
+      enteredExtensionPip: isExtPip,
+      documentPipOpen: updatedTracker.documentPipOpen,
+      standalonePipOpen: standaloneAlive,
+      dismissedForCurrentVisit: updatedTracker.dismissedForVisit,
+    })
+  ) {
+    await openStandalonePipWindow(
+      prevActive?.symbol || updatedTracker.lastPhoenixSymbol,
+      activeInfo.windowId,
+      true,
+    );
+  }
+});
+
+chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+  if (!changeInfo.url) return;
+  if (ephemeralSignerTabIds.has(tabId) || ephemeralSignerWindowIds.has(tab.windowId)) {
+    return;
+  }
+  const key = String(tabId);
+  const isNowPhoenix = phoenixSiteAdapter.matchesUrl(changeInfo.url);
+  const marketCtx = isNowPhoenix ? phoenixSiteAdapter.parseMarketFromUrl(changeInfo.url) : null;
+
+  const prevTracker = await pipTrackerStore.read();
+  const wasPhoenix = prevTracker.phoenixTabs[key];
+
+  if (!isNowPhoenix && wasPhoenix) {
+    // User navigated their phoenix.trade tab away to another website -> treat like closing Phoenix
+    await pipTrackerStore.update((prev) => {
+      const nextPhoenixTabs = { ...prev.phoenixTabs };
+      delete nextPhoenixTabs[key];
+      const nextActive = { ...prev.activeTabByWindow };
+      if (tab.active) {
+        nextActive[String(tab.windowId)] = { tabId, isPhoenix: false };
+      }
+      return {
+        ...prev,
+        phoenixTabs: nextPhoenixTabs,
+        activeTabByWindow: nextActive,
+        documentPipOpen: false,
+      };
+    });
+
+    const [prefs, remainingTabs, latestTracker] = await Promise.all([
+      getPreferences(),
+      chrome.tabs.query({ url: ["https://www.phoenix.trade/*", "https://phoenix.trade/*"] }),
+      pipTrackerStore.read(),
+    ]);
+    const standaloneAlive = await isStandalonePipAlive(latestTracker.standalonePipWindowId);
+    if (
+      shouldAutoSnapOnPhoenixClose({
+        autoPipOnClose: prefs.autoPipOnClose,
+        isWindowClosing: false,
+        remainingPhoenixTabs: remainingTabs.length,
+        standalonePipOpen: standaloneAlive,
+      })
+    ) {
+      await openStandalonePipWindow(wasPhoenix.symbol, tab.windowId, true);
+    }
+    return;
+  }
+
+  if (isNowPhoenix) {
+    const sym = marketCtx?.marketSymbol || prevTracker.lastPhoenixSymbol || "SOL";
+    await pipTrackerStore.update((prev) => ({
+      ...prev,
+      phoenixTabs: {
+        ...prev.phoenixTabs,
+        [key]: { symbol: sym, windowId: tab.windowId },
+      },
+      ...(tab.active
+        ? {
+            activeTabByWindow: {
+              ...prev.activeTabByWindow,
+              [String(tab.windowId)]: { tabId, isPhoenix: true, symbol: sym },
+            },
+            lastPhoenixSymbol: sym,
+            dismissedForVisit: false,
+          }
+        : {}),
+    }));
+  }
+
   // Only react to explicit URL navigations on an active tab so background tabs in other windows never hijack the room
-  if (!changeInfo.url || !tab.active) return;
-  const marketCtx = phoenixSiteAdapter.parseMarketFromUrl(changeInfo.url);
-  if (!marketCtx) return;
+  if (!tab.active || !marketCtx) return;
 
   const session = await getSessionState();
   if (!session.room || !session.room.isHost) return;
@@ -729,7 +1651,14 @@ chrome.runtime.onMessage.addListener(
       try {
         switch (msg.type) {
           case "GET_STATE": {
-            const state = await getFullSnapshot();
+            let state = await getFullSnapshot();
+            if (!state.pipWallet.configured && state.pipWallet.lastCheckedAtMs === null) {
+              const vaultRec = await readEncryptedVaultRecord();
+              if (vaultRec) {
+                await refreshPipWalletStatus(false);
+                state = await getFullSnapshot();
+              }
+            }
             sendResponse({ ok: true, state });
             return;
           }
@@ -961,6 +1890,9 @@ chrome.runtime.onMessage.addListener(
               });
             }
             const state = await updateSessionState((prev) => ({ ...prev }), { pushToTabs: true });
+            if (msg.patch.walletAddress !== undefined || msg.patch.solanaRpcUrl !== undefined) {
+              void refreshPipWalletStatus(true);
+            }
             sendResponse({ ok: true, state });
             return;
           }
@@ -979,6 +1911,7 @@ chrome.runtime.onMessage.addListener(
               });
             }
             const state = await updateSessionState((prev) => ({ ...prev }), { pushToTabs: true });
+            void refreshPipWalletStatus(true);
             sendResponse({ ok: true, state });
             return;
           }
@@ -1067,9 +2000,586 @@ chrome.runtime.onMessage.addListener(
             return;
           }
 
-          case "APPLY_SETUP_TO_TAB": {
-            await applySetupToActivePhoenixTab(msg.prefill);
+          case "FOCUS_PHOENIX_TAB": {
+            await focusPhoenixTab(msg.symbol);
             sendResponse({ ok: true });
+            return;
+          }
+
+          case "OPEN_STANDALONE_PIP": {
+            await openStandalonePipWindow(msg.symbol, sender.tab?.windowId, false);
+            sendResponse({ ok: true });
+            return;
+          }
+
+          case "SET_DOCUMENT_PIP_OPEN": {
+            await pipTrackerStore.update((prev) => ({
+              ...prev,
+              documentPipOpen: msg.open,
+            }));
+            sendResponse({ ok: true });
+            return;
+          }
+
+          case "APPLY_SETUP_TO_TAB": {
+            const prefill = await applySetupToActivePhoenixTab(msg.prefill);
+            sendResponse({ ok: true, prefill });
+            return;
+          }
+
+          case "SIGNER_GET_PENDING": {
+            const entry = pendingCompanionSigns.get(msg.requestId);
+            sendResponse({ ok: true, pendingSignRequest: entry?.req ?? null });
+            return;
+          }
+
+          case "SIGNER_COMPLETE": {
+            settleCompanionSign(msg.requestId, {
+              walletAddress: msg.walletAddress,
+              signedTransactionBase64: msg.signedTransactionBase64,
+              signature: msg.signature,
+              error: msg.error,
+            });
+            sendResponse({ ok: true });
+            return;
+          }
+
+          case "CONNECT_WALLET_VIA_SIGNER": {
+            const addr = await resolveMainWalletAddress({
+              allowInteractiveConnect: true,
+              venue: "calovan",
+              title: "Connect Main Solana Wallet",
+              summary:
+                "Connect Phantom, Solflare, or Backpack to link your wallet for Calovan PiP Option 1 signing and Phoenix delegation.",
+            });
+            if (!addr) {
+              sendResponse({ ok: false, error: "Wallet connection cancelled or unavailable." });
+              return;
+            }
+            await refreshPipWalletStatus(true);
+            const state = await getFullSnapshot();
+            sendResponse({ ok: true, walletAddress: addr, state });
+            return;
+          }
+
+          case "PIP_WALLET_CREATE_OR_IMPORT": {
+            await createOrImportPipWallet({
+              passphrase: msg.passphrase,
+              secretKeyRaw: msg.secretKeyRaw,
+            });
+            const pipWallet = await refreshPipWalletStatus(true);
+            const state = await getFullSnapshot();
+            sendResponse({ ok: true, pipWallet, state });
+            return;
+          }
+
+          case "PIP_WALLET_UNLOCK": {
+            await unlockPipWallet(msg.passphrase);
+            const pipWallet = await refreshPipWalletStatus(true);
+            const state = await getFullSnapshot();
+            sendResponse({ ok: true, pipWallet, state });
+            return;
+          }
+
+          case "PIP_WALLET_LOCK": {
+            await lockPipWallet();
+            const pipWallet = await refreshPipWalletStatus(false);
+            const state = await getFullSnapshot();
+            sendResponse({ ok: true, pipWallet, state });
+            return;
+          }
+
+          case "PIP_WALLET_WIPE": {
+            await wipePipWallet();
+            const pipWallet = await refreshPipWalletStatus(false);
+            const state = await getFullSnapshot();
+            sendResponse({ ok: true, pipWallet, state });
+            return;
+          }
+
+          case "PIP_WALLET_EXPORT": {
+            const exportedSecret = await exportPipWalletSecret(msg.passphrase);
+            sendResponse({ ok: true, exportedSecret });
+            return;
+          }
+
+          case "PIP_WALLET_REFRESH_STATUS": {
+            const pipWallet = await refreshPipWalletStatus(true);
+            const state = await getFullSnapshot();
+            sendResponse({ ok: true, pipWallet, state });
+            return;
+          }
+
+          case "PHOENIX_AUTHORIZE_DELEGATE": {
+            const prefs = await getPreferences();
+            const vault = await readEncryptedVaultRecord();
+            if (!vault && !msg.revoke) {
+              sendResponse({
+                ok: false,
+                error: "Create or import a PiP Session Wallet first before authorizing Phoenix delegation.",
+              });
+              return;
+            }
+
+            const ownerWallet = await resolveMainWalletAddress({
+              allowInteractiveConnect: true,
+              venue: "phoenix",
+              title: msg.revoke
+                ? "Connect Wallet to Revoke Phoenix Session Key"
+                : "Connect Wallet to Authorize Phoenix Session Key",
+              summary:
+                "Connect your main Phoenix wallet to sign the on-chain DelegateTrader permission.",
+            });
+            if (!ownerWallet) {
+              sendResponse({
+                ok: false,
+                error: "Connect your main Phoenix wallet first to update delegation.",
+              });
+              return;
+            }
+
+            const newPositionAuthority = msg.revoke ? ownerWallet : vault!.publicKey;
+            const built = await buildPhoenixDelegateTransaction({
+              ownerWallet,
+              newPositionAuthority,
+              rpcUrl: prefs.solanaRpcUrl,
+            });
+
+            const signOutcome = await requestWalletViaOption1({
+              mode: "sign_tx",
+              venue: "phoenix",
+              title: built.title,
+              summary: built.summary,
+              transactionBase64: built.transactionBase64,
+              sendDirectly: true,
+              expectedWallet: ownerWallet,
+              preferExistingTab: true,
+            });
+
+            if (signOutcome.error) {
+              sendResponse({ ok: false, error: signOutcome.error });
+              return;
+            }
+
+            let signature = signOutcome.signature ?? "";
+            if (!signature && signOutcome.signedTransactionBase64) {
+              signature = await sendSignedWireTransaction(
+                signOutcome.signedTransactionBase64,
+                prefs.solanaRpcUrl,
+              );
+            }
+            if (!signature) {
+              sendResponse({ ok: false, error: "Wallet did not return a transaction signature." });
+              return;
+            }
+
+            // Wait briefly for confirmation, then refresh on-chain Trader PDA delegation status
+            await new Promise((r) => setTimeout(r, 1_800));
+            await refreshPipWalletStatus(true);
+            const state = await getFullSnapshot();
+            sendResponse({
+              ok: true,
+              state,
+              delegationResult: {
+                signature,
+                delegated: !msg.revoke,
+                delegatePubkey: newPositionAuthority,
+                message: msg.revoke
+                  ? "Phoenix delegated session key revoked on-chain."
+                  : "Phoenix 1-click delegated session key authorized on-chain!",
+              },
+            });
+            return;
+          }
+
+          case "PHOENIX_EXECUTE_PIP_ORDER": {
+            const prefs = await getPreferences();
+            const ownerWallet = await resolveMainWalletAddress({
+              allowInteractiveConnect: true,
+              venue: "phoenix",
+              title: `Phoenix ${msg.order.isLong ? "LONG" : "SHORT"} ${msg.order.symbol}`,
+              summary: "Connect your main Solana wallet to sign your Phoenix Perps order.",
+            });
+
+            if (!ownerWallet) {
+              sendResponse({
+                ok: true,
+                phoenixExecution: {
+                  status: "needs_wallet",
+                  route: "option1_wallet",
+                  message:
+                    "Connect Phantom, Solflare, or Backpack to execute Phoenix Perps orders from PiP.",
+                },
+              });
+              return;
+            }
+
+            // Refresh status if never checked or stale (>20s)
+            const curStatus = (await getSessionState()).pipWallet;
+            const statusStale =
+              curStatus.lastCheckedAtMs === null ||
+              Date.now() - curStatus.lastCheckedAtMs > 20_000 ||
+              curStatus.phoenixOwnerWallet !== ownerWallet;
+            const pipStatus = statusStale ? await refreshPipWalletStatus(true) : curStatus;
+
+            const decision = resolvePhoenixExecutionRoute(pipStatus, ownerWallet);
+
+            if (decision.route === "option2_local") {
+              const unlocked = await readUnlockedVaultSeed();
+              if (!unlocked) {
+                await refreshPipWalletStatus(false);
+                sendResponse({
+                  ok: false,
+                  error: "PiP session key locked. Unlock it or retry to sign via Wallet Signer.",
+                });
+                return;
+              }
+
+              const built = await buildPhoenixPerpOrderTransaction({
+                ownerWallet,
+                signerWallet: unlocked.publicKey,
+                order: msg.order,
+                rpcUrl: prefs.solanaRpcUrl,
+              });
+              const signed = await signWireTransactionWithSeed(
+                built.transactionBase64,
+                unlocked.seed32,
+              );
+              const signature = await sendSignedWireTransaction(
+                signed.signedTransactionBase64,
+                prefs.solanaRpcUrl,
+              );
+
+              await broadcastTradeCalloutIfInRoom({
+                action: msg.order.orderType === "limit" ? "limit" : "opened",
+                isLong: msg.order.isLong,
+                price: msg.order.limitPriceUsd ?? msg.order.markPriceUsd ?? 0,
+                marketSymbol: normalizeBaseSymbol(msg.order.symbol) || msg.order.symbol,
+              });
+              void refreshPipWalletStatus(true);
+
+              sendResponse({
+                ok: true,
+                phoenixExecution: {
+                  status: "submitted",
+                  route: "option2_local",
+                  signature,
+                  routeReason: decision.reason,
+                  message: `Executed 1-click via Phoenix Session Key (${msg.order.isLong ? "LONG" : "SHORT"} ${msg.order.sizeBase} ${msg.order.symbol}).`,
+                },
+              });
+              return;
+            }
+
+            // Default Option 1: Non-custodial main wallet signer (works even with phoenix.trade closed!)
+            if (pipStatus.phoenixTraderExists === false) {
+              sendResponse({
+                ok: true,
+                phoenixExecution: {
+                  status: "needs_trader_account",
+                  route: "option1_wallet",
+                  routeReason: decision.reason,
+                  message:
+                    "No Phoenix trader account found for this wallet yet — make your first USDC deposit on phoenix.trade, then trade directly from PiP.",
+                },
+              });
+              return;
+            }
+
+            const built = await buildPhoenixPerpOrderTransaction({
+              ownerWallet,
+              signerWallet: ownerWallet,
+              order: msg.order,
+              rpcUrl: prefs.solanaRpcUrl,
+            });
+
+            const signOutcome = await requestWalletViaOption1({
+              mode: "sign_tx",
+              venue: "phoenix",
+              title: built.title,
+              summary: built.summary,
+              transactionBase64: built.transactionBase64,
+              sendDirectly: true,
+              expectedWallet: ownerWallet,
+              preferExistingTab: true,
+            });
+
+            if (signOutcome.error) {
+              sendResponse({ ok: false, error: signOutcome.error });
+              return;
+            }
+
+            let signature = signOutcome.signature ?? null;
+            if (!signature && signOutcome.signedTransactionBase64) {
+              signature = await sendSignedWireTransaction(
+                signOutcome.signedTransactionBase64,
+                prefs.solanaRpcUrl,
+              );
+            }
+
+            await broadcastTradeCalloutIfInRoom({
+              action: msg.order.orderType === "limit" ? "limit" : "opened",
+              isLong: msg.order.isLong,
+              price: msg.order.limitPriceUsd ?? msg.order.markPriceUsd ?? 0,
+              marketSymbol: normalizeBaseSymbol(msg.order.symbol) || msg.order.symbol,
+            });
+
+            sendResponse({
+              ok: true,
+              phoenixExecution: {
+                status: "submitted",
+                route: "option1_wallet",
+                signature,
+                routeReason: decision.reason,
+                message: `Signed & submitted via Wallet Signer (${msg.order.isLong ? "LONG" : "SHORT"} ${msg.order.sizeBase} ${msg.order.symbol}).`,
+              },
+            });
+            return;
+          }
+
+          case "JUPITER_FETCH_5M_ROUNDS": {
+            const prefs = await getPreferences();
+            const jupiterRounds = await fetchJupiter5mRounds(prefs.jupiterApiKey);
+            sendResponse({ ok: true, jupiterRounds });
+            return;
+          }
+
+          case "JUPITER_QUOTE_5M_ORDER": {
+            const prefs = await getPreferences();
+            const pipStatus = (await getSessionState()).pipWallet;
+            const quoteOwner =
+              pipStatus.configured && pipStatus.unlocked && pipStatus.publicKey
+                ? pipStatus.publicKey
+                : isValidSolanaAddress(prefs.walletAddress)
+                  ? prefs.walletAddress
+                  : undefined;
+            const built = await buildJupiter5mOrder({
+              ownerPubkey: quoteOwner,
+              marketId: msg.marketId,
+              depositUsd: msg.depositUsd,
+              apiKey: prefs.jupiterApiKey,
+            });
+            sendResponse({ ok: true, jupiterQuote: built.quote });
+            return;
+          }
+
+          case "JUPITER_PLACE_5M_BET": {
+            const prefs = await getPreferences();
+            const curStatus = (await getSessionState()).pipWallet;
+            const shouldRefreshPip =
+              curStatus.configured &&
+              curStatus.unlocked &&
+              (curStatus.lastCheckedAtMs === null ||
+                Date.now() - curStatus.lastCheckedAtMs > 15_000);
+            const pipStatus = shouldRefreshPip ? await refreshPipWalletStatus(true) : curStatus;
+            const decision = resolveJupiterExecutionRoute(pipStatus, msg.depositUsd);
+
+            // Option 2 Fast Path: Topped-up & unlocked local PiP Quick Wallet (<300ms, zero popups!)
+            if (decision.route === "option2_local") {
+              const unlocked = await readUnlockedVaultSeed();
+              if (!unlocked) {
+                await refreshPipWalletStatus(false);
+                sendResponse({
+                  ok: false,
+                  error: "PiP Quick Wallet locked. Unlock it or retry via Wallet Signer.",
+                });
+                return;
+              }
+
+              const built = await buildJupiter5mOrder({
+                ownerPubkey: unlocked.publicKey,
+                marketId: msg.marketId,
+                depositUsd: msg.depositUsd,
+                apiKey: prefs.jupiterApiKey,
+              });
+
+              if (!built.transactionBase64) {
+                sendResponse({
+                  ok: true,
+                  jupiterBet: {
+                    quote: built.quote,
+                    status: "quoted_only",
+                    route: "option2_local",
+                    routeReason: decision.reason,
+                    message:
+                      "Jupiter could not build a transaction for the PiP Quick Wallet — verify USDC balance and retry.",
+                    jupiterUrl: msg.jupiterUrl,
+                  },
+                });
+                return;
+              }
+
+              const signed = await signWireTransactionWithSeed(
+                built.transactionBase64,
+                unlocked.seed32,
+              );
+              let signature: string | null = signed.signature;
+              if (built.executionContext) {
+                const exec = await executeJupiterSignedOrder({
+                  signedTransactionBase64: signed.signedTransactionBase64,
+                  executionContext: built.executionContext,
+                  apiKey: prefs.jupiterApiKey,
+                });
+                signature = exec.signature ?? signature;
+              } else {
+                signature = await sendSignedWireTransaction(
+                  signed.signedTransactionBase64,
+                  prefs.solanaRpcUrl,
+                );
+              }
+
+              await broadcastTradeCalloutIfInRoom({
+                action: "opened",
+                isLong: msg.isUp,
+                price: built.quote.avgPriceUsd,
+                marketSymbol: `${msg.symbol} 5m`,
+              });
+              void refreshPipWalletStatus(true);
+
+              sendResponse({
+                ok: true,
+                jupiterBet: {
+                  signature,
+                  quote: built.quote,
+                  status: "submitted",
+                  route: "option2_local",
+                  routeReason: decision.reason,
+                  message: `Placed 1-click Jupiter 5m ${msg.isUp ? "UP" : "DOWN"} via PiP Quick Wallet!`,
+                  jupiterUrl: msg.jupiterUrl,
+                },
+              });
+              return;
+            }
+
+            // Default Option 1: Zero-custody Companion Wallet Signer (works even when phoenix.trade is closed!)
+            const ownerPubkey = await resolveMainWalletAddress({
+              allowInteractiveConnect: true,
+              venue: "jupiter",
+              title: `Jupiter 5m ${msg.isUp ? "UP" : "DOWN"} · ${msg.symbol}`,
+              summary: "Connect your Solana wallet to place this Jupiter 5-minute prediction.",
+            });
+
+            const built = await buildJupiter5mOrder({
+              ownerPubkey: ownerPubkey || undefined,
+              marketId: msg.marketId,
+              depositUsd: msg.depositUsd,
+              apiKey: prefs.jupiterApiKey,
+            });
+
+            if (!ownerPubkey) {
+              sendResponse({
+                ok: true,
+                jupiterBet: {
+                  quote: built.quote,
+                  status: "needs_wallet",
+                  route: "option1_wallet",
+                  routeReason: decision.reason,
+                  message:
+                    "Connect Phantom, Solflare, or Backpack (or top up your PiP Quick Wallet) to place this Jupiter 5m bet.",
+                  jupiterUrl: msg.jupiterUrl,
+                },
+              });
+              return;
+            }
+
+            if (!built.transactionBase64) {
+              sendResponse({
+                ok: true,
+                jupiterBet: {
+                  quote: built.quote,
+                  status: "quoted_only",
+                  route: "option1_wallet",
+                  routeReason: decision.reason,
+                  message:
+                    "Quote ready — ensure your wallet holds enough USDC and retry or open on Jupiter.",
+                  jupiterUrl: msg.jupiterUrl,
+                },
+              });
+              return;
+            }
+
+            const sendDirectly = !built.executionContext;
+            const signOutcome = await requestWalletViaOption1({
+              mode: "sign_tx",
+              venue: "jupiter",
+              title: `Jupiter 5m ${msg.isUp ? "UP" : "DOWN"} · ${msg.symbol}`,
+              summary: `Stake $${msg.depositUsd.toFixed(2)} USDC on ${msg.symbol} 5m ${msg.isUp ? "UP" : "DOWN"} · Est. payout $${built.quote.payoutUsd.toFixed(2)}.`,
+              transactionBase64: built.transactionBase64,
+              sendDirectly,
+              expectedWallet: ownerPubkey,
+              preferExistingTab: true,
+            });
+
+            if (signOutcome.error) {
+              sendResponse({ ok: false, error: signOutcome.error });
+              return;
+            }
+
+            let signature: string | null = signOutcome.signature ?? null;
+            if (!sendDirectly && signOutcome.signedTransactionBase64) {
+              const exec = await executeJupiterSignedOrder({
+                signedTransactionBase64: signOutcome.signedTransactionBase64,
+                executionContext: built.executionContext,
+                apiKey: prefs.jupiterApiKey,
+              });
+              signature = exec.signature;
+            } else if (sendDirectly && !signature && signOutcome.signedTransactionBase64) {
+              signature = await sendSignedWireTransaction(
+                signOutcome.signedTransactionBase64,
+                prefs.solanaRpcUrl,
+              );
+            }
+
+            await broadcastTradeCalloutIfInRoom({
+              action: "opened",
+              isLong: msg.isUp,
+              price: built.quote.avgPriceUsd,
+              marketSymbol: `${msg.symbol} 5m`,
+            });
+
+            sendResponse({
+              ok: true,
+              jupiterBet: {
+                signature,
+                quote: built.quote,
+                status: "submitted",
+                route: "option1_wallet",
+                routeReason: decision.reason,
+                message: signature
+                  ? `Signed & placed Jupiter 5m ${msg.isUp ? "UP" : "DOWN"} via Wallet Signer!`
+                  : `Jupiter 5m ${msg.isUp ? "UP" : "DOWN"} order sent.`,
+                jupiterUrl: msg.jupiterUrl,
+              },
+            });
+            return;
+          }
+
+          case "JUPITER_FETCH_POSITIONS": {
+            const prefs = await getPreferences();
+            const pipStatus = (await getSessionState()).pipWallet;
+            const owners = Array.from(
+              new Set(
+                [msg.ownerPubkey, prefs.walletAddress, pipStatus.publicKey]
+                  .map((v) => (v ?? "").trim())
+                  .filter((v) => isValidSolanaAddress(v)),
+              ),
+            );
+            if (owners.length === 0) {
+              sendResponse({ ok: true, jupiterPositions: [] });
+              return;
+            }
+            const lists = await Promise.all(
+              owners.map((owner) =>
+                fetchJupiterPositions(owner, prefs.jupiterApiKey).catch(() => []),
+              ),
+            );
+            const seen = new Set<string>();
+            const merged = lists.flat().filter((pos) => {
+              if (seen.has(pos.id)) return false;
+              seen.add(pos.id);
+              return true;
+            });
+            sendResponse({ ok: true, jupiterPositions: merged });
             return;
           }
 

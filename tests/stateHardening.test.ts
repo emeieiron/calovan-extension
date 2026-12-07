@@ -4,7 +4,11 @@ import {
   SerializedStateStore,
   shouldApplySnapshot,
 } from "../src/background/stateStore";
-import { DEFAULT_PREFERENCES, type ExtensionStateSnapshot } from "../src/shared/roomTypes";
+import {
+  DEFAULT_PIP_WALLET_STATUS,
+  DEFAULT_PREFERENCES,
+  type ExtensionStateSnapshot,
+} from "../src/shared/roomTypes";
 
 function makeSnapshot(
   stateVersion: number,
@@ -52,6 +56,7 @@ function makeSnapshot(
       unmutedParticipantIds: [],
     },
     preferences: DEFAULT_PREFERENCES,
+    pipWallet: DEFAULT_PIP_WALLET_STATUS,
     markPrices: {},
     lastPrefillNotice: null,
   };

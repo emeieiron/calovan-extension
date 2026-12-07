@@ -164,4 +164,50 @@ describe("phoenixSiteAdapter & phoenixApi", () => {
     expect(isValidSolanaAddress("11111111111111111111111111111111")).toBe(true);
     expect(isValidSolanaAddress("not-a-wallet")).toBe(false);
   });
+
+  it("fills order size and enforces autoSubmit safety (rejects Start Trading, clicks Place Order)", async () => {
+    // Disconnected state: only Start Trading CTA exists -> must NOT click it
+    document.body.innerHTML = `
+      <div role="tabpanel">
+        <div role="tablist">
+          <button role="tab">Market</button>
+          <button role="tab">Limit</button>
+        </div>
+        <div role="radiogroup">
+          <button role="radio">Long/Buy</button>
+          <button role="radio">Short/Sell</button>
+        </div>
+        <label for="order-size-input">Order Size</label>
+        <input id="order-size-input" type="text" />
+        <button id="cta">Start Trading</button>
+      </div>
+    `;
+    let ctaClicks = 0;
+    document.getElementById("cta")?.addEventListener("click", () => {
+      ctaClicks++;
+    });
+
+    const disconnectedRes = await phoenixSiteAdapter.prefillOrderForm({
+      marketId: "SOL",
+      isLong: false,
+      orderType: "market",
+      size: "2.5",
+      autoSubmit: true,
+    });
+    expect((document.getElementById("order-size-input") as HTMLInputElement).value).toBe("2.5");
+    expect(disconnectedRes.submitted).toBe(false);
+    expect(ctaClicks).toBe(0);
+
+    // Connected state: real Place Market Short CTA exists -> clicks safely when autoSubmit=true
+    document.getElementById("cta")!.textContent = "Place Market Short";
+    const connectedRes = await phoenixSiteAdapter.prefillOrderForm({
+      marketId: "SOL",
+      isLong: false,
+      orderType: "market",
+      size: "2.5",
+      autoSubmit: true,
+    });
+    expect(connectedRes.submitted).toBe(true);
+    expect(ctaClicks).toBe(1);
+  });
 });

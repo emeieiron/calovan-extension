@@ -312,6 +312,10 @@ export interface UserPreferences {
   sharePosition: boolean;
   hidePositionSize: boolean;
   autoFollowMarket: boolean;
+  autoPipOnClose: boolean;
+  autoPipOnTabSwitch: boolean;
+  jupiterApiKey: string;
+  solanaRpcUrl: string;
   roomBaseUrl: string;
 }
 
@@ -321,7 +325,39 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   sharePosition: true,
   hidePositionSize: true,
   autoFollowMarket: true,
+  autoPipOnClose: true,
+  autoPipOnTabSwitch: true,
+  jupiterApiKey: "",
+  solanaRpcUrl: "",
   roomBaseUrl: DEFAULT_ROOM_BASE_URL,
+};
+
+export interface PipWalletStatusSnapshot {
+  configured: boolean;
+  unlocked: boolean;
+  publicKey: string | null;
+  solBalance: number | null;
+  usdcBalance: number | null;
+  phoenixOwnerWallet: string | null;
+  phoenixTraderExists: boolean | null;
+  phoenixPositionAuthority: string | null;
+  phoenixDelegated: boolean;
+  lastCheckedAtMs: number | null;
+  checkError: string | null;
+}
+
+export const DEFAULT_PIP_WALLET_STATUS: PipWalletStatusSnapshot = {
+  configured: false,
+  unlocked: false,
+  publicKey: null,
+  solBalance: null,
+  usdcBalance: null,
+  phoenixOwnerWallet: null,
+  phoenixTraderExists: null,
+  phoenixPositionAuthority: null,
+  phoenixDelegated: false,
+  lastCheckedAtMs: null,
+  checkError: null,
 };
 
 export interface VoiceStateSnapshot {
@@ -376,6 +412,7 @@ export interface ExtensionStateSnapshot {
   error: string | null;
   voice: VoiceStateSnapshot;
   preferences: UserPreferences;
+  pipWallet: PipWalletStatusSnapshot;
   markPrices: Record<string, number>;
   lastPrefillNotice: string | null;
 }

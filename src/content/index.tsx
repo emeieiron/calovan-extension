@@ -35,7 +35,7 @@ function mountOverlay(): void {
   const mountNode = document.createElement("div");
   shadow.appendChild(mountNode);
 
-  createRoot(mountNode).render(<PhoenixOverlayApp />);
+  createRoot(mountNode).render(<PhoenixOverlayApp cssText={calovanCssText} />);
 }
 
 if (document.readyState === "loading") {

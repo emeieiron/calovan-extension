@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   ChevronDown,
   ChevronUp,
@@ -7,6 +8,7 @@ import {
   GripVertical,
   Mic,
   MicOff,
+  PictureInPicture2,
   Radio,
   Sparkles,
   X,
@@ -21,14 +23,17 @@ import {
   roomParticipantDisplayLabel,
 } from "../../shared/identicon";
 import { parseRoomInvite } from "../../shared/roomInvite";
+import { normalizeBaseSymbol } from "../../shared/roomReducer";
 import {
   ROOM_REACTIONS,
   type ChartTimeframe,
   type RoomViewport,
   type SyncedChartDrawing,
 } from "../../shared/roomTypes";
+import { PhoenixPipTerminal } from "../../ui/PhoenixPipTerminal";
 import { RoomAvatarStack } from "../../ui/RoomAvatar";
 import { RoomPanel } from "../../ui/RoomPanel";
+import { useDocumentPip } from "../../ui/useDocumentPip";
 import { useExtensionState } from "../../ui/useExtensionState";
 import { phoenixSiteAdapter } from "../../venues/phoenix/phoenixAdapter";
 import type { TvQuickToolAction, TvSyncStatePayload } from "../tradingViewBridge";
@@ -42,7 +47,11 @@ function clampPosition(left: number, top: number, width: number, height: number)
   };
 }
 
-export const PhoenixOverlayApp: React.FC = () => {
+interface PhoenixOverlayAppProps {
+  cssText?: string;
+}
+
+export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText }) => {
   const [marketSymbol, setMarketSymbol] = useState<string>(
     () => phoenixSiteAdapter.parseMarketFromUrl(window.location.href)?.marketSymbol ?? "SOL",
   );
@@ -73,19 +82,165 @@ export const PhoenixOverlayApp: React.FC = () => {
   const pillRef = useRef<HTMLDivElement | null>(null);
   const dragOffsetRef = useRef({ x: 0, y: 0 });
 
-  const runPrefill = useCallback(async (prefill: OrderPrefillRequest) => {
+  const runPrefill = useCallback(async (prefill: OrderPrefillRequest): Promise<OrderPrefillResult> => {
     const result = await phoenixSiteAdapter.prefillOrderForm(prefill);
     setPrefillToast(result);
     setTimeout(() => {
       setPrefillToast((prev) => (prev === result ? null : prev));
     }, 6_500);
+    return result;
+  }, []);
+
+  const signJupiterTxFromPage = useCallback(
+    (params: {
+      transactionBase64: string;
+      sendDirectly: boolean;
+    }): Promise<{
+      signedTransactionBase64?: string;
+      signature?: string;
+      walletAddress?: string;
+      error?: string;
+    }> => {
+      return new Promise((resolve) => {
+        const requestId = `jup-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+        const timer = window.setTimeout(() => {
+          window.removeEventListener("message", onMsg);
+          resolve({ error: "Wallet signing timed out." });
+        }, 60_000);
+        const onMsg = (event: MessageEvent) => {
+          if (event.source !== window) return;
+          const data = event.data as {
+            source?: string;
+            type?: string;
+            requestId?: string;
+            signedTransactionBase64?: string;
+            signature?: string;
+            walletAddress?: string;
+            error?: string;
+          } | null;
+          if (
+            !data ||
+            data.source !== "calovan-page-bridge" ||
+            data.type !== "SIGN_JUPITER_TX_RESULT" ||
+            data.requestId !== requestId
+          ) {
+            return;
+          }
+          window.clearTimeout(timer);
+          window.removeEventListener("message", onMsg);
+          resolve({
+            signedTransactionBase64: data.signedTransactionBase64,
+            signature: data.signature,
+            walletAddress: data.walletAddress,
+            error: data.error,
+          });
+        };
+        window.addEventListener("message", onMsg);
+        window.postMessage(
+          {
+            source: "calovan-content",
+            type: "SIGN_JUPITER_TX",
+            requestId,
+            transactionBase64: params.transactionBase64,
+            sendDirectly: params.sendDirectly,
+          },
+          "*",
+        );
+      });
+    },
+    [],
+  );
+
+  const detectWalletFromPage = useCallback((): Promise<string | null> => {
+    return new Promise((resolve) => {
+      const requestId = `w-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+      const timer = window.setTimeout(() => {
+        window.removeEventListener("message", onMsg);
+        resolve(null);
+      }, 1_000);
+      const onMsg = (event: MessageEvent) => {
+        if (event.source !== window) return;
+        const data = event.data as {
+          source?: string;
+          type?: string;
+          requestId?: string;
+          address?: string | null;
+        } | null;
+        if (
+          !data ||
+          data.source !== "calovan-page-bridge" ||
+          data.type !== "WALLET_RESULT" ||
+          data.requestId !== requestId
+        ) {
+          return;
+        }
+        window.clearTimeout(timer);
+        window.removeEventListener("message", onMsg);
+        resolve(data.address ?? null);
+      };
+      window.addEventListener("message", onMsg);
+      window.postMessage({ source: "calovan-content", type: "READ_WALLET", requestId }, "*");
+    });
   }, []);
 
   const { snapshot, sendMessage } = useExtensionState("phoenix-overlay", {
-    onPrefillOrderForm: (prefill) => {
-      void runPrefill(prefill);
-    },
+    onPrefillOrderForm: (prefill) => runPrefill(prefill),
+    onSignJupiterTx: signJupiterTxFromPage,
+    onReadWalletFromTab: detectWalletFromPage,
   });
+
+  const pip = useDocumentPip({
+    width: 396,
+    height: 616,
+    title: `${marketSymbol} · Calovan Phoenix PiP`,
+    cssText,
+  });
+
+  // Notify service worker when Document PiP opens/closes to prevent duplicate auto-PiP windows
+  useEffect(() => {
+    void sendMessage({ type: "SET_DOCUMENT_PIP_OPEN", open: pip.isOpen });
+  }, [pip.isOpen, sendMessage]);
+
+  // Register Chrome's MediaSession enterpictureinpicture action handler when supported
+  useEffect(() => {
+    if (!pip.supported || typeof navigator === "undefined" || !("mediaSession" in navigator)) {
+      return;
+    }
+    try {
+      (
+        navigator.mediaSession as unknown as {
+          setActionHandler?: (action: string, handler: (() => void) | null) => void;
+        }
+      ).setActionHandler?.("enterpictureinpicture", () => {
+        void pip.openPip();
+      });
+    } catch {
+      // Browser build does not support enterpictureinpicture action
+    }
+    return () => {
+      try {
+        (
+          navigator.mediaSession as unknown as {
+            setActionHandler?: (action: string, handler: (() => void) | null) => void;
+          }
+        ).setActionHandler?.("enterpictureinpicture", null);
+      } catch {}
+    };
+  }, [pip.supported, pip.openPip]);
+
+  const executePipOrder = useCallback(
+    async (request: OrderPrefillRequest): Promise<OrderPrefillResult | undefined> => {
+      const targetSym = normalizeBaseSymbol(request.marketId);
+      const currentSym = normalizeBaseSymbol(marketSymbol);
+      if (targetSym === currentSym && !request.focusTab) {
+        return runPrefill(request);
+      }
+      const res = await sendMessage({ type: "APPLY_SETUP_TO_TAB", prefill: request });
+      if (res?.ok && res.prefill) return res.prefill;
+      return undefined;
+    },
+    [marketSymbol, runPrefill, sendMessage],
+  );
 
   // Listen to MAIN-world page bridge (URL transitions + native TradingView chart events)
   useEffect(() => {
@@ -245,38 +400,6 @@ export const PhoenixOverlayApp: React.FC = () => {
     };
   }, [reclampBar]);
 
-  const detectWalletFromPage = useCallback((): Promise<string | null> => {
-    return new Promise((resolve) => {
-      const requestId = `w-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
-      const timer = window.setTimeout(() => {
-        window.removeEventListener("message", onMsg);
-        resolve(null);
-      }, 1_000);
-      const onMsg = (event: MessageEvent) => {
-        if (event.source !== window) return;
-        const data = event.data as {
-          source?: string;
-          type?: string;
-          requestId?: string;
-          address?: string | null;
-        } | null;
-        if (
-          !data ||
-          data.source !== "calovan-page-bridge" ||
-          data.type !== "WALLET_RESULT" ||
-          data.requestId !== requestId
-        ) {
-          return;
-        }
-        window.clearTimeout(timer);
-        window.removeEventListener("message", onMsg);
-        resolve(data.address ?? null);
-      };
-      window.addEventListener("message", onMsg);
-      window.postMessage({ source: "calovan-content", type: "READ_WALLET", requestId }, "*");
-    });
-  }, []);
-
   const sendQuickTool = useCallback((action: TvQuickToolAction) => {
     window.postMessage({ source: "calovan-content", type: "TV_QUICK_TOOL", payload: action }, "*");
   }, []);
@@ -419,38 +542,64 @@ export const PhoenixOverlayApp: React.FC = () => {
           </button>
 
           {!room ? (
-            <button
-              type="button"
-              onClick={() => setDrawerOpen((v) => !v)}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 8,
-                background: "transparent",
-                border: "none",
-                padding: "0 6px 0 0",
-                fontSize: 13,
-                fontWeight: 600,
-              }}
-            >
-              <span
+            <>
+              <button
+                type="button"
+                onClick={() => setDrawerOpen((v) => !v)}
                 style={{
-                  width: 20,
-                  height: 20,
-                  borderRadius: 999,
-                  background: "#C4F564",
-                  color: "#0A0A0A",
                   display: "inline-flex",
                   alignItems: "center",
-                  justifyContent: "center",
+                  gap: 8,
+                  background: "transparent",
+                  border: "none",
+                  padding: "0 4px 0 0",
+                  fontSize: 13,
+                  fontWeight: 600,
                 }}
               >
-                <Radio size={12} />
-              </span>
-              <span>Calovan · {marketSymbol}</span>
-              <span style={{ color: "#8B8D89", fontWeight: 500, fontSize: 12 }}>Live Room</span>
-              {drawerOpen ? <ChevronUp size={14} color="#8B8D89" /> : <ChevronDown size={14} color="#8B8D89" />}
-            </button>
+                <span
+                  style={{
+                    width: 20,
+                    height: 20,
+                    borderRadius: 999,
+                    background: "#C4F564",
+                    color: "#0A0A0A",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <Radio size={12} />
+                </span>
+                <span>Calovan · {marketSymbol}</span>
+                <span style={{ color: "#8B8D89", fontWeight: 500, fontSize: 12 }}>Live Room</span>
+                {drawerOpen ? <ChevronUp size={14} color="#8B8D89" /> : <ChevronDown size={14} color="#8B8D89" />}
+              </button>
+              {pip.supported && (
+                <button
+                  type="button"
+                  title={
+                    pip.isOpen
+                      ? "Close Phoenix Picture-in-Picture"
+                      : "Open always-on-top Phoenix Picture-in-Picture"
+                  }
+                  onClick={() => void pip.togglePip()}
+                  style={{
+                    width: 30,
+                    height: 30,
+                    borderRadius: 999,
+                    border: `1px solid ${pip.isOpen ? "#64D9E7" : "#2A2A2A"}`,
+                    background: pip.isOpen ? "#232323" : "transparent",
+                    color: pip.isOpen ? "#64D9E7" : "#A3A3A3",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <PictureInPicture2 size={14} />
+                </button>
+              )}
+            </>
           ) : (
             <>
               <button
@@ -542,6 +691,32 @@ export const PhoenixOverlayApp: React.FC = () => {
               >
                 <Crosshair size={14} />
               </button>
+
+              {/* Always-On-Top Phoenix Picture-in-Picture Toggle */}
+              {pip.supported && (
+                <button
+                  type="button"
+                  title={
+                    pip.isOpen
+                      ? "Close Phoenix Picture-in-Picture"
+                      : "Pop out always-on-top Phoenix PiP terminal"
+                  }
+                  onClick={() => void pip.togglePip()}
+                  style={{
+                    width: 30,
+                    height: 30,
+                    borderRadius: 999,
+                    border: `1px solid ${pip.isOpen ? "#64D9E7" : "#2A2A2A"}`,
+                    background: pip.isOpen ? "#232323" : "transparent",
+                    color: pip.isOpen ? "#64D9E7" : "#A3A3A3",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <PictureInPicture2 size={14} />
+                </button>
+              )}
 
               {/* Drawer Expand */}
               <button
@@ -808,6 +983,24 @@ export const PhoenixOverlayApp: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* Always-On-Top Document Picture-in-Picture Portal */}
+      {pip.isOpen &&
+        pip.pipContainer &&
+        createPortal(
+          <PhoenixPipTerminal
+            snapshot={snapshot}
+            initialMarketSymbol={room?.marketSymbol || marketSymbol}
+            pipWindow={pip.pipWindow}
+            onSendMessage={sendMessage}
+            onExecuteOrder={executePipOrder}
+            onFocusPhoenixTab={(sym) => {
+              void sendMessage({ type: "FOCUS_PHOENIX_TAB", symbol: sym });
+            }}
+            onClose={pip.closePip}
+          />,
+          pip.pipContainer,
+        )}
     </>
   );
 };

@@ -1,7 +1,13 @@
 import type {
+  Jupiter5mRound,
+  JupiterOpenPosition,
+  JupiterOrderQuote,
+} from "../venues/jupiter/jupiterPredictionApi";
+import type {
   ChartTimeframe,
   ExtensionStateSnapshot,
   PhoenixCandle,
+  PipWalletStatusSnapshot,
   RoomReactionKind,
   RoomSocketCommand,
   SyncedChartDrawing,
@@ -12,19 +18,57 @@ import type {
 export interface OrderPrefillRequest {
   marketId: string;
   isLong: boolean;
+  orderType?: "market" | "limit";
   entryPrice?: number;
+  size?: string;
   targetPrice?: number;
   stopPrice?: number;
   leverage?: number;
+  autoSubmit?: boolean;
+  focusTab?: boolean;
 }
 
 export interface OrderPrefillResult {
   appliedFields: string[];
   missingFields: string[];
   fallbackCopyText: string;
+  submitted?: boolean;
+  submitNote?: string;
 }
 
-/** Messages sent from UI surfaces (Content Script, Popup, Side Panel, Mic Helper) to Background SW. */
+export interface PhoenixPipOrderRequest {
+  symbol: string;
+  isLong: boolean;
+  orderType: "market" | "limit";
+  sizeBase: string;
+  limitPriceUsd?: number;
+  markPriceUsd?: number;
+  takeProfitPrice?: number;
+  stopLossPrice?: number;
+  slippageBps?: number;
+}
+
+export interface PhoenixOrderExecutionResult {
+  status: "submitted" | "needs_wallet" | "needs_trader_account" | "staged_fallback";
+  route: "option2_local" | "option1_wallet" | "dom_stage";
+  signature?: string | null;
+  message: string;
+  routeReason?: string;
+}
+
+export interface PendingCompanionSignRequest {
+  requestId: string;
+  mode: "sign_tx" | "connect_only";
+  venue: "phoenix" | "jupiter" | "calovan";
+  title: string;
+  summary: string;
+  transactionBase64?: string;
+  sendDirectly?: boolean;
+  expectedWallet?: string;
+  createdAtMs: number;
+}
+
+/** Messages sent from UI surfaces (Content Script, Popup, Side Panel, Mic Helper, Companion Signer) to Background SW. */
 export type UiToBackgroundMessage =
   | { type: "GET_STATE" }
   | {
@@ -50,7 +94,39 @@ export type UiToBackgroundMessage =
   | { type: "SET_FOLLOW_PRESENTER"; following: boolean }
   | { type: "OPEN_SIDE_PANEL" }
   | { type: "OPEN_PHOENIX_MARKET"; symbol: string }
+  | { type: "FOCUS_PHOENIX_TAB"; symbol?: string }
+  | { type: "OPEN_STANDALONE_PIP"; symbol?: string }
+  | { type: "SET_DOCUMENT_PIP_OPEN"; open: boolean }
   | { type: "APPLY_SETUP_TO_TAB"; prefill: OrderPrefillRequest }
+  | { type: "PHOENIX_EXECUTE_PIP_ORDER"; order: PhoenixPipOrderRequest }
+  | { type: "PHOENIX_AUTHORIZE_DELEGATE"; revoke?: boolean }
+  | { type: "CONNECT_WALLET_VIA_SIGNER" }
+  | { type: "PIP_WALLET_CREATE_OR_IMPORT"; passphrase: string; secretKeyRaw?: string }
+  | { type: "PIP_WALLET_UNLOCK"; passphrase: string }
+  | { type: "PIP_WALLET_LOCK" }
+  | { type: "PIP_WALLET_WIPE" }
+  | { type: "PIP_WALLET_EXPORT"; passphrase: string }
+  | { type: "PIP_WALLET_REFRESH_STATUS" }
+  | { type: "SIGNER_GET_PENDING"; requestId: string }
+  | {
+      type: "SIGNER_COMPLETE";
+      requestId: string;
+      walletAddress?: string;
+      signedTransactionBase64?: string;
+      signature?: string;
+      error?: string;
+    }
+  | { type: "JUPITER_FETCH_5M_ROUNDS" }
+  | { type: "JUPITER_QUOTE_5M_ORDER"; marketId: string; depositUsd: number }
+  | {
+      type: "JUPITER_PLACE_5M_BET";
+      marketId: string;
+      symbol: string;
+      isUp: boolean;
+      depositUsd: number;
+      jupiterUrl?: string;
+    }
+  | { type: "JUPITER_FETCH_POSITIONS"; ownerPubkey?: string }
   | { type: "FETCH_CANDLES"; symbol: string; timeframe: ChartTimeframe }
   | { type: "CLEAR_ERROR" };
 
@@ -107,8 +183,44 @@ export type BackgroundToUiMessage =
   | { type: "STATE_SNAPSHOT"; state: ExtensionStateSnapshot }
   | { type: "CANDLE_TICK"; symbol: string; timeframe: string; candle: PhoenixCandle }
   | { type: "NAVIGATE_PHOENIX_MARKET"; symbol: string }
-  | { type: "PREFILL_ORDER_FORM"; prefill: OrderPrefillRequest };
+  | { type: "PREFILL_ORDER_FORM"; prefill: OrderPrefillRequest }
+  | {
+      type: "SIGN_JUPITER_TX";
+      transactionBase64: string;
+      sendDirectly: boolean;
+    }
+  | { type: "READ_WALLET_FROM_TAB" };
+
+export interface JupiterBetSubmissionResult {
+  signature?: string | null;
+  quote: JupiterOrderQuote;
+  status: "submitted" | "needs_wallet" | "quoted_only";
+  route?: "option2_local" | "option1_wallet";
+  routeReason?: string;
+  message: string;
+  jupiterUrl?: string;
+}
 
 export type BackgroundResponse =
-  | { ok: true; state?: ExtensionStateSnapshot; candles?: PhoenixCandle[]; prefill?: OrderPrefillResult }
+  | {
+      ok: true;
+      state?: ExtensionStateSnapshot;
+      candles?: PhoenixCandle[];
+      prefill?: OrderPrefillResult;
+      phoenixExecution?: PhoenixOrderExecutionResult;
+      pipWallet?: PipWalletStatusSnapshot;
+      exportedSecret?: { publicKey: string; secretKeyBase58: string };
+      walletAddress?: string | null;
+      delegationResult?: {
+        signature: string;
+        delegated: boolean;
+        delegatePubkey: string;
+        message: string;
+      };
+      pendingSignRequest?: PendingCompanionSignRequest | null;
+      jupiterRounds?: Jupiter5mRound[];
+      jupiterQuote?: JupiterOrderQuote;
+      jupiterBet?: JupiterBetSubmissionResult;
+      jupiterPositions?: JupiterOpenPosition[];
+    }
   | { ok: false; error: string };

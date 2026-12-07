@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { PictureInPicture2 } from "lucide-react";
 import type { UiToBackgroundMessage } from "../shared/extensionMessages";
 import { RoomPanel } from "../ui/RoomPanel";
 import { useExtensionState } from "../ui/useExtensionState";
@@ -36,7 +37,21 @@ function PopupApp() {
   };
 
   return (
-    <div style={{ padding: 16, background: "#000000", minHeight: 420 }}>
+    <div style={{ padding: 16, background: "#000000", minHeight: 420, display: "flex", flexDirection: "column", gap: 12 }}>
+      <button
+        type="button"
+        className="cal-pill-btn cal-btn-outline"
+        style={{ width: "100%", height: 34, fontSize: 12, color: "#64D9E7", borderColor: "rgba(100,217,231,0.35)" }}
+        onClick={() => {
+          void sendRawMessage({
+            type: "OPEN_STANDALONE_PIP",
+            symbol: snapshot.room?.marketSymbol || activeMarket,
+          }).then(() => window.close());
+        }}
+      >
+        <PictureInPicture2 size={14} />
+        Open Phoenix PiP Window
+      </button>
       <RoomPanel
         snapshot={snapshot}
         currentMarketSymbol={activeMarket}

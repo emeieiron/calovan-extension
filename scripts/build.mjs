@@ -28,6 +28,7 @@ await viteBuild({
         sidepanel: path.join(root, "sidepanel.html"),
         offscreen: path.join(root, "offscreen.html"),
         "mic-permission": path.join(root, "mic-permission.html"),
+        pip: path.join(root, "pip.html"),
       },
       output: {
         entryFileNames: "assets/[name].js",
@@ -71,6 +72,27 @@ await esbuild.build({
 await esbuild.build({
   entryPoints: [path.join(root, "src/content/pageBridge.ts")],
   outfile: path.join(distDir, "page-bridge.js"),
+  bundle: true,
+  format: "iife",
+  platform: "browser",
+  target: ["chrome120"],
+  minify: true,
+});
+
+// 5. Build Option 1 Companion Signer MAIN-world bridge & isolated content script
+await esbuild.build({
+  entryPoints: [path.join(root, "src/content/signerBridge.ts")],
+  outfile: path.join(distDir, "signer-bridge.js"),
+  bundle: true,
+  format: "iife",
+  platform: "browser",
+  target: ["chrome120"],
+  minify: true,
+});
+
+await esbuild.build({
+  entryPoints: [path.join(root, "src/content/signerContent.ts")],
+  outfile: path.join(distDir, "signer-content.js"),
   bundle: true,
   format: "iife",
   platform: "browser",

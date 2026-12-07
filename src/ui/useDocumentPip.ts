@@ -1,0 +1,194 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+
+interface DocumentPictureInPictureOptions {
+  width?: number;
+  height?: number;
+  disallowReturnToOpener?: boolean;
+}
+
+interface DocumentPictureInPictureApi {
+  readonly window: Window | null;
+  requestWindow(options?: DocumentPictureInPictureOptions): Promise<Window>;
+}
+
+function getDocumentPipApi(): DocumentPictureInPictureApi | null {
+  const api = (window as unknown as { documentPictureInPicture?: DocumentPictureInPictureApi })
+    .documentPictureInPicture;
+  if (!api || typeof api.requestWindow !== "function") return null;
+  return api;
+}
+
+function injectPipStyles(pipWin: Window, cssText?: string): void {
+  const doc = pipWin.document;
+  doc.documentElement.style.background = "#000000";
+  doc.documentElement.style.colorScheme = "dark";
+  doc.body.style.margin = "0";
+  doc.body.style.padding = "0";
+  doc.body.style.background = "#000000";
+  doc.body.style.color = "#F5F5F5";
+  doc.body.style.overflow = "hidden";
+  doc.body.style.height = "100vh";
+  doc.body.style.width = "100vw";
+
+  const baseReset = `
+    html, body, #calovan-pip-mount {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: #000000;
+      color: #F5F5F5;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    * { box-sizing: border-box; }
+  `;
+
+  let combinedCss = baseReset;
+  if (cssText) {
+    combinedCss += "\n" + cssText;
+  } else {
+    // Copy same-origin extension stylesheets (e.g. when spawned from Side Panel)
+    for (const sheet of Array.from(document.styleSheets)) {
+      try {
+        const rules = Array.from(sheet.cssRules)
+          .map((r) => r.cssText)
+          .join("\n");
+        combinedCss += "\n" + rules;
+      } catch {
+        // Ignore cross-origin host stylesheets
+      }
+    }
+  }
+
+  try {
+    const PipSheet = (pipWin as unknown as { CSSStyleSheet?: typeof CSSStyleSheet }).CSSStyleSheet;
+    if (PipSheet && "adoptedStyleSheets" in doc) {
+      const sheet = new PipSheet();
+      sheet.replaceSync(combinedCss);
+      doc.adoptedStyleSheets = [sheet];
+      return;
+    }
+  } catch {
+    // Fallback to inline style tag
+  }
+
+  const styleEl = doc.createElement("style");
+  styleEl.textContent = combinedCss;
+  doc.head.appendChild(styleEl);
+}
+
+export interface UseDocumentPipOptions {
+  width?: number;
+  height?: number;
+  title?: string;
+  cssText?: string;
+}
+
+/**
+ * Opens and manages a true OS-level always-on-top Chrome Document Picture-in-Picture window
+ * as a clean React portal container, styled identically to Calovan with automatic teardown.
+ */
+export function useDocumentPip(options: UseDocumentPipOptions = {}) {
+  const { width = 396, height = 610, title = "Calovan · Phoenix PiP", cssText } = options;
+  const supported = Boolean(getDocumentPipApi());
+
+  const [pipWindow, setPipWindow] = useState<Window | null>(null);
+  const [pipContainer, setPipContainer] = useState<HTMLElement | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const pipWinRef = useRef<Window | null>(null);
+
+  const closePip = useCallback(() => {
+    const win = pipWinRef.current;
+    pipWinRef.current = null;
+    setPipWindow(null);
+    setPipContainer(null);
+    if (win && !win.closed) {
+      try {
+        win.close();
+      } catch {}
+    }
+  }, []);
+
+  const openPip = useCallback(async () => {
+    setError(null);
+    const api = getDocumentPipApi();
+    if (!api) {
+      setError("Picture-in-Picture requires Chrome 116+.");
+      return false;
+    }
+
+    // If already open, focus it cleanly
+    if (pipWinRef.current && !pipWinRef.current.closed) {
+      try {
+        pipWinRef.current.focus();
+      } catch {}
+      return true;
+    }
+
+    try {
+      const win = await api.requestWindow({
+        width,
+        height,
+        disallowReturnToOpener: false,
+      });
+      win.document.title = title;
+      injectPipStyles(win, cssText);
+
+      const mount = win.document.createElement("div");
+      mount.id = "calovan-pip-mount";
+      win.document.body.appendChild(mount);
+
+      const handlePageHide = () => {
+        if (pipWinRef.current === win) {
+          pipWinRef.current = null;
+          setPipWindow(null);
+          setPipContainer(null);
+        }
+      };
+      win.addEventListener("pagehide", handlePageHide, { once: true });
+
+      pipWinRef.current = win;
+      setPipWindow(win);
+      setPipContainer(mount);
+      return true;
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Could not open Picture-in-Picture window.";
+      setError(msg);
+      return false;
+    }
+  }, [width, height, title, cssText]);
+
+  const togglePip = useCallback(async () => {
+    if (pipWinRef.current && !pipWinRef.current.closed) {
+      closePip();
+      return;
+    }
+    await openPip();
+  }, [closePip, openPip]);
+
+  useEffect(() => {
+    return () => {
+      const win = pipWinRef.current;
+      pipWinRef.current = null;
+      if (win && !win.closed) {
+        try {
+          win.close();
+        } catch {}
+      }
+    };
+  }, []);
+
+  return {
+    supported,
+    isOpen: Boolean(pipWindow && pipContainer),
+    pipWindow,
+    pipContainer,
+    error,
+    openPip,
+    closePip,
+    togglePip,
+  };
+}

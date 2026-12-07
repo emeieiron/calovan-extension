@@ -204,15 +204,30 @@ export const phoenixSiteAdapter: SiteVenueAdapter = {
   async prefillOrderForm(request: OrderPrefillRequest): Promise<OrderPrefillResult> {
     const appliedFields: string[] = [];
     const missingFields: string[] = [];
+    const orderType = request.orderType ?? (request.entryPrice ? "limit" : "market");
     const parts: string[] = [
-      `${request.isLong ? "LONG" : "SHORT"} ${normalizeBaseSymbol(request.marketId)}`,
+      `${request.isLong ? "LONG" : "SHORT"} ${normalizeBaseSymbol(request.marketId)} (${orderType.toUpperCase()})`,
     ];
-    if (request.entryPrice) parts.push(`Entry ${formatInputPrice(request.entryPrice)}`);
+    if (request.size) parts.push(`Size ${request.size}`);
+    if (orderType === "limit" && request.entryPrice) {
+      parts.push(`Entry ${formatInputPrice(request.entryPrice)}`);
+    }
     if (request.targetPrice) parts.push(`TP ${formatInputPrice(request.targetPrice)}`);
     if (request.stopPrice) parts.push(`SL ${formatInputPrice(request.stopPrice)}`);
     const fallbackCopyText = parts.join(" · ");
 
-    // 1. Direction (Long/Buy vs Short/Sell radio/button) — never submits the form
+    // 1. Order Type tab (Market vs Limit)
+    const tabBtn = findControlByText(
+      orderType === "limit" ? [/^limit$/i] : [/^market$/i],
+      "button[role='tab'], [role='tab'], button",
+    );
+    if (tabBtn) {
+      tabBtn.click();
+      await new Promise((r) => setTimeout(r, 45));
+      appliedFields.push(orderType === "limit" ? "Limit" : "Market");
+    }
+
+    // 2. Direction (Long/Buy vs Short/Sell radio/button)
     const dirBtn = findControlByText(
       request.isLong
         ? [/^long\s*\/\s*buy$/i, /^long$/i, /^buy\s*\/?\s*long$/i, /^buy$/i]
@@ -225,13 +240,8 @@ export const phoenixSiteAdapter: SiteVenueAdapter = {
       missingFields.push("Direction");
     }
 
-    // 2. Limit tab + Limit Price input when an entry price is specified
-    if (request.entryPrice && Number.isFinite(request.entryPrice)) {
-      const limitTab = findControlByText([/^limit$/i], "button[role='tab'], [role='tab'], button");
-      if (limitTab) {
-        limitTab.click();
-        await new Promise((r) => setTimeout(r, 45));
-      }
+    // 3. Limit Price input when Limit order & entry price specified
+    if (orderType === "limit" && request.entryPrice && Number.isFinite(request.entryPrice)) {
       const priceInput = findLabeledInput([/\blimit\s*price\b/i, /^price$/i]);
       if (priceInput) {
         setReactInputValue(priceInput, formatInputPrice(request.entryPrice));
@@ -241,7 +251,21 @@ export const phoenixSiteAdapter: SiteVenueAdapter = {
       }
     }
 
-    // 3. Auto-expand Phoenix's "Take Profit / Stop Loss" checkbox if TP or SL is requested
+    // 4. Order Size input (Phoenix uses id="order-size-input" with label "Order Size")
+    const cleanSize = request.size?.trim();
+    if (cleanSize && Number(cleanSize) > 0) {
+      const sizeInput =
+        document.querySelector<HTMLInputElement>("#order-size-input") ??
+        findLabeledInput([/\border\s*size\b/i, /\bsize\b/i, /\bamount\b/i]);
+      if (sizeInput && !sizeInput.disabled) {
+        setReactInputValue(sizeInput, cleanSize);
+        appliedFields.push(`Size ${cleanSize}`);
+      } else {
+        missingFields.push(`Size ${cleanSize}`);
+      }
+    }
+
+    // 5. Auto-expand Phoenix's "Take Profit / Stop Loss" checkbox if TP or SL is requested
     const wantsTp = Boolean(request.targetPrice && Number.isFinite(request.targetPrice));
     const wantsSl = Boolean(request.stopPrice && Number.isFinite(request.stopPrice));
     if (wantsTp || wantsSl) {
@@ -272,6 +296,38 @@ export const phoenixSiteAdapter: SiteVenueAdapter = {
       }
     }
 
-    return { appliedFields, missingFields, fallbackCopyText };
+    // 6. Optional explicit remote execute (only when user explicitly confirms in PiP)
+    let submitted = false;
+    let submitNote: string | undefined;
+    if (request.autoSubmit) {
+      await new Promise((r) => setTimeout(r, 60));
+      const ticketRoot =
+        document.querySelector<HTMLElement>('[role="tabpanel"]') ?? document.body;
+      const buttons = Array.from(ticketRoot.querySelectorAll<HTMLButtonElement>("button"));
+      const blockedRe = /start\s*trading|connect|deposit|withdraw|sign\s*in|enable|unlock|faucet|insufficient|enter/i;
+      const actionRe = /^(place|submit|confirm|open|buy|sell|long|short)\b/i;
+
+      const submitBtn = buttons.find((b) => {
+        if (b.disabled || b.getAttribute("aria-disabled") === "true") return false;
+        const role = b.getAttribute("role");
+        if (role === "tab" || role === "radio" || role === "checkbox" || role === "combobox") {
+          return false;
+        }
+        const txt = (b.textContent ?? "").trim();
+        if (!txt || txt.length > 48) return false;
+        if (blockedRe.test(txt)) return false;
+        return actionRe.test(txt);
+      });
+
+      if (submitBtn) {
+        submitBtn.click();
+        submitted = true;
+        submitNote = `Sent "${(submitBtn.textContent ?? "Order").trim()}" to Phoenix`;
+      } else {
+        submitNote = "Staged on Phoenix — connect wallet or enter valid size on Phoenix tab to submit.";
+      }
+    }
+
+    return { appliedFields, missingFields, fallbackCopyText, submitted, submitNote };
   },
 };

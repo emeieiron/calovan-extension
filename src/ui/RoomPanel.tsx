@@ -66,11 +66,13 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
   const [inviteInput, setInviteInput] = useState("");
   const [aliasDraft, setAliasDraft] = useState(preferences.displayName);
   const [walletDraft, setWalletDraft] = useState(preferences.walletAddress);
+  const [jupKeyDraft, setJupKeyDraft] = useState(preferences.jupiterApiKey);
   const [walletFeedback, setWalletFeedback] = useState<string | null>(null);
   const [copiedMode, setCopiedMode] = useState<"url" | "code" | null>(null);
   const [closingMode, setClosingMode] = useState<"leave" | "end" | null>(null);
   const aliasFocusedRef = useRef(false);
   const walletFocusedRef = useRef(false);
+  const jupKeyFocusedRef = useRef(false);
 
   // Keep draft inputs in sync when updated from another Chrome window / popup / side panel
   useEffect(() => {
@@ -80,6 +82,10 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
   useEffect(() => {
     if (!walletFocusedRef.current) setWalletDraft(preferences.walletAddress);
   }, [preferences.walletAddress]);
+
+  useEffect(() => {
+    if (!jupKeyFocusedRef.current) setJupKeyDraft(preferences.jupiterApiKey);
+  }, [preferences.jupiterApiKey]);
 
   useEffect(() => {
     setClosingMode(null);
@@ -262,6 +268,27 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
             Open phoenix.trade/{marketLabel}
           </button>
         )}
+
+        <div
+          className="cal-card"
+          style={{ padding: "10px 12px", display: "flex", flexDirection: "column", gap: 8 }}
+        >
+          <div style={{ fontSize: 11, color: "#8B8D89", fontWeight: 600 }}>PICTURE-IN-PICTURE</div>
+          <ToggleRow
+            label="Auto-PiP when closing Phoenix"
+            checked={preferences.autoPipOnClose}
+            onChange={(v) =>
+              void onSendMessage({ type: "UPDATE_PREFERENCES", patch: { autoPipOnClose: v } })
+            }
+          />
+          <ToggleRow
+            label="Auto-PiP when switching tabs"
+            checked={preferences.autoPipOnTabSwitch}
+            onChange={(v) =>
+              void onSendMessage({ type: "UPDATE_PREFERENCES", patch: { autoPipOnTabSwitch: v } })
+            }
+          />
+        </div>
       </div>
     );
   }
@@ -779,6 +806,34 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
           label="Auto-follow host market"
           checked={preferences.autoFollowMarket}
           onChange={(v) => void onSendMessage({ type: "UPDATE_PREFERENCES", patch: { autoFollowMarket: v } })}
+        />
+        <ToggleRow
+          label="Auto-PiP when closing Phoenix"
+          checked={preferences.autoPipOnClose}
+          onChange={(v) => void onSendMessage({ type: "UPDATE_PREFERENCES", patch: { autoPipOnClose: v } })}
+        />
+        <ToggleRow
+          label="Auto-PiP when switching tabs"
+          checked={preferences.autoPipOnTabSwitch}
+          onChange={(v) => void onSendMessage({ type: "UPDATE_PREFERENCES", patch: { autoPipOnTabSwitch: v } })}
+        />
+        <input
+          type="password"
+          className="cal-input"
+          style={{ height: 34, fontSize: 12 }}
+          placeholder="Jupiter API key (optional · portal.jup.ag)"
+          value={jupKeyDraft}
+          onFocus={() => {
+            jupKeyFocusedRef.current = true;
+          }}
+          onChange={(e) => setJupKeyDraft(e.target.value)}
+          onBlur={() => {
+            jupKeyFocusedRef.current = false;
+            void onSendMessage({
+              type: "UPDATE_PREFERENCES",
+              patch: { jupiterApiKey: jupKeyDraft.trim() },
+            });
+          }}
         />
       </div>
 

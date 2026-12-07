@@ -4,9 +4,14 @@ import type {
   BackgroundResponse,
   BackgroundToUiMessage,
   OrderPrefillRequest,
+  OrderPrefillResult,
   UiToBackgroundMessage,
 } from "../shared/extensionMessages";
-import { DEFAULT_PREFERENCES, type ExtensionStateSnapshot } from "../shared/roomTypes";
+import {
+  DEFAULT_PIP_WALLET_STATUS,
+  DEFAULT_PREFERENCES,
+  type ExtensionStateSnapshot,
+} from "../shared/roomTypes";
 
 export const EMPTY_EXTENSION_STATE: ExtensionStateSnapshot = {
   stateVersion: 0,
@@ -22,12 +27,20 @@ export const EMPTY_EXTENSION_STATE: ExtensionStateSnapshot = {
     unmutedParticipantIds: [],
   },
   preferences: DEFAULT_PREFERENCES,
+  pipWallet: DEFAULT_PIP_WALLET_STATUS,
   markPrices: {},
   lastPrefillNotice: null,
 };
 
 interface UseExtensionStateOptions {
-  onPrefillOrderForm?: (prefill: OrderPrefillRequest) => void;
+  onPrefillOrderForm?: (
+    prefill: OrderPrefillRequest,
+  ) => Promise<OrderPrefillResult | void> | OrderPrefillResult | void;
+  onSignJupiterTx?: (params: {
+    transactionBase64: string;
+    sendDirectly: boolean;
+  }) => Promise<{ signedTransactionBase64?: string; signature?: string; error?: string }>;
+  onReadWalletFromTab?: () => Promise<string | null>;
 }
 
 /**
@@ -51,6 +64,10 @@ export function useExtensionState(
   const latestRef = useRef<ExtensionStateSnapshot>(EMPTY_EXTENSION_STATE);
   const prefillRef = useRef(options.onPrefillOrderForm);
   prefillRef.current = options.onPrefillOrderForm;
+  const signJupiterRef = useRef(options.onSignJupiterTx);
+  signJupiterRef.current = options.onSignJupiterTx;
+  const readWalletRef = useRef(options.onReadWalletFromTab);
+  readWalletRef.current = options.onReadWalletFromTab;
 
   const applyIncoming = useCallback((incoming: ExtensionStateSnapshot) => {
     if (!shouldApplySnapshot(latestRef.current, incoming)) return;
@@ -122,8 +139,39 @@ export function useExtensionState(
     connectPort();
     void hydrateFromBackground();
 
-    const onDirectMessage = (msg: BackgroundToUiMessage) => {
-      handleUiMessage(msg);
+    const onDirectMessage = (
+      msg: BackgroundToUiMessage,
+      _sender: chrome.runtime.MessageSender,
+      sendResponse: (res?: unknown) => void,
+    ) => {
+      if (!msg || typeof msg.type !== "string") return;
+      if (msg.type === "STATE_SNAPSHOT") {
+        applyIncoming(msg.state);
+        return;
+      }
+      if (msg.type === "PREFILL_ORDER_FORM" && prefillRef.current) {
+        void Promise.resolve(prefillRef.current(msg.prefill)).then((result) => {
+          sendResponse(result ? { ok: true, prefill: result } : { ok: true });
+        });
+        return true;
+      }
+      if (msg.type === "SIGN_JUPITER_TX" && signJupiterRef.current) {
+        void Promise.resolve(
+          signJupiterRef.current({
+            transactionBase64: msg.transactionBase64,
+            sendDirectly: msg.sendDirectly,
+          }),
+        ).then((result) => {
+          sendResponse(result);
+        });
+        return true;
+      }
+      if (msg.type === "READ_WALLET_FROM_TAB" && readWalletRef.current) {
+        void Promise.resolve(readWalletRef.current()).then((address) => {
+          sendResponse({ address });
+        });
+        return true;
+      }
     };
     chrome.runtime.onMessage.addListener(onDirectMessage);
 
