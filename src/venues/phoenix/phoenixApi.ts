@@ -203,7 +203,12 @@ function tokenAmountToNumber(amt?: RawPhoenixTokenAmount): number {
 
 export interface RawPhoenixSubaccountSnapshot {
   subaccountIndex?: number;
+  collateralBalance?: RawPhoenixTokenAmount;
   margin?: {
+    collateralBalance?: RawPhoenixTokenAmount;
+    effectiveCollateral?: RawPhoenixTokenAmount;
+    initialMargin?: RawPhoenixTokenAmount;
+    withdrawableQuoteCollateral?: RawPhoenixTokenAmount;
     positions?: Record<
       string,
       {
@@ -220,6 +225,62 @@ export interface RawPhoenixSubaccountSnapshot {
     entryPriceTicks?: string | number;
     entryPriceUsd?: string | null;
   }>;
+}
+
+export interface PhoenixCollateralSummary {
+  freeCollateralUsd: number | null;
+  effectiveCollateralUsd: number | null;
+}
+
+export function extractPhoenixFreeCollateral(
+  subaccounts: RawPhoenixSubaccountSnapshot[],
+): PhoenixCollateralSummary {
+  const primary =
+    subaccounts.find((s) => (s.subaccountIndex ?? 0) === 0) ?? subaccounts[0];
+  if (!primary) {
+    return { freeCollateralUsd: null, effectiveCollateralUsd: null };
+  }
+  const margin = primary.margin;
+  const effective = margin?.effectiveCollateral
+    ? tokenAmountToNumber(margin.effectiveCollateral)
+    : margin?.collateralBalance
+      ? tokenAmountToNumber(margin.collateralBalance)
+      : primary.collateralBalance
+        ? tokenAmountToNumber(primary.collateralBalance)
+        : NaN;
+  const initialMargin = margin?.initialMargin
+    ? tokenAmountToNumber(margin.initialMargin)
+    : 0;
+  if (!Number.isFinite(effective)) {
+    return { freeCollateralUsd: null, effectiveCollateralUsd: null };
+  }
+  const free = Math.max(0, effective - (Number.isFinite(initialMargin) ? initialMargin : 0));
+  return {
+    freeCollateralUsd: Number(free.toFixed(2)),
+    effectiveCollateralUsd: Number(effective.toFixed(2)),
+  };
+}
+
+export async function fetchPhoenixTraderCollateral(
+  authority: string,
+): Promise<PhoenixCollateralSummary> {
+  const cleanAuth = authority.trim();
+  if (!cleanAuth || !isValidSolanaAddress(cleanAuth)) {
+    return { freeCollateralUsd: null, effectiveCollateralUsd: null };
+  }
+  const url = new URL(
+    `${PHOENIX_API_BASE}/v1/trader/state/${encodeURIComponent(cleanAuth)}`,
+  );
+  url.searchParams.set("traderPdaIndex", "0");
+
+  const res = await fetch(url.toString(), { headers: { Accept: "application/json" } });
+  if (res.status === 404 || !res.ok) {
+    return { freeCollateralUsd: null, effectiveCollateralUsd: null };
+  }
+  const data = (await res.json()) as {
+    snapshot?: { subaccounts?: RawPhoenixSubaccountSnapshot[] };
+  };
+  return extractPhoenixFreeCollateral(data.snapshot?.subaccounts ?? []);
 }
 
 export function mapPhoenixSubaccountsToPositions(

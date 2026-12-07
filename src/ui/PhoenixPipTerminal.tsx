@@ -39,6 +39,7 @@ import {
   PhoenixMarketStreamClient,
   type PhoenixStreamSnapshot,
 } from "../venues/phoenix/phoenixMarketStream";
+import { IntentTradePanel } from "./IntentTradePanel";
 import { Jupiter5mPredictPanel } from "./Jupiter5mPredictPanel";
 import { PhoenixPipMiniChart } from "./PhoenixPipMiniChart";
 import { PipExecutionDrawer } from "./PipExecutionDrawer";
@@ -103,8 +104,8 @@ export const PhoenixPipTerminal: React.FC<PhoenixPipTerminalProps> = ({
     error: null,
   });
 
-  // Mode switcher (Phoenix Perps vs Jupiter 5m Predictions) + Hybrid Wallet Drawer
-  const [activeTab, setActiveTab] = useState<"perps" | "predict5m">("perps");
+  // Mode switcher (Calovan Intent Trade vs Pro Phoenix Perps vs Jupiter 5m Predictions) + Hybrid Wallet Drawer
+  const [activeTab, setActiveTab] = useState<"intent" | "perps" | "predict5m">("intent");
   const [walletDrawerOpen, setWalletDrawerOpen] = useState(false);
 
   // Trade ticket state
@@ -703,11 +704,11 @@ export const PhoenixPipTerminal: React.FC<PhoenixPipTerminalProps> = ({
           />
         </div>
 
-        {/* Mode Switcher: Phoenix Perps vs Jupiter 5m Predictions */}
+        {/* Mode Switcher: Calovan Intent vs Phoenix Perps vs Jupiter 5m */}
         <div
           style={{
             display: "grid",
-            gridTemplateColumns: "1fr 1fr",
+            gridTemplateColumns: "1fr 1fr 1fr",
             gap: 4,
             padding: 3,
             borderRadius: 10,
@@ -715,6 +716,22 @@ export const PhoenixPipTerminal: React.FC<PhoenixPipTerminalProps> = ({
             border: "1px solid #1E1E1E",
           }}
         >
+          <button
+            type="button"
+            onClick={() => setActiveTab("intent")}
+            style={{
+              height: 28,
+              borderRadius: 7,
+              border: "none",
+              background:
+                activeTab === "intent" ? "rgba(196, 245, 100, 0.16)" : "transparent",
+              color: activeTab === "intent" ? "#C4F564" : "#8B8D89",
+              fontSize: 11,
+              fontWeight: 700,
+            }}
+          >
+            Intent
+          </button>
           <button
             type="button"
             onClick={() => setActiveTab("perps")}
@@ -728,7 +745,7 @@ export const PhoenixPipTerminal: React.FC<PhoenixPipTerminalProps> = ({
               fontWeight: 700,
             }}
           >
-            Phoenix Perps
+            Perps
           </button>
           <button
             type="button"
@@ -744,7 +761,7 @@ export const PhoenixPipTerminal: React.FC<PhoenixPipTerminalProps> = ({
               fontWeight: 700,
             }}
           >
-            5m Predict · Jupiter
+            5m Predict
           </button>
         </div>
 
@@ -758,7 +775,27 @@ export const PhoenixPipTerminal: React.FC<PhoenixPipTerminalProps> = ({
           />
         )}
 
-        {activeTab === "predict5m" ? (
+        {activeTab === "intent" ? (
+          <IntentTradePanel
+            symbol={symbol}
+            markPrice={markPrice}
+            markets={stream.markets}
+            marketOptions={marketOptions}
+            walletAddress={snapshot.preferences.walletAddress}
+            pipWallet={snapshot.pipWallet}
+            onSelectSymbol={(nextSym) => {
+              const clean = normalizeBaseSymbol(nextSym);
+              if (clean && clean !== symbol) {
+                setSymbol(clean);
+                setEntryDraft("");
+                setTpDraft("");
+                setSlDraft("");
+              }
+            }}
+            onOpenWalletSetup={() => setWalletDrawerOpen(true)}
+            onSendMessage={onSendMessage}
+          />
+        ) : activeTab === "predict5m" ? (
           <Jupiter5mPredictPanel
             activeSymbol={symbol}
             walletAddress={snapshot.preferences.walletAddress}

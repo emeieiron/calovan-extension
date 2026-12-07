@@ -1,0 +1,114 @@
+import { describe, expect, it } from "vitest";
+import {
+  computeAmountShortcuts,
+  computeIntentBaseSize,
+  estimateIntentLiquidationPrice,
+  formatIntentAmount,
+  intentLeverageStops,
+  rubberBand,
+  sanitizeAmountInput,
+} from "../src/shared/intentTradeMath";
+import { extractPhoenixFreeCollateral } from "../src/venues/phoenix/phoenixApi";
+
+describe("intentTradeMath (Calovan Intent Trading sizing, leverage stops, liquidation & shortcuts)", () => {
+  it("generates exact Calovan leverage stops clamped to market maxLeverage", () => {
+    expect(intentLeverageStops(25)).toEqual([1, 2, 3, 5, 10, 15, 20, 25]);
+    expect(intentLeverageStops(12)).toEqual([1, 2, 3, 5, 10, 12]);
+    expect(intentLeverageStops(1)).toEqual([1]);
+    expect(intentLeverageStops(200)).toEqual([
+      1, 2, 3, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100,
+    ]);
+  });
+
+  it("sanitizes decimal USD input and formats intent amounts matching Calovan", () => {
+    expect(sanitizeAmountInput("$12a.3.45")).toBe("12.345");
+    expect(sanitizeAmountInput("..5")).toBe(".5");
+    expect(formatIntentAmount(100.9)).toBe("100");
+    expect(formatIntentAmount(250)).toBe("250");
+    expect(formatIntentAmount(12.5)).toBe("12.5");
+    expect(formatIntentAmount(12.0)).toBe("12");
+    expect(formatIntentAmount(0)).toBe("");
+  });
+
+  it("computes floored base-asset order size from USD margin, leverage, and entry price", () => {
+    const exact = computeIntentBaseSize({
+      amountUsd: 100,
+      leverage: 5,
+      entryPrice: 62.5,
+      sizeDecimals: 2,
+    });
+    expect(exact).toEqual({ sizeBase: "8", sizeNum: 8, notionalUsd: 500 });
+
+    const floored = computeIntentBaseSize({
+      amountUsd: 100,
+      leverage: 2,
+      entryPrice: 62.61,
+      sizeDecimals: 2,
+    });
+    expect(floored?.sizeBase).toBe("3.19");
+    expect(floored?.sizeNum).toBe(3.19);
+
+    expect(
+      computeIntentBaseSize({
+        amountUsd: 0.01,
+        leverage: 1,
+        entryPrice: 50_000,
+        sizeDecimals: 2,
+      }),
+    ).toBeNull();
+  });
+
+  it("estimates liquidation price matching Calovan OrderEntry math", () => {
+    expect(
+      estimateIntentLiquidationPrice({ entryPrice: 100, isLong: true, leverage: 10 }),
+    ).toBeCloseTo(90.5, 6);
+    expect(
+      estimateIntentLiquidationPrice({ entryPrice: 100, isLong: false, leverage: 10 }),
+    ).toBeCloseTo(109.5, 6);
+    expect(
+      estimateIntentLiquidationPrice({ entryPrice: 0, isLong: true, leverage: 5 }),
+    ).toBeNull();
+  });
+
+  it("produces percentage shortcuts when collateral is known and USD presets otherwise", () => {
+    const withBalance = computeAmountShortcuts({
+      availableUsd: 200,
+      fallbackPresets: [25, 50, 100],
+      minUsd: 5,
+    });
+    expect(withBalance).toEqual([
+      { label: "25%", amountUsd: 50 },
+      { label: "50%", amountUsd: 100 },
+      { label: "Max", amountUsd: 196 },
+    ]);
+
+    const fallback = computeAmountShortcuts({
+      availableUsd: null,
+      fallbackPresets: [25, 50, 100, 250],
+      minUsd: 5,
+    });
+    expect(fallback).toEqual([
+      { label: "$25", amountUsd: 25 },
+      { label: "$50", amountUsd: 50 },
+      { label: "$100", amountUsd: 100 },
+      { label: "$250", amountUsd: 250 },
+    ]);
+  });
+
+  it("computes bounded rubber-band drag displacement and extracts Phoenix free collateral", () => {
+    expect(rubberBand(0, 20)).toBe(0);
+    expect(rubberBand(20, 20)).toBe(10);
+    expect(rubberBand(10_000, 20)).toBeLessThan(20);
+
+    const summary = extractPhoenixFreeCollateral([
+      {
+        subaccountIndex: 0,
+        margin: {
+          effectiveCollateral: { ui: "420.50" },
+          initialMargin: { ui: "120.25" },
+        },
+      },
+    ]);
+    expect(summary).toEqual({ freeCollateralUsd: 300.25, effectiveCollateralUsd: 420.5 });
+  });
+});

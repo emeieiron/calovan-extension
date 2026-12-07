@@ -98,6 +98,7 @@ export type UiToBackgroundMessage =
   | { type: "OPEN_STANDALONE_PIP"; symbol?: string }
   | { type: "SET_DOCUMENT_PIP_OPEN"; open: boolean }
   | { type: "APPLY_SETUP_TO_TAB"; prefill: OrderPrefillRequest }
+  | { type: "PHOENIX_FETCH_COLLATERAL" }
   | { type: "PHOENIX_EXECUTE_PIP_ORDER"; order: PhoenixPipOrderRequest }
   | { type: "PHOENIX_AUTHORIZE_DELEGATE"; revoke?: boolean }
   | { type: "CONNECT_WALLET_VIA_SIGNER" }
@@ -207,6 +208,7 @@ export type BackgroundResponse =
       state?: ExtensionStateSnapshot;
       candles?: PhoenixCandle[];
       prefill?: OrderPrefillResult;
+      phoenixCollateral?: { freeCollateralUsd: number | null; effectiveCollateralUsd: number | null };
       phoenixExecution?: PhoenixOrderExecutionResult;
       pipWallet?: PipWalletStatusSnapshot;
       exportedSecret?: { publicKey: string; secretKeyBase58: string };

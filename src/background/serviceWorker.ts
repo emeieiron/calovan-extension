@@ -32,7 +32,11 @@ import {
   fetchJupiterPositions,
 } from "../venues/jupiter/jupiterPredictionApi";
 import { phoenixSiteAdapter } from "../venues/phoenix/phoenixAdapter";
-import { fetchPhoenixCandles, isValidSolanaAddress } from "../venues/phoenix/phoenixApi";
+import {
+  fetchPhoenixCandles,
+  fetchPhoenixTraderCollateral,
+  isValidSolanaAddress,
+} from "../venues/phoenix/phoenixApi";
 import {
   buildPhoenixDelegateTransaction,
   buildPhoenixPerpOrderTransaction,
@@ -2028,6 +2032,13 @@ chrome.runtime.onMessage.addListener(
           case "APPLY_SETUP_TO_TAB": {
             const prefill = await applySetupToActivePhoenixTab(msg.prefill);
             sendResponse({ ok: true, prefill });
+            return;
+          }
+
+          case "PHOENIX_FETCH_COLLATERAL": {
+            const prefs = await getPreferences();
+            const phoenixCollateral = await fetchPhoenixTraderCollateral(prefs.walletAddress);
+            sendResponse({ ok: true, phoenixCollateral });
             return;
           }
 
