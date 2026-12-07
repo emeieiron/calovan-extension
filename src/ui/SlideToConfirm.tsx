@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ArrowRight, Loader2 } from "lucide-react";
 import { rubberBand } from "../shared/intentTradeMath";
+import { createSpring, type SpringController } from "./liquidGlass/engine";
 
 interface SlideToConfirmProps {
   label: string;
@@ -11,10 +12,10 @@ interface SlideToConfirmProps {
   onConfirm: () => void;
 }
 
-const TRACK_HEIGHT = 50;
+const TRACK_HEIGHT = 48;
 const INSET = 4;
 const THUMB_SIZE = TRACK_HEIGHT - INSET * 2;
-const RUBBER_BAND_LIMIT = 20;
+const RUBBER_BAND_LIMIT = 18;
 const FLING_VELOCITY_PX_PER_SEC = 420;
 
 function hexToRgba(hex: string, alpha: number): string {
@@ -27,9 +28,7 @@ function hexToRgba(hex: string, alpha: number): string {
 }
 
 /**
- * Calovan's tactile Slide-to-Confirm pill track ported from `SlideToConfirm.kt`.
- * Supports pointer-captured horizontal drag with rubber-band resistance, velocity fling
- * confirmation, spring snap-back when released short, and Enter/Space keyboard accessibility.
+ * Calovan's tactile Liquid Glass Slide-to-Confirm track powered by `liquidglass.dev` spring physics.
  */
 export const SlideToConfirm: React.FC<SlideToConfirmProps> = ({
   label,
@@ -40,6 +39,7 @@ export const SlideToConfirm: React.FC<SlideToConfirmProps> = ({
   onConfirm,
 }) => {
   const trackRef = useRef<HTMLDivElement | null>(null);
+  const springRef = useRef<SpringController | null>(null);
   const [offsetPx, setOffsetPx] = useState(0);
   const [travelPx, setTravelPx] = useState(220);
   const [dragging, setDragging] = useState(false);
@@ -60,23 +60,36 @@ export const SlideToConfirm: React.FC<SlideToConfirmProps> = ({
   useEffect(() => {
     measureTravel();
     const el = trackRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
+    const hostWin = el?.ownerDocument?.defaultView ?? window;
+    springRef.current = createSpring(
+      0,
+      (val) => setOffsetPx(val),
+      { stiffness: 460, damping: 32, hostWindow: hostWin },
+    );
+
+    if (!el || typeof ResizeObserver === "undefined") {
+      return () => {
+        springRef.current?.stop();
+      };
+    }
     const ro = new ResizeObserver(() => measureTravel());
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+      ro.disconnect();
+      springRef.current?.stop();
+    };
   }, []);
 
-  // Snap back to rest once work completes or control disables
   useEffect(() => {
     if (!working && confirmed) {
       setConfirmed(false);
-      setOffsetPx(0);
+      springRef.current?.set(0);
     }
   }, [working, confirmed]);
 
   useEffect(() => {
     if (!enabled && !working && offsetPx !== 0) {
-      setOffsetPx(0);
+      springRef.current?.set(0);
     }
   }, [enabled, working, offsetPx]);
 
@@ -88,6 +101,7 @@ export const SlideToConfirm: React.FC<SlideToConfirmProps> = ({
     if (!enabled || working || e.button !== 0) return;
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
+    springRef.current?.stop();
     measureTravel();
     dragStartXRef.current = e.clientX;
     dragStartOffsetRef.current = offsetPx;
@@ -106,7 +120,7 @@ export const SlideToConfirm: React.FC<SlideToConfirmProps> = ({
     const raw = Math.max(0, dragStartOffsetRef.current + (e.clientX - dragStartXRef.current));
     const clamped =
       raw <= travelPx ? raw : travelPx + rubberBand(raw - travelPx, RUBBER_BAND_LIMIT);
-    setOffsetPx(clamped);
+    springRef.current?.set(clamped, { immediate: true });
   };
 
   const finishDrag = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -117,12 +131,12 @@ export const SlideToConfirm: React.FC<SlideToConfirmProps> = ({
     setDragging(false);
 
     const flung = velocityRef.current >= FLING_VELOCITY_PX_PER_SEC;
-    if (offsetPx >= travelPx * 0.88 || (flung && offsetPx >= travelPx * 0.58)) {
+    if (offsetPx >= travelPx * 0.86 || (flung && offsetPx >= travelPx * 0.56)) {
       setConfirmed(true);
-      setOffsetPx(travelPx);
+      springRef.current?.set(travelPx);
       onConfirm();
     } else {
-      setOffsetPx(0);
+      springRef.current?.set(0);
     }
   };
 
@@ -138,7 +152,7 @@ export const SlideToConfirm: React.FC<SlideToConfirmProps> = ({
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           setConfirmed(true);
-          setOffsetPx(travelPx);
+          springRef.current?.set(travelPx);
           onConfirm();
         }
       }}
@@ -147,7 +161,11 @@ export const SlideToConfirm: React.FC<SlideToConfirmProps> = ({
         width: "100%",
         height: TRACK_HEIGHT,
         borderRadius: 999,
-        background: hexToRgba(tint, enabled ? 0.16 : 0.07),
+        background:
+          "linear-gradient(180deg, rgba(255, 255, 255, 0.065) 0%, rgba(8, 12, 17, 0.62) 100%)",
+        border: `1px solid ${hexToRgba(tint, enabled ? 0.34 : 0.14)}`,
+        boxShadow:
+          "inset 0 2px 8px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.14)",
         overflow: "hidden",
         userSelect: "none",
         touchAction: "none",
@@ -155,7 +173,7 @@ export const SlideToConfirm: React.FC<SlideToConfirmProps> = ({
         outline: "none",
       }}
     >
-      {/* Poured track fill trailing the thumb */}
+      {/* Liquid fill trailing the thumb */}
       <div
         style={{
           position: "absolute",
@@ -164,8 +182,7 @@ export const SlideToConfirm: React.FC<SlideToConfirmProps> = ({
           bottom: 0,
           width: fillWidth,
           borderRadius: 999,
-          background: hexToRgba(tint, enabled ? 0.22 : 0),
-          transition: dragging ? "none" : "width 240ms cubic-bezier(0.22, 1, 0.36, 1)",
+          background: hexToRgba(tint, enabled ? 0.19 : 0),
           pointerEvents: "none",
         }}
       />
@@ -180,18 +197,18 @@ export const SlideToConfirm: React.FC<SlideToConfirmProps> = ({
           alignItems: "center",
           justifyContent: "center",
           pointerEvents: "none",
-          color: enabled ? tint : "#5A5D58",
+          color: enabled ? "#ECF8D5" : "#646B76",
           fontSize: 13,
           fontWeight: 700,
-          letterSpacing: "0.01em",
+          letterSpacing: "-0.01em",
           opacity: working ? 0 : labelAlpha,
-          transition: dragging ? "none" : "opacity 180ms ease",
+          transition: dragging ? "none" : "opacity 160ms ease",
         }}
       >
         {label}
       </div>
 
-      {/* Draggable circular thumb */}
+      {/* Glowing Liquid Glass circular thumb */}
       <div
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
@@ -204,17 +221,20 @@ export const SlideToConfirm: React.FC<SlideToConfirmProps> = ({
           width: THUMB_SIZE,
           height: THUMB_SIZE,
           borderRadius: 999,
-          background: enabled ? tint : "#1E1E1E",
-          color: enabled ? onTint : "#666666",
+          background: enabled
+            ? `linear-gradient(180deg, #ffffff38 0%, transparent 45%), ${tint}`
+            : "rgba(255, 255, 255, 0.08)",
+          color: enabled ? onTint : "#666E7A",
+          border: enabled ? "1px solid rgba(255, 255, 255, 0.45)" : "1px solid transparent",
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
-          transform: `translate3d(${offsetPx}px, 0, 0) scale(${dragging ? 1.06 : 1})`,
-          transition: dragging
-            ? "none"
-            : "transform 240ms cubic-bezier(0.22, 1, 0.36, 1), background 160ms ease",
+          transform: `translate3d(${offsetPx}px, 0, 0) scale(${dragging ? 1.07 : 1})`,
+          transition: dragging ? "none" : "background 160ms ease",
           cursor: enabled && !working ? (dragging ? "grabbing" : "grab") : "not-allowed",
-          boxShadow: enabled ? "0 2px 10px rgba(0,0,0,0.45)" : "none",
+          boxShadow: enabled
+            ? `inset 0 1px 0 rgba(255, 255, 255, 0.65), 0 0 20px ${hexToRgba(tint, 0.48)}`
+            : "none",
         }}
       >
         {working ? (
@@ -223,7 +243,7 @@ export const SlideToConfirm: React.FC<SlideToConfirmProps> = ({
             style={{ animation: "calovan-spin 0.9s linear infinite" }}
           />
         ) : (
-          <ArrowRight size={18} strokeWidth={2.4} />
+          <ArrowRight size={17} strokeWidth={2.5} />
         )}
       </div>
 

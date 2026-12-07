@@ -6,9 +6,7 @@ import {
   ChevronsUpDown,
   Clock,
   ExternalLink,
-  ShieldCheck,
   XCircle,
-  Zap,
 } from "lucide-react";
 import {
   resolveJupiterExecutionRoute,
@@ -39,7 +37,15 @@ import type { PhoenixMarketMeta } from "../venues/phoenix/phoenixApi";
 import { AssetIcon } from "./AssetIcon";
 import { SlideToConfirm } from "./SlideToConfirm";
 
-type IntentVenue = "phoenix" | "jupiter5m";
+export type IntentVenue = "phoenix" | "jupiter5m";
+
+export interface IntentMirrorSeed {
+  id: number;
+  symbol: string;
+  isLong: boolean;
+  leverage?: number;
+  venue?: IntentVenue;
+}
 
 interface IntentOrderReceipt {
   status: "pending" | "success" | "failed";
@@ -56,8 +62,9 @@ interface IntentTradePanelProps {
   marketOptions: string[];
   walletAddress: string;
   pipWallet: PipWalletStatusSnapshot;
+  mirrorSeed?: IntentMirrorSeed | null;
   onSelectSymbol: (nextSymbol: string) => void;
-  onOpenWalletSetup: () => void;
+  onOpenPhoenixPro?: (symbol: string) => void;
   onSendMessage: (
     msg: UiToBackgroundMessage,
   ) => Promise<BackgroundResponse | undefined> | Promise<unknown> | void;
@@ -94,30 +101,15 @@ function formatCents(priceUsd: number): string {
   return `${Math.round(priceUsd * 100)}¢`;
 }
 
-const TOKEN_PILL_STYLE: React.CSSProperties = {
-  display: "inline-flex",
-  alignItems: "center",
-  gap: 5,
-  padding: "2px 9px",
-  borderRadius: 11,
-  background: "#1B1B1B",
-  border: "1px solid #2A2A2A",
-  fontSize: 20,
-  lineHeight: 1.35,
-  fontWeight: 600,
-  cursor: "pointer",
-  userSelect: "none",
-  verticalAlign: "middle",
-};
+function formatCompactNotional(usd: number): string {
+  if (!Number.isFinite(usd) || usd <= 0) return "";
+  if (usd >= 1000) return `$${(usd / 1000).toFixed(usd >= 10_000 ? 0 : 1)}K`;
+  return `$${Math.round(usd)}`;
+}
 
 /**
- * Calovan's signature Intent Trading composer for PiP:
- * - Phoenix Perps: "Open a [long] on [SOL] via [Phoenix] with [$100] at [5×] leverage"
- * - Jupiter 5m:    "Predict [UP] on [SOL] via [Jupiter 5m] with [$10] in [03:42]"
- *
- * Every token edits in place, leverage supports both dropdown and vertical pointer scrubbing,
- * amount focus reveals balance-aware 25%/50%/Max shortcuts, and SlideToConfirm routes
- * automatically through Hybrid Option 2 (1-click) or Option 1 (Wallet Signer fallback).
+ * Calovan Mobile 1:1 Intent Composer styled in Dark Liquid Glass.
+ * Single execution engine for both Phoenix Perps and Jupiter 5m Predictions.
  */
 export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
   symbol,
@@ -126,12 +118,13 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
   marketOptions,
   walletAddress,
   pipWallet,
+  mirrorSeed,
   onSelectSymbol,
-  onOpenWalletSetup,
+  onOpenPhoenixPro,
   onSendMessage,
 }) => {
   const [venue, setVenue] = useState<IntentVenue>("phoenix");
-  const [isPositiveSide, setIsPositiveSide] = useState(true); // Long (Phoenix) or UP (Jupiter 5m)
+  const [isPositiveSide, setIsPositiveSide] = useState(true);
   const [leverage, setLeverage] = useState(5);
 
   const [amountText, setAmountText] = useState(() =>
@@ -143,7 +136,6 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
   const [openMenu, setOpenMenu] = useState<"market" | "venue" | "leverage" | null>(null);
   const [freeCollateralUsd, setFreeCollateralUsd] = useState<number | null>(null);
 
-  // Jupiter 5m live state (loaded lazily when venue === "jupiter5m")
   const [jupRounds, setJupRounds] = useState<Jupiter5mRound[]>([]);
   const [jupQuote, setJupQuote] = useState<JupiterOrderQuote | null>(null);
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
@@ -151,8 +143,8 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [receipt, setReceipt] = useState<IntentOrderReceipt | null>(null);
   const assetCatalog = useAssetCatalog();
+  const lastAppliedSeedRef = useRef<number | null>(null);
 
-  // Vertical leverage scrubbing refs (mirrors IntentTradeSheet.kt detectVerticalDragGestures)
   const scrubRef = useRef<{ startY: number; startIndex: number; dragged: boolean } | null>(null);
 
   const activeMarketMeta = useMemo(() => {
@@ -164,12 +156,28 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
   const sizeDecimals = activeMarketMeta?.baseLotsDecimals ?? 2;
   const leverageStops = useMemo(() => intentLeverageStops(maxLeverage), [maxLeverage]);
 
-  // Clamp leverage whenever market changes
   useEffect(() => {
     setLeverage((prev) => Math.min(prev, maxLeverage));
   }, [maxLeverage]);
 
-  // Load real Phoenix free collateral for 25% / 50% / Max shortcuts
+  // Apply Mirror-via-Intent seeds from Room setups & positions seamlessly
+  useEffect(() => {
+    if (!mirrorSeed || mirrorSeed.id === lastAppliedSeedRef.current) return;
+    lastAppliedSeedRef.current = mirrorSeed.id;
+    setReceipt(null);
+    setOpenMenu(null);
+    setVenue(mirrorSeed.venue ?? "phoenix");
+    setIsPositiveSide(mirrorSeed.isLong);
+    if (mirrorSeed.leverage && Number.isFinite(mirrorSeed.leverage)) {
+      const clamped = Math.max(1, Math.min(maxLeverage, Math.round(mirrorSeed.leverage)));
+      setLeverage(clamped);
+    }
+    const cleanSym = normalizeBaseSymbol(mirrorSeed.symbol);
+    if (cleanSym && cleanSym !== normalizeBaseSymbol(symbol)) {
+      onSelectSymbol(cleanSym);
+    }
+  }, [mirrorSeed, maxLeverage, symbol, onSelectSymbol]);
+
   const loadPhoenixCollateral = useCallback(async () => {
     if (!walletAddress.trim()) {
       setFreeCollateralUsd(null);
@@ -189,7 +197,6 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
     void loadPhoenixCollateral();
   }, [loadPhoenixCollateral]);
 
-  // Load Jupiter 5m rounds & countdown clock when Jupiter venue is selected
   const loadJupRounds = useCallback(async () => {
     try {
       const res = (await onSendMessage({
@@ -212,7 +219,6 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
     };
   }, [venue, loadJupRounds]);
 
-  // Swap persisted default amount cleanly when switching between Phoenix Perps & Jupiter 5m
   const switchVenue = (nextVenue: IntentVenue) => {
     setOpenMenu(null);
     if (nextVenue === venue) return;
@@ -232,7 +238,6 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
     ? Math.max(0, activeJupRound.closeTimeSec - nowSec)
     : 0;
 
-  // Refresh Jupiter rounds on rollover
   useEffect(() => {
     if (venue === "jupiter5m" && activeJupRound && jupRemainingSec === 0) {
       const t = window.setTimeout(() => void loadJupRounds(), 1_200);
@@ -243,7 +248,6 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
   const parsedAmountUsd = Number(amountText);
   const validAmountUsd = Number.isFinite(parsedAmountUsd) && parsedAmountUsd > 0;
 
-  // Debounced live Jupiter quote when venue === "jupiter5m"
   const activeJupMarketId = activeJupRound
     ? isPositiveSide
       ? activeJupRound.upMarketId
@@ -251,7 +255,12 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
     : "";
 
   useEffect(() => {
-    if (venue !== "jupiter5m" || !activeJupMarketId || !validAmountUsd || parsedAmountUsd < JUPITER_MIN_DEPOSIT_USD) {
+    if (
+      venue !== "jupiter5m" ||
+      !activeJupMarketId ||
+      !validAmountUsd ||
+      parsedAmountUsd < JUPITER_MIN_DEPOSIT_USD
+    ) {
       setJupQuote(null);
       return;
     }
@@ -306,27 +315,26 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
     );
   }, [venue, pipWallet, walletAddress, validAmountUsd, parsedAmountUsd]);
 
-  const isOption2 = routeDecision.route === "option2_local";
+  const isOneClick = routeDecision.route === "option2_local";
 
   const shortcuts = useMemo(() => {
     if (venue === "phoenix") {
       return computeAmountShortcuts({
         availableUsd: freeCollateralUsd,
-        fallbackPresets: [25, 50, 100, 250],
+        fallbackPresets: [25, 50, 100],
         minUsd: 5,
-      });
+      }).slice(0, 3);
     }
     return computeAmountShortcuts({
-      availableUsd: isOption2 ? pipWallet.usdcBalance : null,
-      fallbackPresets: [5, 10, 25, 50],
+      availableUsd: isOneClick ? pipWallet.usdcBalance : null,
+      fallbackPresets: [5, 10, 25],
       minUsd: JUPITER_MIN_DEPOSIT_USD,
-    });
-  }, [venue, freeCollateralUsd, isOption2, pipWallet.usdcBalance]);
+    }).slice(0, 3);
+  }, [venue, freeCollateralUsd, isOneClick, pipWallet.usdcBalance]);
 
   const updateAmount = (val: number) => {
     if (!Number.isFinite(val) || val <= 0) return;
-    const formatted = formatIntentAmount(val);
-    setAmountText(formatted);
+    setAmountText(formatIntentAmount(val));
     saveStoredUsd(
       venue === "phoenix" ? STORAGE_PHOENIX_AMOUNT_KEY : STORAGE_JUPITER_AMOUNT_KEY,
       val,
@@ -345,7 +353,6 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
     }
   };
 
-  // Vertical drag scrubbing on the Leverage pill (matches Calovan IntentTradeSheet.kt)
   const handleLeveragePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -359,7 +366,7 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
   const handleLeveragePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
     const scrub = scrubRef.current;
     if (!scrub) return;
-    const dy = scrub.startY - e.clientY; // drag up increases leverage
+    const dy = scrub.startY - e.clientY;
     if (Math.abs(dy) >= 6) scrub.dragged = true;
     const deltaSteps = Math.trunc(dy / LEVERAGE_SCRUB_STEP_PX);
     const nextIdx = Math.max(0, Math.min(leverageStops.length - 1, scrub.startIndex + deltaSteps));
@@ -379,16 +386,16 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
   };
 
   const validationError = useMemo(() => {
-    if (!validAmountUsd) return "Enter a USD amount to trade.";
+    if (!validAmountUsd) return "Enter a USD amount.";
     if (venue === "phoenix") {
-      if (markPrice <= 0) return "Waiting for live Phoenix mark price…";
-      if (!computedSize) return "Amount is below minimum Phoenix lot size.";
+      if (markPrice <= 0) return "Waiting for live mark price…";
+      if (!computedSize) return "Below minimum lot size.";
       return null;
     }
-    if (!activeJupRound) return "Loading live Jupiter 5-minute round…";
-    if (jupRemainingSec <= 2) return "Rolling into the next 5-minute round…";
+    if (!activeJupRound) return "Loading 5m round…";
+    if (jupRemainingSec <= 2) return "Rolling into next 5m round…";
     if (parsedAmountUsd < JUPITER_MIN_DEPOSIT_USD) {
-      return `Jupiter 5m predictions require at least $${JUPITER_MIN_DEPOSIT_USD} USDC.`;
+      return `Min $${JUPITER_MIN_DEPOSIT_USD} USDC for 5m predictions.`;
     }
     return null;
   }, [
@@ -407,10 +414,8 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
     setSubmitting(true);
     setReceipt({
       status: "pending",
-      title: "Placing your order…",
-      subtitle: isOption2
-        ? "Signing locally via 1-Click PiP key"
-        : "Waiting for browser wallet approval (Option 1)",
+      title: "Placing order…",
+      subtitle: isOneClick ? "Signing via 1-Click key" : "Confirm in your browser wallet",
     });
 
     try {
@@ -431,21 +436,15 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
           if (ex.status === "submitted") {
             setReceipt({
               status: "success",
-              title: isPositiveSide ? `Long on ${symbol} is open` : `Short on ${symbol} is open`,
+              title: isPositiveSide ? `Long ${symbol} open` : `Short ${symbol} open`,
               subtitle: `${computedSize.sizeBase} ${symbol} (~${formatPrice(computedSize.notionalUsd)})`,
               signature: ex.signature,
               routeLabel:
-                ex.route === "option2_local"
-                  ? "⚡ Executed via Phoenix Session Key"
-                  : "🔐 Signed via Wallet Signer (Option 1)",
+                ex.route === "option2_local" ? "⚡ Executed with 1-Click" : "Signed via Wallet",
             });
             void loadPhoenixCollateral();
           } else {
-            setReceipt({
-              status: "failed",
-              title: "Order not placed",
-              subtitle: ex.message,
-            });
+            setReceipt({ status: "failed", title: "Order not placed", subtitle: ex.message });
           }
         } else {
           setReceipt({
@@ -472,26 +471,20 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
           if (jb.status === "submitted") {
             setReceipt({
               status: "success",
-              title: `Predicted ${isPositiveSide ? "UP" : "DOWN"} on ${activeJupRound.symbol}`,
-              subtitle: `$${parsedAmountUsd.toFixed(2)} USDC · Est. payout ${formatPrice(jb.quote.payoutUsd)}`,
+              title: `Predicted ${isPositiveSide ? "UP" : "DOWN"} · ${activeJupRound.symbol}`,
+              subtitle: `$${parsedAmountUsd.toFixed(2)} · Est. payout ${formatPrice(jb.quote.payoutUsd)}`,
               signature: jb.signature,
               routeLabel:
-                jb.route === "option2_local"
-                  ? "⚡ Placed via 1-Click PiP Wallet"
-                  : "🔐 Signed via Wallet Signer (Option 1)",
+                jb.route === "option2_local" ? "⚡ Placed with 1-Click" : "Signed via Wallet",
             });
           } else {
-            setReceipt({
-              status: "failed",
-              title: "Prediction not placed",
-              subtitle: jb.message,
-            });
+            setReceipt({ status: "failed", title: "Prediction not placed", subtitle: jb.message });
           }
         } else {
           setReceipt({
             status: "failed",
             title: "Prediction not placed",
-            subtitle: res && !res.ok ? res.error : "Could not reach Jupiter Prediction API.",
+            subtitle: res && !res.ok ? res.error : "Could not reach Jupiter API.",
           });
         }
       }
@@ -499,24 +492,22 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
       setReceipt({
         status: "failed",
         title: "Order not placed",
-        subtitle: err instanceof Error ? err.message : "Unexpected execution error.",
+        subtitle: err instanceof Error ? err.message : "Unexpected error.",
       });
     } finally {
       setSubmitting(false);
     }
   };
 
-  // Order Receipt Screen (exact match to Calovan's IntentTradeResultContent)
+  // Receipt screen
   if (receipt) {
     const failed = receipt.status === "failed";
     const pending = receipt.status === "pending";
     return (
       <div
-        className="cal-card"
+        className="cal-lg-card"
         style={{
-          padding: "20px 14px 16px",
-          background: "#0D0D0D",
-          borderColor: "#1F1F1F",
+          padding: "22px 16px 16px",
           display: "flex",
           flexDirection: "column",
           alignItems: "center",
@@ -527,34 +518,29 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
         {pending ? (
           <div
             style={{
-              width: 44,
-              height: 44,
+              width: 42,
+              height: 42,
               borderRadius: 999,
-              border: "2.5px solid #2A2A2A",
+              border: "2.5px solid rgba(255,255,255,0.14)",
               borderTopColor: "#C4F564",
               animation: "calovan-spin 0.9s linear infinite",
             }}
           />
         ) : failed ? (
-          <XCircle size={42} color="#FF766B" strokeWidth={1.8} />
+          <XCircle size={40} color="#FF766B" strokeWidth={1.8} />
         ) : (
-          <CheckCircle2 size={42} color="#C4F564" strokeWidth={1.8} />
+          <CheckCircle2 size={40} color="#C4F564" strokeWidth={1.8} />
         )}
 
-        <div style={{ fontSize: 16, fontWeight: 700, color: "#F5F5F5" }}>{receipt.title}</div>
-
+        <div style={{ fontSize: 16, fontWeight: 700 }}>{receipt.title}</div>
         {receipt.subtitle && (
-          <div style={{ fontSize: 12, color: "#A3A3A3", lineHeight: 1.45, maxWidth: 320 }}>
+          <div style={{ fontSize: 12, color: "#A5AEBB", lineHeight: 1.45, maxWidth: 310 }}>
             {receipt.subtitle}
           </div>
         )}
-
         {receipt.routeLabel && (
-          <div style={{ fontSize: 10, color: "#64D9E7", fontWeight: 600 }}>
-            {receipt.routeLabel}
-          </div>
+          <div style={{ fontSize: 11, color: "#64D9E7", fontWeight: 600 }}>{receipt.routeLabel}</div>
         )}
-
         {receipt.signature && (
           <a
             href={`https://solscan.io/tx/${encodeURIComponent(receipt.signature)}`}
@@ -570,28 +556,19 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
               fontWeight: 600,
             }}
           >
-            View on Solscan ({receipt.signature.slice(0, 8)}…)
+            Solscan ({receipt.signature.slice(0, 8)}…)
             <ExternalLink size={11} />
           </a>
         )}
-
-        <div style={{ width: "100%", marginTop: 6 }}>
-          <button
-            type="button"
-            disabled={pending}
-            onClick={() => setReceipt(null)}
-            className={failed ? "cal-pill-btn cal-btn-primary" : "cal-pill-btn cal-btn-outline"}
-            style={{
-              width: "100%",
-              height: 36,
-              fontSize: 12,
-              fontWeight: 700,
-              opacity: pending ? 0.5 : 1,
-            }}
-          >
-            {failed ? "Try again" : "Done"}
-          </button>
-        </div>
+        <button
+          type="button"
+          disabled={pending}
+          onClick={() => setReceipt(null)}
+          className={failed ? "cal-pill-btn cal-btn-primary" : "cal-pill-btn cal-btn-outline"}
+          style={{ width: "100%", height: 36, fontSize: 12, marginTop: 4 }}
+        >
+          {failed ? "Try again" : "Done"}
+        </button>
         <style>{`@keyframes calovan-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }`}</style>
       </div>
     );
@@ -604,525 +581,488 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
       ? jupRounds.map((r) => r.symbol)
       : marketOptions;
 
+  const notionalLabel = computedSize ? formatCompactNotional(computedSize.notionalUsd) : "";
   const slideLabel =
     venue === "phoenix"
-      ? isPositiveSide
-        ? "Slide to long"
-        : "Slide to short"
-      : isPositiveSide
-        ? "Slide to predict UP"
-        : "Slide to predict DOWN";
-
-  const amountWidthCh = Math.max(2, Math.min(8, (amountText || "0").length + 0.6));
+      ? `Slide to ${isPositiveSide ? "Long" : "Short"} ${displayMarket}${notionalLabel ? ` · ${notionalLabel}` : ""}`
+      : `Slide to Predict ${isPositiveSide ? "UP" : "DOWN"} · $${validAmountUsd ? Math.round(parsedAmountUsd) : "—"}`;
 
   return (
     <div
-      className="cal-card"
       onClick={() => {
         if (openMenu) setOpenMenu(null);
       }}
-      style={{
-        padding: "14px 12px 12px",
-        background: "#0D0D0D",
-        borderColor: "#1F1F1F",
-        display: "flex",
-        flexDirection: "column",
-        gap: 14,
-        position: "relative",
-      }}
+      style={{ display: "flex", flexDirection: "column", gap: 12, position: "relative" }}
     >
-      {/* 1. Calovan Interactive Sentence Composer */}
+      {/* 1. Liquid Glass Intent Composer Card */}
       <div
-        className="cal-tabular"
+        className="cal-lg-card"
         style={{
+          padding: "16px 14px 13px",
           display: "flex",
-          flexWrap: "wrap",
-          alignItems: "center",
-          gap: "7px 6px",
-          fontSize: 20,
-          lineHeight: 1.4,
-          fontWeight: 500,
-          color: "#F5F5F5",
+          flexDirection: "column",
+          gap: 14,
+          position: "relative",
         }}
       >
-        {venue === "phoenix" ? (
-          <>
-            <span>Open</span>
-            <span>a</span>
-          </>
-        ) : (
-          <span>Predict</span>
-        )}
-
-        {/* Side Token (long/short or UP/DOWN) */}
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            setOpenMenu(null);
-            setIsPositiveSide((v) => !v);
-          }}
-          title="Click to flip direction"
+        <div
+          className="cal-tabular"
           style={{
-            ...TOKEN_PILL_STYLE,
-            color: sideColor,
-            transition: "color 150ms ease",
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            gap: "8px 6px",
+            fontSize: 19,
+            lineHeight: 1.45,
+            fontWeight: 500,
+            color: "rgba(245, 247, 250, 0.9)",
+            letterSpacing: "-0.02em",
           }}
         >
-          {venue === "phoenix"
-            ? isPositiveSide
-              ? "long"
-              : "short"
-            : isPositiveSide
-              ? "UP"
-              : "DOWN"}
-        </button>
+          {venue === "phoenix" ? (
+            <>
+              <span>Open</span>
+              <span>a</span>
+            </>
+          ) : (
+            <span>Predict</span>
+          )}
 
-        <span>on</span>
-
-        {/* Market Token */}
-        <div style={{ position: "relative", display: "inline-flex" }}>
+          {/* Side Token */}
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              setOpenMenu((prev) => (prev === "market" ? null : "market"));
+              setOpenMenu(null);
+              setIsPositiveSide((v) => !v);
             }}
-            title="Switch market"
-            style={{
-              ...TOKEN_PILL_STYLE,
-              color: "#F5F5F5",
-            }}
+            title="Click to flip direction"
+            className={`cal-lg-token ${isPositiveSide ? "cal-lg-token--lime" : "cal-lg-token--coral"}`}
           >
-            <AssetIcon symbol={displayMarket} size={18} />
-            <span>{displayMarket}</span>
-            <ChevronDown size={13} color="#8B8D89" />
+            {venue === "phoenix"
+              ? isPositiveSide
+                ? "long"
+                : "short"
+              : isPositiveSide
+                ? "UP"
+                : "DOWN"}
+            <ChevronDown size={13} />
           </button>
 
-          {openMenu === "market" && (
-            <div
-              onClick={(e) => e.stopPropagation()}
-              style={{
-                position: "absolute",
-                top: "calc(100% + 6px)",
-                left: 0,
-                zIndex: 30,
-                minWidth: 164,
-                maxHeight: 200,
-                overflowY: "auto",
-                background: "#151515",
-                border: "1px solid #2D2D2D",
-                borderRadius: 12,
-                padding: 4,
-                boxShadow: "0 12px 28px rgba(0,0,0,0.65)",
-                display: "flex",
-                flexDirection: "column",
-                gap: 2,
+          <span>on</span>
+
+          {/* Market Token */}
+          <div style={{ position: "relative", display: "inline-flex" }}>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setOpenMenu((prev) => (prev === "market" ? null : "market"));
               }}
+              title="Switch market"
+              className="cal-lg-token"
+              style={{ color: "#F5F7FA" }}
             >
-              {availableMarkets.map((m) => {
-                const selected = normalizeBaseSymbol(m) === normalizeBaseSymbol(displayMarket);
-                const meta = lookupAssetMetadata(assetCatalog, m);
-                const subtitle =
-                  meta?.name && meta.name.toUpperCase() !== m.toUpperCase() ? meta.name : null;
-                return (
+              <AssetIcon symbol={displayMarket} size={17} />
+              <span>{displayMarket}</span>
+              <ChevronDown size={13} color="#8B93A1" />
+            </button>
+
+            {openMenu === "market" && (
+              <div
+                className="cal-lg-popover cal-scroll"
+                onClick={(e) => e.stopPropagation()}
+                style={{
+                  position: "absolute",
+                  top: "calc(100% + 6px)",
+                  left: 0,
+                  zIndex: 40,
+                  minWidth: 168,
+                  maxHeight: 205,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 2,
+                }}
+              >
+                {availableMarkets.map((m) => {
+                  const selected = normalizeBaseSymbol(m) === normalizeBaseSymbol(displayMarket);
+                  const meta = lookupAssetMetadata(assetCatalog, m);
+                  const subtitle =
+                    meta?.name && meta.name.toUpperCase() !== m.toUpperCase() ? meta.name : null;
+                  return (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => {
+                        onSelectSymbol(m);
+                        setOpenMenu(null);
+                      }}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 8,
+                        padding: "6px 8px",
+                        borderRadius: 9,
+                        border: "none",
+                        background: selected ? "rgba(255,255,255,0.11)" : "transparent",
+                        color: selected ? "#FFFFFF" : "#A5AEBB",
+                        fontSize: 12,
+                        fontWeight: 600,
+                        textAlign: "left",
+                      }}
+                    >
+                      <span
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 7,
+                          minWidth: 0,
+                          overflow: "hidden",
+                        }}
+                      >
+                        <AssetIcon symbol={m} size={17} />
+                        <span style={{ color: selected ? "#FFFFFF" : "#D6DCE6", flexShrink: 0 }}>
+                          {m}
+                        </span>
+                        {subtitle && (
+                          <span
+                            style={{
+                              fontSize: 10,
+                              color: "#7C8594",
+                              fontWeight: 500,
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                              whiteSpace: "nowrap",
+                            }}
+                          >
+                            {subtitle}
+                          </span>
+                        )}
+                      </span>
+                      {selected && <Check size={13} color="#C4F564" style={{ flexShrink: 0 }} />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <span>via</span>
+
+          {/* Venue Token */}
+          <div style={{ position: "relative", display: "inline-flex" }}>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setOpenMenu((prev) => (prev === "venue" ? null : "venue"));
+              }}
+              title="Switch venue between Phoenix Perps and Jupiter 5m"
+              className={`cal-lg-token ${venue === "jupiter5m" ? "cal-lg-token--cyan" : ""}`}
+              style={{ fontSize: 17, fontWeight: 600 }}
+            >
+              <span>{venue === "phoenix" ? "Phoenix" : "Jupiter 5m"}</span>
+              <ChevronDown size={13} color="#8B93A1" />
+            </button>
+
+            {openMenu === "venue" && (
+              <div
+                className="cal-lg-popover"
+                onClick={(e) => e.stopPropagation()}
+                style={{
+                  position: "absolute",
+                  top: "calc(100% + 6px)",
+                  left: 0,
+                  zIndex: 40,
+                  minWidth: 152,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 2,
+                }}
+              >
+                {[
+                  { id: "phoenix" as const, label: "Phoenix Perps" },
+                  { id: "jupiter5m" as const, label: "Jupiter 5m" },
+                ].map((opt) => (
                   <button
-                    key={m}
+                    key={opt.id}
                     type="button"
-                    onClick={() => {
-                      onSelectSymbol(m);
-                      setOpenMenu(null);
-                    }}
+                    onClick={() => switchVenue(opt.id)}
                     style={{
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "space-between",
-                      gap: 8,
-                      padding: "6px 8px",
-                      borderRadius: 8,
+                      padding: "7px 9px",
+                      borderRadius: 9,
                       border: "none",
-                      background: selected ? "#242424" : "transparent",
-                      color: selected ? "#F5F5F5" : "#A3A3A3",
+                      background: venue === opt.id ? "rgba(255,255,255,0.11)" : "transparent",
+                      color: venue === opt.id ? "#FFFFFF" : "#A5AEBB",
                       fontSize: 12,
                       fontWeight: 600,
-                      textAlign: "left",
                     }}
                   >
-                    <span
-                      style={{
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: 7,
-                        minWidth: 0,
-                        overflow: "hidden",
-                      }}
-                    >
-                      <AssetIcon symbol={m} size={18} />
-                      <span style={{ color: selected ? "#F5F5F5" : "#D4D4D4", flexShrink: 0 }}>
-                        {m}
-                      </span>
-                      {subtitle && (
-                        <span
-                          style={{
-                            fontSize: 10,
-                            color: "#8B8D89",
-                            fontWeight: 500,
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                            whiteSpace: "nowrap",
-                          }}
-                        >
-                          {subtitle}
-                        </span>
-                      )}
-                    </span>
-                    {selected && <Check size={13} color="#C4F564" style={{ flexShrink: 0 }} />}
+                    <span>{opt.label}</span>
+                    {venue === opt.id && <Check size={13} color="#C4F564" />}
                   </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
+                ))}
+              </div>
+            )}
+          </div>
 
-        <span>via</span>
+          <span>with</span>
 
-        {/* Venue Token (Phoenix vs Jupiter 5m) */}
-        <div style={{ position: "relative", display: "inline-flex" }}>
-          <button
-            type="button"
+          {/* Amount Token */}
+          <div
             onClick={(e) => {
               e.stopPropagation();
-              setOpenMenu((prev) => (prev === "venue" ? null : "venue"));
+              amountInputRef.current?.focus();
             }}
-            title="Switch venue between Phoenix Perps and Jupiter 5m Predictions"
+            className="cal-lg-token"
             style={{
-              ...TOKEN_PILL_STYLE,
-              color: venue === "phoenix" ? "#F5F5F5" : "#64D9E7",
+              borderColor: amountFocused ? "rgba(196,245,100,0.62)" : undefined,
+              gap: 2,
+              cursor: "text",
             }}
           >
-            <span>{venue === "phoenix" ? "Phoenix" : "Jupiter 5m"}</span>
-            <ChevronDown size={13} color="#8B8D89" />
-          </button>
-
-          {openMenu === "venue" && (
-            <div
-              onClick={(e) => e.stopPropagation()}
-              style={{
-                position: "absolute",
-                top: "calc(100% + 6px)",
-                left: 0,
-                zIndex: 30,
-                minWidth: 150,
-                background: "#151515",
-                border: "1px solid #2D2D2D",
-                borderRadius: 12,
-                padding: 4,
-                boxShadow: "0 12px 28px rgba(0,0,0,0.65)",
-                display: "flex",
-                flexDirection: "column",
-                gap: 2,
-              }}
-            >
-              {[
-                { id: "phoenix" as const, label: "Phoenix Perps" },
-                { id: "jupiter5m" as const, label: "Jupiter 5m" },
-              ].map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => switchVenue(opt.id)}
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    padding: "7px 9px",
-                    borderRadius: 8,
-                    border: "none",
-                    background: venue === opt.id ? "#242424" : "transparent",
-                    color: venue === opt.id ? "#F5F5F5" : "#A3A3A3",
-                    fontSize: 12,
-                    fontWeight: 600,
-                  }}
-                >
-                  <span>{opt.label}</span>
-                  {venue === opt.id && <Check size={13} color="#C4F564" />}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <span>with</span>
-
-        {/* Inline Editable USD Amount Token */}
-        <div
-          onClick={(e) => {
-            e.stopPropagation();
-            amountInputRef.current?.focus();
-          }}
-          style={{
-            ...TOKEN_PILL_STYLE,
-            background: amountFocused ? "#262626" : "#1B1B1B",
-            borderColor: amountFocused ? "#C4F564" : "#2A2A2A",
-            gap: 2,
-            cursor: "text",
-          }}
-        >
-          <span style={{ color: "#737373" }}>$</span>
-          <input
-            ref={amountInputRef}
-            type="text"
-            inputMode="decimal"
-            aria-label="Intent amount in USD"
-            value={amountText}
-            onChange={(e) => handleAmountChange(e.target.value)}
-            onFocus={(e) => {
-              setOpenMenu(null);
-              setAmountFocused(true);
-              e.currentTarget.select();
-            }}
-            onBlur={() => {
-              // Brief delay so clicking shortcut chips fires before blur hides the row
-              window.setTimeout(() => setAmountFocused(false), 160);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === "Escape") {
-                e.currentTarget.blur();
-              }
-            }}
-            placeholder="0"
-            className="cal-tabular"
-            style={{
-              width: `${amountWidthCh}ch`,
-              minWidth: 24,
-              maxWidth: 110,
-              background: "transparent",
-              border: "none",
-              outline: "none",
-              color: "#F5F5F5",
-              fontSize: 20,
-              fontWeight: 600,
-              padding: 0,
-              caretColor: "#C4F564",
-            }}
-          />
-        </div>
-
-        {venue === "phoenix" ? (
-          <>
-            <span>at</span>
-
-            {/* Scrubbable + Clickable Leverage Token */}
-            <div style={{ position: "relative", display: "inline-flex" }}>
-              <button
-                type="button"
-                onClick={(e) => e.stopPropagation()}
-                onPointerDown={handleLeveragePointerDown}
-                onPointerMove={handleLeveragePointerMove}
-                onPointerUp={handleLeveragePointerUp}
-                onWheel={(e) => {
-                  e.preventDefault();
-                  const curIdx = Math.max(
-                    0,
-                    leverageStops.reduce((best, s, i) => (s <= leverage ? i : best), 0),
-                  );
-                  const dir = e.deltaY < 0 ? 1 : -1;
-                  const nextIdx = Math.max(0, Math.min(leverageStops.length - 1, curIdx + dir));
-                  setLeverage(leverageStops[nextIdx]);
-                }}
-                title="Click to pick or drag vertically to scrub leverage"
-                style={{
-                  ...TOKEN_PILL_STYLE,
-                  color: "#F5F5F5",
-                  cursor: "ns-resize",
-                  touchAction: "none",
-                }}
-              >
-                <span>{leverage}×</span>
-                <ChevronsUpDown size={13} color="#737373" />
-              </button>
-
-              {openMenu === "leverage" && (
-                <div
-                  onClick={(e) => e.stopPropagation()}
-                  style={{
-                    position: "absolute",
-                    top: "calc(100% + 6px)",
-                    left: 0,
-                    zIndex: 30,
-                    minWidth: 92,
-                    maxHeight: 190,
-                    overflowY: "auto",
-                    background: "#151515",
-                    border: "1px solid #2D2D2D",
-                    borderRadius: 12,
-                    padding: 4,
-                    boxShadow: "0 12px 28px rgba(0,0,0,0.65)",
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 2,
-                  }}
-                >
-                  {[...leverageStops].reverse().map((stop) => {
-                    const selected = stop === leverage;
-                    return (
-                      <button
-                        key={stop}
-                        type="button"
-                        className="cal-tabular"
-                        onClick={() => {
-                          setLeverage(stop);
-                          setOpenMenu(null);
-                        }}
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          padding: "5px 8px",
-                          borderRadius: 8,
-                          border: "none",
-                          background: selected ? "#242424" : "transparent",
-                          color: selected ? "#F5F5F5" : "#A3A3A3",
-                          fontSize: 12,
-                          fontWeight: 600,
-                        }}
-                      >
-                        <span>{stop}×</span>
-                        {selected && <Check size={12} color="#C4F564" />}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            <span>leverage</span>
-          </>
-        ) : (
-          <>
-            <span>in</span>
+            <span style={{ color: "#8B93A1", fontWeight: 600 }}>$</span>
             <span
               className="cal-tabular"
               style={{
-                ...TOKEN_PILL_STYLE,
-                cursor: "default",
-                fontSize: 16,
-                color: jupRemainingSec <= 45 ? "#FF766B" : "#64D9E7",
+                display: "inline-grid",
+                alignItems: "center",
+                fontSize: 18,
+                fontWeight: 700,
               }}
             >
-              <Clock size={13} />
-              {activeJupRound ? formatCountdown(jupRemainingSec) : "05:00"}
+              <span
+                aria-hidden="true"
+                style={{
+                  gridArea: "1 / 1",
+                  visibility: "hidden",
+                  whiteSpace: "pre",
+                  paddingRight: 2,
+                }}
+              >
+                {amountText || "0"}
+              </span>
+              <input
+                ref={amountInputRef}
+                type="text"
+                size={1}
+                inputMode="decimal"
+                aria-label="Intent amount in USD"
+                value={amountText}
+                onChange={(e) => handleAmountChange(e.target.value)}
+                onFocus={(e) => {
+                  setOpenMenu(null);
+                  setAmountFocused(true);
+                  e.currentTarget.select();
+                }}
+                onBlur={() => {
+                  window.setTimeout(() => setAmountFocused(false), 140);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
+                }}
+                placeholder="0"
+                className="cal-tabular"
+                style={{
+                  gridArea: "1 / 1",
+                  width: "100%",
+                  minWidth: 14,
+                  maxWidth: 96,
+                  background: "transparent",
+                  border: "none",
+                  outline: "none",
+                  color: "#FFFFFF",
+                  fontSize: 18,
+                  fontWeight: 700,
+                  padding: 0,
+                  caretColor: "#C4F564",
+                }}
+              />
             </span>
-          </>
-        )}
-      </div>
+          </div>
 
-      {/* 2. Contextual Amount Shortcuts (when Amount token is focused) OR Route Strip */}
-      {amountFocused ? (
+          {venue === "phoenix" ? (
+            <>
+              <span>at</span>
+
+              {/* Leverage Token */}
+              <div style={{ position: "relative", display: "inline-flex" }}>
+                <button
+                  type="button"
+                  onClick={(e) => e.stopPropagation()}
+                  onPointerDown={handleLeveragePointerDown}
+                  onPointerMove={handleLeveragePointerMove}
+                  onPointerUp={handleLeveragePointerUp}
+                  onWheel={(e) => {
+                    e.preventDefault();
+                    const curIdx = Math.max(
+                      0,
+                      leverageStops.reduce((best, s, i) => (s <= leverage ? i : best), 0),
+                    );
+                    const dir = e.deltaY < 0 ? 1 : -1;
+                    const nextIdx = Math.max(0, Math.min(leverageStops.length - 1, curIdx + dir));
+                    setLeverage(leverageStops[nextIdx]);
+                  }}
+                  title="Click or drag vertically to adjust leverage"
+                  className="cal-lg-token cal-lg-token--cyan"
+                  style={{ cursor: "ns-resize", touchAction: "none" }}
+                >
+                  <span>{leverage}×</span>
+                  <ChevronsUpDown size={12} color="#64D9E7" />
+                </button>
+
+                {openMenu === "leverage" && (
+                  <div
+                    className="cal-lg-popover cal-scroll"
+                    onClick={(e) => e.stopPropagation()}
+                    style={{
+                      position: "absolute",
+                      top: "calc(100% + 6px)",
+                      left: 0,
+                      zIndex: 40,
+                      minWidth: 88,
+                      maxHeight: 190,
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 2,
+                    }}
+                  >
+                    {[...leverageStops].reverse().map((stop) => {
+                      const selected = stop === leverage;
+                      return (
+                        <button
+                          key={stop}
+                          type="button"
+                          className="cal-tabular"
+                          onClick={() => {
+                            setLeverage(stop);
+                            setOpenMenu(null);
+                          }}
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            padding: "5px 8px",
+                            borderRadius: 8,
+                            border: "none",
+                            background: selected ? "rgba(255,255,255,0.12)" : "transparent",
+                            color: selected ? "#FFFFFF" : "#A5AEBB",
+                            fontSize: 12,
+                            fontWeight: 600,
+                          }}
+                        >
+                          <span>{stop}×</span>
+                          {selected && <Check size={12} color="#C4F564" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <span>leverage</span>
+            </>
+          ) : (
+            <>
+              <span>in</span>
+              <span
+                className="cal-lg-token cal-tabular"
+                style={{
+                  cursor: "default",
+                  fontSize: 15,
+                  color: jupRemainingSec <= 45 ? "#FF766B" : "#64D9E7",
+                  borderColor:
+                    jupRemainingSec <= 45 ? "rgba(255,118,107,0.38)" : "rgba(100,217,231,0.36)",
+                }}
+              >
+                <Clock size={12} />
+                {activeJupRound ? formatCountdown(jupRemainingSec) : "05:00"}
+              </span>
+            </>
+          )}
+        </div>
+
+        {/* Compact Sizing Chips + 1-Line Estimate */}
         <div
           style={{
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
-            gap: 6,
+            gap: 8,
+            paddingTop: 10,
+            borderTop: "1px solid rgba(255, 255, 255, 0.08)",
           }}
         >
-          <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
+          <div style={{ display: "flex", gap: 5, flexShrink: 0 }}>
             {shortcuts.map((s) => (
               <button
                 key={s.label}
                 type="button"
+                className="cal-lg-chip cal-tabular"
+                style={{ padding: "3px 9px", fontSize: 11, color: "#B7C0CE" }}
                 onMouseDown={(e) => {
                   e.preventDefault();
                   updateAmount(s.amountUsd);
-                }}
-                style={{
-                  height: 26,
-                  padding: "0 11px",
-                  borderRadius: 999,
-                  border: "1px solid #2A2A2A",
-                  background: "#1B1B1B",
-                  color: "#F5F5F5",
-                  fontSize: 11,
-                  fontWeight: 600,
                 }}
               >
                 {s.label}
               </button>
             ))}
           </div>
-          <button
-            type="button"
-            className="cal-btn-ghost"
-            onMouseDown={(e) => {
-              e.preventDefault();
-              amountInputRef.current?.blur();
-              setAmountFocused(false);
-            }}
-            style={{ fontSize: 11, fontWeight: 700, color: "#C4F564", padding: "3px 6px" }}
-          >
-            Done
-          </button>
-        </div>
-      ) : (
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 6,
-            padding: "5px 8px",
-            borderRadius: 8,
-            background: "#131313",
-            border: `1px solid ${isOption2 ? "rgba(196,245,100,0.3)" : "#222222"}`,
-            fontSize: 10,
-          }}
-        >
-          <button
-            type="button"
-            className="cal-btn-ghost"
-            onClick={onOpenWalletSetup}
-            title={routeDecision.reason}
-            style={{
-              padding: 0,
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 4,
-              fontSize: 10,
-              fontWeight: 700,
-              color: isOption2 ? "#C4F564" : "#64D9E7",
-            }}
-          >
-            {isOption2 ? <Zap size={11} /> : <ShieldCheck size={11} />}
-            {isOption2
-              ? venue === "phoenix"
-                ? "1-Click Session Key"
-                : `1-Click PiP Wallet ($${(pipWallet.usdcBalance ?? 0).toFixed(2)})`
-              : "Wallet Signer (Option 1)"}
-          </button>
-          {!isOption2 && (
-            <button
-              type="button"
-              className="cal-btn-ghost"
-              onClick={onOpenWalletSetup}
-              style={{ fontSize: 10, padding: "1px 4px", color: "#A3A3A3" }}
-            >
-              {pipWallet.configured && !pipWallet.unlocked
-                ? "Unlock →"
-                : venue === "jupiter5m" && pipWallet.configured
-                  ? "Top up USDC →"
-                  : "Enable 1-Click →"}
-            </button>
-          )}
-        </div>
-      )}
 
-      {/* Validation Notice (matches Calovan's inline notice above SlideToConfirm) */}
-      {validationError && !amountFocused && (
+          <div
+            className="cal-tabular"
+            style={{
+              fontSize: 11,
+              color: "#8B93A1",
+              textAlign: "right",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {venue === "phoenix" ? (
+              computedSize ? (
+                <>
+                  <span>
+                    {computedSize.sizeBase} {displayMarket}
+                  </span>
+                  {estLiqPrice && (
+                    <>
+                      {" · Liq "}
+                      <strong style={{ color: "#D6DCE6" }}>{formatPrice(estLiqPrice)}</strong>
+                    </>
+                  )}
+                </>
+              ) : (
+                "Waiting for quote…"
+              )
+            ) : jupQuote && jupQuote.payoutUsd > 0 ? (
+              <>
+                Payout <strong style={{ color: "#C4F564" }}>{formatPrice(jupQuote.payoutUsd)}</strong>
+                {jupQuote.multiplier ? ` (${jupQuote.multiplier.toFixed(2)}×)` : ""}
+              </>
+            ) : activeJupRound ? (
+              `${isPositiveSide ? "UP" : "DOWN"} ${formatCents(
+                isPositiveSide ? activeJupRound.upPriceUsd : activeJupRound.downPriceUsd,
+              )}`
+            ) : (
+              "Loading round…"
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Inline Validation Hint (only when invalid) */}
+      {validationError && (
         <div
           style={{
             fontSize: 11,
-            color: "#A3A3A3",
+            color: "#F5B942",
             textAlign: "center",
             marginTop: -4,
             marginBottom: -4,
@@ -1132,46 +1072,55 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
         </div>
       )}
 
-      {/* 3. Calovan Slide-to-Confirm */}
+      {/* 2. Liquid Glass Slide-to-Confirm */}
       <SlideToConfirm
         label={slideLabel}
         tint={sideColor}
-        onTint={isPositiveSide ? "#0A0A0A" : "#FFFFFF"}
+        onTint={isPositiveSide ? "#070A06" : "#FFFFFF"}
         enabled={!validationError && !submitting}
         working={submitting}
         onConfirm={() => void executeIntent()}
       />
 
-      {/* 4. Calovan Telemetry Footer */}
+      {/* 3. Ultra-Minimal Footer */}
       <div
-        className="cal-tabular"
         style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
           fontSize: 11,
-          color: "#737373",
-          textAlign: "center",
-          marginTop: -4,
+          color: "#7C8594",
+          padding: "0 4px",
         }}
       >
-        {venue === "phoenix" ? (
-          [
-            markPrice > 0 ? `Mark ${formatPrice(markPrice)}` : null,
-            computedSize ? `Size ${computedSize.sizeBase} ${symbol}` : null,
-            estLiqPrice ? `Liq. ${formatPrice(estLiqPrice)}` : null,
-          ]
-            .filter(Boolean)
-            .join("  ·  ") || "Waiting for Phoenix quote…"
-        ) : (
-          [
-            jupQuote && jupQuote.payoutUsd > 0
-              ? `Payout ${formatPrice(jupQuote.payoutUsd)} (${jupQuote.multiplier ? `${jupQuote.multiplier.toFixed(2)}×` : "—"})`
-              : activeJupRound
-                ? `${isPositiveSide ? "UP" : "DOWN"} ${formatCents(isPositiveSide ? activeJupRound.upPriceUsd : activeJupRound.downPriceUsd)}`
-                : null,
-            jupQuote ? `Avg ${formatCents(jupQuote.avgPriceUsd)}` : null,
-            activeJupRound ? `Vol ${formatPrice(activeJupRound.volumeUsd)}` : null,
-          ]
-            .filter(Boolean)
-            .join("  ·  ") || "Loading Jupiter 5m quote…"
+        <button
+          type="button"
+          className="cal-btn-ghost"
+          style={{ padding: 0, fontSize: 11, color: "#7C8594" }}
+          onClick={() => switchVenue(venue === "phoenix" ? "jupiter5m" : "phoenix")}
+        >
+          Switch <strong style={{ color: "#C8D0DC" }}>via</strong> for{" "}
+          {venue === "phoenix" ? "Jupiter 5m" : "Phoenix Perps"}
+        </button>
+
+        {onOpenPhoenixPro && (
+          <button
+            type="button"
+            className="cal-btn-ghost"
+            onClick={() => onOpenPhoenixPro(displayMarket)}
+            style={{
+              padding: 0,
+              fontSize: 11,
+              fontWeight: 600,
+              color: "#64D9E7",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 4,
+            }}
+          >
+            <span>Phoenix Pro</span>
+            <ExternalLink size={11} />
+          </button>
         )}
       </div>
     </div>

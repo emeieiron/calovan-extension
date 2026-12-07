@@ -20,12 +20,12 @@ function getDocumentPipApi(): DocumentPictureInPictureApi | null {
 
 function injectPipStyles(pipWin: Window, cssText?: string): void {
   const doc = pipWin.document;
-  doc.documentElement.style.background = "#000000";
+  doc.documentElement.style.background = "#05070b";
   doc.documentElement.style.colorScheme = "dark";
   doc.body.style.margin = "0";
   doc.body.style.padding = "0";
-  doc.body.style.background = "#000000";
-  doc.body.style.color = "#F5F5F5";
+  doc.body.style.background = "#05070b";
+  doc.body.style.color = "#F5F7FA";
   doc.body.style.overflow = "hidden";
   doc.body.style.height = "100vh";
   doc.body.style.width = "100vw";
@@ -36,8 +36,8 @@ function injectPipStyles(pipWin: Window, cssText?: string): void {
       padding: 0;
       width: 100%;
       height: 100%;
-      background: #000000;
-      color: #F5F5F5;
+      background: #05070b;
+      color: #F5F7FA;
       overflow: hidden;
       font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
       -webkit-font-smoothing: antialiased;

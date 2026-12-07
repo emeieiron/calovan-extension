@@ -1,27 +1,37 @@
-/* Calovan design tokens — ported directly from Flare DESIGN.md & flare-web.tokens.json */
+/* Calovan Dark Liquid Glass design tokens & primitives — powered by liquidglass.dev */
 :host,
 :root {
-  --cal-canvas: #000000;
-  --cal-sunken: #0a0a0a;
-  --cal-surface: #151515;
-  --cal-elevated: #232323;
-  --cal-border-subtle: #1f1f1f;
-  --cal-border: #2a2a2a;
-  --cal-border-strong: #3a3a3a;
-  --cal-text-primary: #f5f5f5;
-  --cal-text-secondary: #a3a3a3;
-  --cal-text-tertiary: #8b8d89;
+  --cal-canvas: #05070b;
+  --cal-sunken: #0a0d13;
+  --cal-surface: rgba(20, 25, 34, 0.72);
+  --cal-elevated: rgba(255, 255, 255, 0.09);
+  --cal-border-subtle: rgba(255, 255, 255, 0.09);
+  --cal-border: rgba(255, 255, 255, 0.14);
+  --cal-border-strong: rgba(255, 255, 255, 0.24);
+  --cal-text-primary: #f5f7fa;
+  --cal-text-secondary: #a5aebb;
+  --cal-text-tertiary: #7c8594;
   --cal-accent: #c4f564;
-  --cal-accent-on: #0a0a0a;
+  --cal-accent-bright: #d9ff8a;
+  --cal-accent-on: #070a06;
   --cal-negative: #ff766b;
   --cal-indicator: #64d9e7;
   --cal-warning: #f5b942;
   --cal-ease: cubic-bezier(0.2, 0, 0, 1);
+  --in-oklab: ;
   color-scheme: dark;
-  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
   font-size: 14px;
   line-height: 1.45;
   color: var(--cal-text-primary);
+  -webkit-font-smoothing: antialiased;
+}
+
+@supports (background: linear-gradient(in oklab, white, black)) {
+  :host,
+  :root {
+    --in-oklab: in oklab;
+  }
 }
 
 *,
@@ -45,10 +55,415 @@ button {
   font-variant-numeric: tabular-nums;
 }
 
+/* Ambient dark obsidian backdrop giving Popup, Side Panel & PiP real light to refract */
+.cal-glass-stage {
+  position: relative;
+  min-height: 100%;
+  background:
+    radial-gradient(280px 210px at 14% 12%, rgba(196, 245, 100, 0.14), transparent 68%),
+    radial-gradient(260px 210px at 88% 20%, rgba(100, 217, 231, 0.13), transparent 70%),
+    radial-gradient(300px 240px at 52% 94%, rgba(135, 82, 243, 0.13), transparent 72%),
+    linear-gradient(180deg var(--in-oklab), #06090f 0%, #04060a 100%);
+  color: var(--cal-text-primary);
+  isolation: isolate;
+}
+
+/* ===== LIQUID GLASS OPTICAL SURFACE (backed by liquidglass.dev createGlass) ===== */
+.cal-lg-surface {
+  position: relative;
+  isolation: isolate;
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.24),
+    inset 0 -1px 0 0 rgba(255, 255, 255, 0.05),
+    0 2px 6px rgba(0, 0, 0, 0.32),
+    0 14px 36px rgba(0, 0, 0, 0.52);
+}
+
+.cal-lg-surface::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(
+    142deg var(--in-oklab),
+    rgba(255, 255, 255, 0.44) 0%,
+    rgba(255, 255, 255, 0.13) 30%,
+    rgba(255, 255, 255, 0.03) 62%,
+    rgba(196, 245, 100, 0.2) 100%
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.cal-lg-surface--lime::before {
+  background: linear-gradient(
+    142deg var(--in-oklab),
+    rgba(217, 255, 138, 0.52) 0%,
+    rgba(196, 245, 100, 0.18) 38%,
+    rgba(255, 255, 255, 0.05) 70%,
+    rgba(196, 245, 100, 0.34) 100%
+  );
+}
+
+.cal-lg-surface--cyan::before {
+  background: linear-gradient(
+    142deg var(--in-oklab),
+    rgba(255, 255, 255, 0.46) 0%,
+    rgba(255, 255, 255, 0.12) 34%,
+    rgba(255, 255, 255, 0.03) 62%,
+    rgba(100, 217, 231, 0.3) 100%
+  );
+}
+
+.cal-lg-surface--coral::before {
+  background: linear-gradient(
+    142deg var(--in-oklab),
+    rgba(255, 160, 152, 0.5) 0%,
+    rgba(255, 118, 107, 0.22) 45%,
+    rgba(255, 255, 255, 0.04) 100%
+  );
+}
+
+.cal-lg-surface__lens {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  backdrop-filter: blur(22px) saturate(1.65);
+  -webkit-backdrop-filter: blur(22px) saturate(1.65);
+}
+
+.cal-lg-surface__tint {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background: linear-gradient(
+    158deg var(--in-oklab),
+    rgba(255, 255, 255, 0.09) 0%,
+    rgba(255, 255, 255, 0.03) 34%,
+    rgba(10, 14, 20, 0.62) 100%
+  );
+}
+
+.cal-lg-surface--lime .cal-lg-surface__tint {
+  background: linear-gradient(
+    158deg var(--in-oklab),
+    rgba(196, 245, 100, 0.12) 0%,
+    rgba(14, 19, 24, 0.68) 100%
+  );
+}
+
+.cal-lg-surface--coral .cal-lg-surface__tint {
+  background: linear-gradient(
+    158deg var(--in-oklab),
+    rgba(255, 118, 107, 0.14) 0%,
+    rgba(18, 12, 16, 0.72) 100%
+  );
+}
+
+.cal-lg-surface__body {
+  position: relative;
+  z-index: 1;
+}
+
+/* Inner frosted glass card */
+.cal-card,
+.cal-lg-card {
+  position: relative;
+  border-radius: 18px;
+  background: linear-gradient(
+    165deg var(--in-oklab),
+    rgba(255, 255, 255, 0.075) 0%,
+    rgba(255, 255, 255, 0.024) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.13),
+    0 6px 18px rgba(0, 0, 0, 0.24);
+}
+
+/* Spring-driven Liquid Glass Segmented Control */
+.cal-lg-seg {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  gap: 2px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.42);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.5);
+}
+
+.cal-lg-seg__thumb {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 999px;
+  background: linear-gradient(
+    170deg var(--in-oklab),
+    rgba(255, 255, 255, 0.19) 0%,
+    rgba(255, 255, 255, 0.08) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.34),
+    0 3px 10px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+  z-index: 0;
+  transition: background 180ms var(--cal-ease), border-color 180ms var(--cal-ease);
+}
+
+.cal-lg-seg__thumb--lime {
+  background: linear-gradient(
+    170deg var(--in-oklab),
+    rgba(196, 245, 100, 0.26) 0%,
+    rgba(196, 245, 100, 0.1) 100%
+  );
+  border-color: rgba(196, 245, 100, 0.38);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    0 3px 12px rgba(196, 245, 100, 0.16);
+}
+
+.cal-lg-seg__btn {
+  position: relative;
+  z-index: 1;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: var(--cal-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+  transition: color 160ms var(--cal-ease);
+}
+
+.cal-lg-seg__btn:hover:not(.is-active) {
+  color: var(--cal-text-primary);
+}
+
+.cal-lg-seg__btn.is-active {
+  color: var(--cal-text-primary);
+}
+
+.cal-lg-seg__btn.is-active.is-lime {
+  color: var(--cal-accent);
+}
+
+/* Tactile Glass Chips, Tokens & Icon Buttons */
+.cal-lg-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.065);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.15);
+  color: var(--cal-text-primary);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 10px;
+  white-space: nowrap;
+  transition: background-color 150ms var(--cal-ease), border-color 150ms var(--cal-ease), transform 120ms var(--cal-ease);
+}
+
+.cal-lg-chip:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.115);
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.cal-lg-chip:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.cal-lg-chip--lime {
+  color: var(--cal-accent);
+  background: rgba(196, 245, 100, 0.13);
+  border-color: rgba(196, 245, 100, 0.36);
+}
+
+.cal-lg-chip--lime:hover:not(:disabled) {
+  background: rgba(196, 245, 100, 0.2);
+  border-color: rgba(196, 245, 100, 0.52);
+}
+
+.cal-lg-chip--cyan {
+  color: var(--cal-indicator);
+  background: rgba(100, 217, 231, 0.11);
+  border-color: rgba(100, 217, 231, 0.32);
+}
+
+.cal-lg-icon-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.075);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  color: #d7dce5;
+  padding: 0;
+  flex-shrink: 0;
+  transition: background-color 150ms var(--cal-ease), border-color 150ms var(--cal-ease), color 150ms var(--cal-ease), transform 120ms var(--cal-ease);
+}
+
+.cal-lg-icon-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.13);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+}
+
+.cal-lg-icon-btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.cal-lg-icon-btn--active {
+  border-color: rgba(196, 245, 100, 0.48);
+  background: rgba(196, 245, 100, 0.16);
+  color: var(--cal-accent);
+}
+
+.cal-lg-icon-btn--lime {
+  background: linear-gradient(180deg var(--in-oklab), var(--cal-accent-bright) 0%, var(--cal-accent) 100%);
+  border-color: rgba(255, 255, 255, 0.42);
+  color: var(--cal-accent-on);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.65),
+    0 0 16px rgba(196, 245, 100, 0.36);
+}
+
+/* Intent Token Pills */
+.cal-lg-token {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 10px;
+  border-radius: 12px;
+  background: linear-gradient(
+    165deg var(--in-oklab),
+    rgba(255, 255, 255, 0.13) 0%,
+    rgba(255, 255, 255, 0.05) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.17);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 4px 12px rgba(0, 0, 0, 0.25);
+  font-size: 18px;
+  line-height: 1.35;
+  font-weight: 700;
+  cursor: pointer;
+  user-select: none;
+  vertical-align: middle;
+  transition: border-color 150ms var(--cal-ease), background 150ms var(--cal-ease);
+}
+
+.cal-lg-token:hover {
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+.cal-lg-token--lime {
+  background: linear-gradient(
+    165deg var(--in-oklab),
+    rgba(196, 245, 100, 0.24) 0%,
+    rgba(196, 245, 100, 0.09) 100%
+  );
+  border-color: rgba(196, 245, 100, 0.42);
+  color: var(--cal-accent);
+}
+
+.cal-lg-token--coral {
+  background: linear-gradient(
+    165deg var(--in-oklab),
+    rgba(255, 118, 107, 0.24) 0%,
+    rgba(255, 118, 107, 0.09) 100%
+  );
+  border-color: rgba(255, 118, 107, 0.42);
+  color: var(--cal-negative);
+}
+
+.cal-lg-token--cyan {
+  border-color: rgba(100, 217, 231, 0.34);
+  color: var(--cal-indicator);
+}
+
+/* Liquid Glass Dropdown Menu */
+.cal-lg-popover {
+  background: rgba(14, 18, 26, 0.94);
+  backdrop-filter: blur(26px) saturate(1.8);
+  -webkit-backdrop-filter: blur(26px) saturate(1.8);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 14px;
+  padding: 4px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 14px 36px rgba(0, 0, 0, 0.72);
+}
+
+/* Liquid Glass Spring Switch */
+.cal-lg-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.cal-lg-switch {
+  position: relative;
+  width: 40px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.45);
+  padding: 0;
+  flex-shrink: 0;
+  transition: background-color 180ms var(--cal-ease), border-color 180ms var(--cal-ease);
+}
+
+.cal-lg-switch.is-checked {
+  background: var(--cal-accent);
+  border-color: rgba(255, 255, 255, 0.35);
+}
+
+.cal-lg-switch__thumb {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #ffffff 0%, #dce2ea 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.8),
+    0 2px 6px rgba(0, 0, 0, 0.42);
+  pointer-events: none;
+}
+
+.cal-lg-switch.is-checked .cal-lg-switch__thumb {
+  background: linear-gradient(180deg, #1b2217 0%, #070a06 100%);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
+/* Status Dots & Animations */
 @keyframes cal-pulse {
   0%,
   100% {
-    opacity: 0.25;
+    opacity: 0.35;
   }
   50% {
     opacity: 1;
@@ -60,6 +475,7 @@ button {
   height: 7px;
   border-radius: 999px;
   background: var(--cal-accent);
+  box-shadow: 0 0 9px rgba(196, 245, 100, 0.8);
   display: inline-block;
   flex-shrink: 0;
   animation: cal-pulse 1.8s ease-in-out infinite;
@@ -75,13 +491,7 @@ button {
   flex-shrink: 0;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .cal-dot-live {
-    animation: none;
-    opacity: 1;
-  }
-}
-
+/* Buttons & Inputs */
 .cal-pill-btn {
   display: inline-flex;
   align-items: center;
@@ -89,49 +499,59 @@ button {
   gap: 6px;
   border-radius: 999px;
   border: 1px solid transparent;
-  font-weight: 600;
+  font-weight: 700;
   font-size: 13px;
-  transition: background-color 160ms var(--cal-ease), border-color 160ms var(--cal-ease), opacity 160ms var(--cal-ease);
+  transition: background 160ms var(--cal-ease), border-color 160ms var(--cal-ease), opacity 160ms var(--cal-ease), transform 120ms var(--cal-ease);
+}
+
+.cal-pill-btn:active:not(:disabled) {
+  transform: scale(0.985);
 }
 
 .cal-pill-btn:disabled {
-  opacity: 0.45;
+  opacity: 0.42;
   cursor: not-allowed;
 }
 
 .cal-btn-primary {
-  background: var(--cal-accent);
+  background: linear-gradient(180deg var(--in-oklab), var(--cal-accent-bright) 0%, var(--cal-accent) 60%, #a9de41 100%);
   color: var(--cal-accent-on);
+  border-color: rgba(255, 255, 255, 0.42);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.62),
+    0 8px 22px rgba(196, 245, 100, 0.24);
   height: 40px;
   padding: 0 16px;
 }
 
 .cal-btn-primary:hover:not(:disabled) {
-  background: #d2fb80;
+  filter: brightness(1.05);
 }
 
 .cal-btn-outline {
-  background: var(--cal-surface);
+  background: rgba(255, 255, 255, 0.065);
   color: var(--cal-text-primary);
-  border-color: var(--cal-border);
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
   height: 40px;
   padding: 0 16px;
 }
 
 .cal-btn-outline:hover:not(:disabled) {
-  background: var(--cal-elevated);
-  border-color: var(--cal-border-strong);
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.24);
 }
 
 .cal-btn-danger {
-  background: var(--cal-negative);
+  background: linear-gradient(180deg var(--in-oklab), #ff8e85 0%, var(--cal-negative) 100%);
   color: #0a0a0a;
+  border-color: rgba(255, 255, 255, 0.3);
   height: 40px;
   padding: 0 16px;
 }
 
 .cal-btn-danger:hover:not(:disabled) {
-  background: #ff8c83;
+  filter: brightness(1.06);
 }
 
 .cal-btn-ghost {
@@ -139,25 +559,27 @@ button {
   color: var(--cal-text-secondary);
   border: none;
   padding: 4px 8px;
-  border-radius: 8px;
+  border-radius: 9px;
+  transition: background-color 140ms var(--cal-ease), color 140ms var(--cal-ease);
 }
 
 .cal-btn-ghost:hover:not(:disabled) {
-  background: var(--cal-elevated);
+  background: rgba(255, 255, 255, 0.08);
   color: var(--cal-text-primary);
 }
 
 .cal-input {
   width: 100%;
-  height: 40px;
-  padding: 0 14px;
+  height: 38px;
+  padding: 0 12px;
   border-radius: 12px;
-  border: 1px solid var(--cal-border);
-  background: var(--cal-surface);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  background: rgba(0, 0, 0, 0.36);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.45);
   color: var(--cal-text-primary);
   font-size: 13px;
   outline: none;
-  transition: border-color 160ms var(--cal-ease);
+  transition: border-color 160ms var(--cal-ease), background-color 160ms var(--cal-ease);
 }
 
 .cal-input::placeholder {
@@ -165,22 +587,18 @@ button {
 }
 
 .cal-input:focus {
-  border-color: var(--cal-accent);
+  border-color: rgba(196, 245, 100, 0.65);
+  background: rgba(0, 0, 0, 0.5);
 }
 
-.cal-card {
-  background: var(--cal-surface);
-  border: 1px solid var(--cal-border-subtle);
-  border-radius: 16px;
-}
-
+/* Legacy .cal-switch fallback */
 .cal-switch {
   position: relative;
   width: 38px;
   height: 22px;
   border-radius: 999px;
-  border: 1px solid var(--cal-border);
-  background: var(--cal-elevated);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.1);
   padding: 0;
   transition: background-color 160ms var(--cal-ease), border-color 160ms var(--cal-ease);
   flex-shrink: 0;
@@ -204,11 +622,32 @@ button {
 
 .cal-switch[aria-checked="true"] .cal-switch-thumb {
   transform: translateX(16px);
-  background: #0a0a0a;
+  background: #070a06;
 }
 
 .cal-scroll {
   overflow-y: auto;
   scrollbar-width: thin;
-  scrollbar-color: #2a2a2a transparent;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cal-dot-live {
+    animation: none;
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .cal-lg-surface__lens {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+  .cal-lg-surface__tint {
+    background: #10141c;
+  }
+  .cal-card,
+  .cal-lg-card {
+    background: #141922;
+  }
 }

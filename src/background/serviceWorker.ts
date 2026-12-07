@@ -845,7 +845,7 @@ async function openStandalonePipWindow(
     if (!anchorWin) {
       anchorWin = await chrome.windows.getLastFocused().catch(() => null);
     }
-    const bounds = computePipWindowBounds(anchorWin, 400, 626);
+    const bounds = computePipWindowBounds(anchorWin, 412, 558);
     const pipUrl = chrome.runtime.getURL(
       `${PIP_PAGE_PATH}?symbol=${encodeURIComponent(resolvedSym)}${autoOpened ? "&auto=1" : ""}`,
     );

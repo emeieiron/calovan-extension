@@ -2,7 +2,6 @@ import { useMemo } from "react";
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { PictureInPicture2 } from "lucide-react";
-import type { OrderPrefillRequest, OrderPrefillResult } from "../shared/extensionMessages";
 import { normalizeBaseSymbol } from "../shared/roomReducer";
 import { PhoenixPipTerminal } from "../ui/PhoenixPipTerminal";
 import { useDocumentPip } from "../ui/useDocumentPip";
@@ -25,18 +24,10 @@ function StandalonePipApp() {
   }, [snapshot.room?.marketSymbol]);
 
   const docPip = useDocumentPip({
-    width: 396,
-    height: 616,
-    title: `${initialSymbol} · Calovan Phoenix PiP`,
+    width: 406,
+    height: 540,
+    title: `${initialSymbol} · Calovan`,
   });
-
-  const executeOrder = async (
-    request: OrderPrefillRequest,
-  ): Promise<OrderPrefillResult | undefined> => {
-    const res = await sendMessage({ type: "APPLY_SETUP_TO_TAB", prefill: request });
-    if (res?.ok && res.prefill) return res.prefill;
-    return undefined;
-  };
 
   const handlePinOnTop = async () => {
     const opened = await docPip.openPip();
@@ -54,6 +45,7 @@ function StandalonePipApp() {
     return (
       <>
         <div
+          className="cal-glass-stage"
           style={{
             height: "100%",
             display: "flex",
@@ -63,13 +55,12 @@ function StandalonePipApp() {
             gap: 10,
             padding: 20,
             textAlign: "center",
-            background: "#000000",
           }}
         >
           <PictureInPicture2 size={24} color="#64D9E7" />
           <div style={{ fontSize: 13, fontWeight: 600 }}>Pinned Always-On-Top</div>
-          <div style={{ fontSize: 11, color: "#8B8D89", maxWidth: 260, lineHeight: 1.45 }}>
-            Keep this small host window open in the background while your Always-On-Top Phoenix PiP floats above all tabs and apps.
+          <div style={{ fontSize: 11, color: "#8B93A1", maxWidth: 260, lineHeight: 1.45 }}>
+            Keep this small host window open while Calovan floats above all tabs and apps.
           </div>
           <button
             type="button"
@@ -77,7 +68,7 @@ function StandalonePipApp() {
             style={{ height: 32, padding: "0 14px", fontSize: 12 }}
             onClick={handleCloseDocPip}
           >
-            Return to popup window
+            Return to window
           </button>
         </div>
         {createPortal(
@@ -86,7 +77,6 @@ function StandalonePipApp() {
             initialMarketSymbol={initialSymbol}
             pipWindow={docPip.pipWindow}
             onSendMessage={sendMessage}
-            onExecuteOrder={executeOrder}
             onFocusPhoenixTab={(sym) => {
               void sendMessage({ type: "FOCUS_PHOENIX_TAB", symbol: sym });
             }}
@@ -104,7 +94,6 @@ function StandalonePipApp() {
       initialMarketSymbol={initialSymbol}
       pipWindow={window}
       onSendMessage={sendMessage}
-      onExecuteOrder={executeOrder}
       onFocusPhoenixTab={(sym) => {
         void sendMessage({ type: "FOCUS_PHOENIX_TAB", symbol: sym });
       }}

@@ -31,9 +31,10 @@ import {
   type SyncedChartDrawing,
 } from "../../shared/roomTypes";
 import { AssetIcon } from "../../ui/AssetIcon";
+import { CalovanAppShell } from "../../ui/CalovanAppShell";
+import { GlassSurface } from "../../ui/liquidGlass/components";
 import { PhoenixPipTerminal } from "../../ui/PhoenixPipTerminal";
 import { RoomAvatarStack } from "../../ui/RoomAvatar";
-import { RoomPanel } from "../../ui/RoomPanel";
 import { useDocumentPip } from "../../ui/useDocumentPip";
 import { useExtensionState } from "../../ui/useExtensionState";
 import { phoenixSiteAdapter } from "../../venues/phoenix/phoenixAdapter";
@@ -191,9 +192,9 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
   });
 
   const pip = useDocumentPip({
-    width: 396,
-    height: 616,
-    title: `${marketSymbol} · Calovan Phoenix PiP`,
+    width: 406,
+    height: 540,
+    title: `${marketSymbol} · Calovan`,
     cssText,
   });
 
@@ -513,22 +514,28 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
           maxWidth: "calc(100vw - 16px)",
         }}
       >
-        {/* Main Floating Pill */}
-        <div
+        {/* Main Floating Liquid Glass Pill (refracts live Phoenix candles via liquidglass.dev) */}
+        <GlassSurface
           ref={pillRef}
+          radius={999}
+          refraction={16}
+          bezel={0.72}
+          blur={5}
+          specular={0.56}
+          tone={room?.connected ? "lime" : "obsidian"}
           style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
             height: 44,
             padding: "0 8px 0 6px",
-            borderRadius: 999,
-            background: "rgba(15, 15, 15, 0.96)",
-            border: `1px solid ${room?.connected ? "rgba(196, 245, 100, 0.35)" : "#2A2A2A"}`,
-            boxShadow: "0 10px 30px rgba(0, 0, 0, 0.65)",
-            backdropFilter: "blur(12px)",
           }}
         >
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              height: 44,
+            }}
+          >
           {/* Accessible Drag Handle */}
           <button
             type="button"
@@ -760,130 +767,140 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
               </button>
             </>
           )}
-        </div>
+          </div>
+        </GlassSurface>
 
         {/* Auto-detected Invite Banner from ?calovanRoom=CODE */}
         {!room && urlInviteCode && (
-          <div
-            className="cal-card"
-            style={{
-              padding: "8px 12px",
-              display: "flex",
-              alignItems: "center",
-              gap: 10,
-              fontSize: 12,
-              borderColor: "#C4F564",
-            }}
+          <GlassSurface
+            radius={16}
+            refraction={14}
+            bezel={0.4}
+            blur={8}
+            tone="lime"
+            style={{ padding: "8px 12px" }}
           >
-            <span>
-              Invite detected: <strong className="cal-tabular">{urlInviteCode}</strong>
-            </span>
-            <button
-              type="button"
-              className="cal-pill-btn cal-btn-primary"
-              style={{ height: 28, padding: "0 12px", fontSize: 12 }}
-              onClick={() => {
-                const code = urlInviteCode;
-                setUrlInviteCode(null);
-                void sendMessage({ type: "JOIN_ROOM", rawInvite: code, venueId: "phoenix" });
-              }}
-            >
-              Join room
-            </button>
-            <button
-              type="button"
-              className="cal-btn-ghost"
-              style={{ padding: 2 }}
-              onClick={() => setUrlInviteCode(null)}
-            >
-              <X size={14} />
-            </button>
-          </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 12 }}>
+              <span>
+                Invite detected: <strong className="cal-tabular">{urlInviteCode}</strong>
+              </span>
+              <button
+                type="button"
+                className="cal-pill-btn cal-btn-primary"
+                style={{ height: 28, padding: "0 12px", fontSize: 12 }}
+                onClick={() => {
+                  const code = urlInviteCode;
+                  setUrlInviteCode(null);
+                  void sendMessage({ type: "JOIN_ROOM", rawInvite: code, venueId: "phoenix" });
+                }}
+              >
+                Join room
+              </button>
+              <button
+                type="button"
+                className="cal-btn-ghost"
+                style={{ padding: 2 }}
+                onClick={() => setUrlInviteCode(null)}
+              >
+                <X size={14} />
+              </button>
+            </div>
+          </GlassSurface>
         )}
 
         {/* Quick Reaction Tray */}
         {room && reactionsOpen && (
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 6,
-              padding: "6px 8px",
-              borderRadius: 999,
-              background: "rgba(21, 21, 21, 0.96)",
-              border: "1px solid #2A2A2A",
-              boxShadow: "0 8px 24px rgba(0, 0, 0, 0.6)",
-            }}
+          <GlassSurface
+            radius={999}
+            refraction={14}
+            bezel={0.65}
+            blur={6}
+            style={{ padding: "6px 8px" }}
           >
-            {ROOM_REACTIONS.map((r) => (
-              <button
-                key={r.kind}
-                type="button"
-                className="cal-pill-btn cal-btn-outline"
-                style={{ height: 28, padding: "0 10px", fontSize: 12 }}
-                onClick={() => {
-                  void sendMessage({ type: "SEND_REACTION", kind: r.kind });
-                  setReactionsOpen(false);
-                }}
-              >
-                {r.label}
-              </button>
-            ))}
-          </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              {ROOM_REACTIONS.map((r) => (
+                <button
+                  key={r.kind}
+                  type="button"
+                  className="cal-lg-chip"
+                  style={{ height: 28, padding: "0 10px", fontSize: 12 }}
+                  onClick={() => {
+                    void sendMessage({ type: "SEND_REACTION", kind: r.kind });
+                    setReactionsOpen(false);
+                  }}
+                >
+                  {r.label}
+                </button>
+              ))}
+            </div>
+          </GlassSurface>
         )}
 
         {/* Floating Live Trade Callout Banner */}
         {room?.activeCalloutBanner && (
-          <div
-            className="cal-card"
+          <GlassSurface
+            radius={18}
+            refraction={16}
+            bezel={0.35}
+            blur={8}
+            tone={room.activeCalloutBanner.isLong ? "lime" : "coral"}
             style={{
-              padding: "10px 12px",
-              width: Math.min(332, responsivePanelWidth),
-              borderColor: room.activeCalloutBanner.isLong ? "#C4F564" : "#FF766B",
-              background: "rgba(15, 15, 15, 0.96)",
-              display: "flex",
-              flexDirection: "column",
-              gap: 6,
-              fontSize: 12,
+              padding: "10px 12px 10px 10px",
+              width: Math.min(340, responsivePanelWidth),
             }}
           >
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-              <strong>
-                {roomParticipantDisplayLabel(
-                  room.participants.find((p) => p.id === room.activeCalloutBanner?.participantId),
-                  room.activeCalloutBanner.participantId,
-                )}
-              </strong>
-              <span style={{ color: "#8B8D89", fontSize: 11 }}>Verified Callout</span>
+            <div style={{ display: "flex", gap: 10, alignItems: "stretch" }}>
+              <span
+                style={{
+                  width: 3,
+                  borderRadius: 999,
+                  background: room.activeCalloutBanner.isLong ? "#C4F564" : "#FF766B",
+                  boxShadow: room.activeCalloutBanner.isLong
+                    ? "0 0 10px rgba(196,245,100,0.75)"
+                    : "0 0 10px rgba(255,118,107,0.75)",
+                  flexShrink: 0,
+                }}
+              />
+              <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 6, fontSize: 12 }}>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                  <strong>
+                    {roomParticipantDisplayLabel(
+                      room.participants.find((p) => p.id === room.activeCalloutBanner?.participantId),
+                      room.activeCalloutBanner.participantId,
+                    )}
+                  </strong>
+                  <span style={{ color: "#8B93A1", fontSize: 10 }}>Verified Callout</span>
+                </div>
+                <div className="cal-tabular" style={{ color: "#F5F7FA" }}>
+                  {room.activeCalloutBanner.action}{" "}
+                  <strong style={{ color: room.activeCalloutBanner.isLong ? "#C4F564" : "#FF766B" }}>
+                    {room.activeCalloutBanner.isLong ? "LONG" : "SHORT"}{" "}
+                    {room.activeCalloutBanner.marketSymbol || room.marketSymbol}
+                  </strong>{" "}
+                  @ {formatPrice(room.activeCalloutBanner.price)}
+                  {room.activeCalloutBanner.leverage ? ` · ${room.activeCalloutBanner.leverage}x` : ""}
+                  {room.activeCalloutBanner.pnlPercent !== undefined
+                    ? ` (${formatSignedPercent(room.activeCalloutBanner.pnlPercent)})`
+                    : ""}
+                </div>
+                <button
+                  type="button"
+                  className="cal-pill-btn cal-btn-primary"
+                  style={{ height: 28, fontSize: 12 }}
+                  onClick={() =>
+                    void runPrefill({
+                      marketId: room.activeCalloutBanner?.marketSymbol || room.marketSymbol,
+                      isLong: room.activeCalloutBanner!.isLong,
+                      entryPrice: room.activeCalloutBanner!.price,
+                      leverage: room.activeCalloutBanner!.leverage,
+                    })
+                  }
+                >
+                  Apply on Phoenix
+                </button>
+              </div>
             </div>
-            <div className="cal-tabular" style={{ color: "#F5F5F5" }}>
-              {room.activeCalloutBanner.action}{" "}
-              <strong style={{ color: room.activeCalloutBanner.isLong ? "#C4F564" : "#FF766B" }}>
-                {room.activeCalloutBanner.isLong ? "LONG" : "SHORT"}{" "}
-                {room.activeCalloutBanner.marketSymbol || room.marketSymbol}
-              </strong>{" "}
-              @ {formatPrice(room.activeCalloutBanner.price)}
-              {room.activeCalloutBanner.leverage ? ` · ${room.activeCalloutBanner.leverage}x` : ""}
-              {room.activeCalloutBanner.pnlPercent !== undefined
-                ? ` (${formatSignedPercent(room.activeCalloutBanner.pnlPercent)})`
-                : ""}
-            </div>
-            <button
-              type="button"
-              className="cal-pill-btn cal-btn-primary"
-              style={{ height: 28, fontSize: 12 }}
-              onClick={() =>
-                void runPrefill({
-                  marketId: room.activeCalloutBanner?.marketSymbol || room.marketSymbol,
-                  isLong: room.activeCalloutBanner!.isLong,
-                  entryPrice: room.activeCalloutBanner!.price,
-                  leverage: room.activeCalloutBanner!.leverage,
-                })
-              }
-            >
-              Apply on Phoenix
-            </button>
-          </div>
+          </GlassSurface>
         )}
 
         {/* Floating Reaction Chips */}
@@ -906,13 +923,12 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
               return (
                 <span
                   key={rx.id}
+                  className="cal-lg-chip"
                   style={{
                     padding: "4px 10px",
-                    borderRadius: 999,
-                    background: "rgba(21, 21, 21, 0.95)",
-                    border: "1px solid #2A2A2A",
                     fontSize: 12,
-                    color: "#F5F5F5",
+                    background: "rgba(15, 20, 28, 0.86)",
+                    backdropFilter: "blur(14px)",
                   }}
                 >
                   <strong style={{ color: "#C4F564" }}>{who}</strong> · {label}
@@ -924,82 +940,80 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
 
         {/* Order Prefill Feedback Toast */}
         {prefillToast && (
-          <div
-            className="cal-card"
+          <GlassSurface
+            radius={16}
+            refraction={14}
+            bezel={0.35}
+            blur={8}
+            tone="cyan"
             style={{
               padding: "10px 12px",
               width: Math.min(332, responsivePanelWidth),
-              background: "rgba(15, 15, 15, 0.97)",
-              borderColor: "#64D9E7",
-              fontSize: 12,
-              display: "flex",
-              flexDirection: "column",
-              gap: 6,
             }}
           >
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <strong style={{ color: "#64D9E7" }}>Phoenix Ticket Updated</strong>
-              <button
-                type="button"
-                className="cal-btn-ghost"
-                style={{ padding: 2 }}
-                onClick={() => setPrefillToast(null)}
-              >
-                <X size={13} />
-              </button>
-            </div>
-            {prefillToast.appliedFields.length > 0 && (
-              <div style={{ color: "#F5F5F5" }}>
-                Applied: {prefillToast.appliedFields.join(" · ")}
+            <div style={{ fontSize: 12, display: "flex", flexDirection: "column", gap: 6 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <strong style={{ color: "#64D9E7" }}>Phoenix Ticket Updated</strong>
+                <button
+                  type="button"
+                  className="cal-btn-ghost"
+                  style={{ padding: 2 }}
+                  onClick={() => setPrefillToast(null)}
+                >
+                  <X size={13} />
+                </button>
               </div>
-            )}
-            {prefillToast.missingFields.length > 0 && (
-              <div style={{ color: "#A3A3A3", fontSize: 11 }}>
-                Set manually (or open TP/SL): {prefillToast.missingFields.join(", ")}
+              {prefillToast.appliedFields.length > 0 && (
+                <div style={{ color: "#F5F7FA" }}>
+                  Applied: {prefillToast.appliedFields.join(" · ")}
+                </div>
+              )}
+              {prefillToast.missingFields.length > 0 && (
+                <div style={{ color: "#A5AEBB", fontSize: 11 }}>
+                  Set manually (or open TP/SL): {prefillToast.missingFields.join(", ")}
+                </div>
+              )}
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                <span style={{ color: "#8B93A1", fontSize: 11 }}>Review size &amp; submit on Phoenix</span>
+                <button
+                  type="button"
+                  className="cal-btn-ghost"
+                  style={{ color: "#C4F564", fontSize: 11, display: "inline-flex", alignItems: "center", gap: 4 }}
+                  onClick={() => void navigator.clipboard.writeText(prefillToast.fallbackCopyText)}
+                >
+                  <Copy size={12} />
+                  Copy levels
+                </button>
               </div>
-            )}
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
-              <span style={{ color: "#8B8D89", fontSize: 11 }}>Review size &amp; submit on Phoenix</span>
-              <button
-                type="button"
-                className="cal-btn-ghost"
-                style={{ color: "#C4F564", fontSize: 11, display: "inline-flex", alignItems: "center", gap: 4 }}
-                onClick={() => void navigator.clipboard.writeText(prefillToast.fallbackCopyText)}
-              >
-                <Copy size={12} />
-                Copy levels
-              </button>
             </div>
-          </div>
+          </GlassSurface>
         )}
 
-        {/* Collapsible Futari Room Drawer */}
+        {/* Collapsible Calovan Liquid Glass Quick Popover */}
         {drawerOpen && (
           <div
-            className="cal-card cal-scroll"
+            className="cal-scroll"
             style={{
-              width: responsivePanelWidth,
+              width: Math.min(392, responsivePanelWidth),
               maxHeight: drawerMaxHeight,
-              padding: 16,
-              background: "rgba(10, 10, 10, 0.97)",
-              borderColor: "#2A2A2A",
-              boxShadow: "0 20px 50px rgba(0, 0, 0, 0.78)",
-              backdropFilter: "blur(16px)",
+              borderRadius: 24,
             }}
           >
-            <RoomPanel
+            <CalovanAppShell
               snapshot={snapshot}
               currentMarketSymbol={marketSymbol}
-              onSendMessage={async (m) => {
-                await sendMessage(m);
-              }}
+              surface="overlay"
+              defaultTab={room ? "room" : "trade"}
+              onSendMessage={sendMessage}
+              onPopOutPip={pip.supported ? () => void pip.togglePip() : undefined}
+              pipOpen={pip.isOpen}
+              onOpenSidePanel={() => void sendMessage({ type: "OPEN_SIDE_PANEL" })}
               onApplySetup={(prefill) => void runPrefill(prefill)}
               onDetectWallet={detectWalletFromPage}
               tvConnected={tvStatus.connected}
               laserEnabled={laserEnabled}
               onToggleLaser={() => setLaserEnabled((v) => !v)}
               onQuickTool={sendQuickTool}
-              showSidePanelAction
             />
           </div>
         )}

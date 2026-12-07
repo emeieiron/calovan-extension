@@ -173,7 +173,7 @@ export function useExtensionState(
         return true;
       }
     };
-    chrome.runtime.onMessage.addListener(onDirectMessage);
+    chrome?.runtime?.onMessage?.addListener(onDirectMessage);
 
     const onFocusOrVisible = () => {
       if (document.visibilityState === "hidden") return;
@@ -195,15 +195,15 @@ export function useExtensionState(
         void hydrateFromBackground();
       }
     };
-    chrome.storage?.onChanged?.addListener(onStorageChanged);
+    chrome?.storage?.onChanged?.addListener(onStorageChanged);
 
     return () => {
       disposed = true;
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
-      chrome.runtime.onMessage.removeListener(onDirectMessage);
+      chrome?.runtime?.onMessage?.removeListener(onDirectMessage);
       window.removeEventListener("focus", onFocusOrVisible);
       document.removeEventListener("visibilitychange", onFocusOrVisible);
-      chrome.storage?.onChanged?.removeListener(onStorageChanged);
+      chrome?.storage?.onChanged?.removeListener(onStorageChanged);
       try {
         activePort?.disconnect();
       } catch {}
