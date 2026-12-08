@@ -155,4 +155,103 @@ export const AnimatedNumber: React.FC<AnimatedNumberProps> = ({
   );
 };
 
+interface SpringReceiptCardProps {
+  status: "pending" | "success" | "failed";
+  icon: React.ReactNode;
+  children: React.ReactNode;
+}
+
+/**
+ * Spring-animated execution receipt wrapper shared by Perps & Predict tickets.
+ * Gently scales in on mount and pops the status icon when Solana settles.
+ */
+export const SpringReceiptCard: React.FC<SpringReceiptCardProps> = ({ status, icon, children }) => {
+  const immediate = useMotionImmediate();
+  const cardSpring = useSpring({
+    from: { opacity: 0, y: 8, scale: 0.96 },
+    to: { opacity: 1, y: 0, scale: 1 },
+    config: SPRING_SHEET,
+    immediate,
+  });
+
+  const iconSpring = useSpring({
+    from: status === "pending" ? { scale: 0.85, opacity: 0.7 } : { scale: 0.6, opacity: 0 },
+    to: { scale: 1, opacity: 1 },
+    reset: status !== "pending",
+    config: SPRING_POP,
+    immediate,
+    key: status,
+  });
+
+  return (
+    <animated.div
+      className="cal-lg-card"
+      style={{
+        padding: "22px 16px 16px",
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        textAlign: "center",
+        gap: 10,
+        opacity: cardSpring.opacity,
+        transform: cardSpring.y.to(
+          (y) => `translate3d(0, ${y}px, 0) scale(${cardSpring.scale.get()})`,
+        ),
+      }}
+    >
+      <animated.div
+        style={{
+          display: "inline-flex",
+          opacity: iconSpring.opacity,
+          transform: iconSpring.scale.to((s) => `scale(${s})`),
+        }}
+      >
+        {icon}
+      </animated.div>
+      {children}
+    </animated.div>
+  );
+};
+
+/**
+ * Spring-interpolated dual-tone probability split bar for Predict 5m and Event markets.
+ */
+export const SpringOddsBar: React.FC<{ pct: number }> = ({ pct }) => {
+  const immediate = useMotionImmediate();
+  const clamped = Math.max(0, Math.min(100, Number.isFinite(pct) ? pct : 50));
+  const spring = useSpring({
+    width: clamped,
+    config: SPRING_SHEET,
+    immediate,
+  });
+
+  return (
+    <div
+      style={{
+        height: 5,
+        borderRadius: 999,
+        overflow: "hidden",
+        background: "rgba(255,255,255,0.08)",
+        display: "flex",
+        gap: 2,
+      }}
+    >
+      <animated.div
+        style={{
+          width: spring.width.to((w) => `${w.toFixed(2)}%`),
+          background: "linear-gradient(90deg, #9EE84B, #C4F564)",
+          borderRadius: "999px 0 0 999px",
+        }}
+      />
+      <div
+        style={{
+          flex: 1,
+          background: "linear-gradient(90deg, #FF766B, #F05252)",
+          borderRadius: "0 999px 999px 0",
+        }}
+      />
+    </div>
+  );
+};
+
 export { animated, useSpring, useTransition };

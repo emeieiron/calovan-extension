@@ -49,6 +49,7 @@ import {
 } from "../venues/jupiter/jupiterPredictionApi";
 import { AssetIcon } from "./AssetIcon";
 import { SlideToConfirm } from "./SlideToConfirm";
+import { AnimatedNumber, SpringOddsBar, SpringReceiptCard } from "./motion";
 
 export type PredictViewMode = "5m" | JupiterEventCategory;
 
@@ -865,34 +866,25 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
   if (receipt) {
     const failed = receipt.status === "failed";
     const pending = receipt.status === "pending";
-    return (
+    const statusIcon = pending ? (
       <div
-        className="cal-lg-card"
         style={{
-          padding: "22px 16px 16px",
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          textAlign: "center",
-          gap: 10,
+          width: 42,
+          height: 42,
+          borderRadius: 999,
+          border: "2.5px solid rgba(255,255,255,0.14)",
+          borderTopColor: "#64D9E7",
+          animation: "calovan-spin 0.9s linear infinite",
         }}
-      >
-        {pending ? (
-          <div
-            style={{
-              width: 42,
-              height: 42,
-              borderRadius: 999,
-              border: "2.5px solid rgba(255,255,255,0.14)",
-              borderTopColor: "#64D9E7",
-              animation: "calovan-spin 0.9s linear infinite",
-            }}
-          />
-        ) : failed ? (
-          <XCircle size={40} color="#FF766B" strokeWidth={1.8} />
-        ) : (
-          <CheckCircle2 size={40} color="#C4F564" strokeWidth={1.8} />
-        )}
+      />
+    ) : failed ? (
+      <XCircle size={40} color="#FF766B" strokeWidth={1.8} />
+    ) : (
+      <CheckCircle2 size={40} color="#C4F564" strokeWidth={1.8} />
+    );
+
+    return (
+      <SpringReceiptCard status={receipt.status} icon={statusIcon}>
         <div style={{ fontSize: 16, fontWeight: 700 }}>{receipt.title}</div>
         {receipt.subtitle && (
           <div style={{ fontSize: 12, color: "#A5AEBB", lineHeight: 1.45, maxWidth: 310 }}>
@@ -932,8 +924,7 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
         >
           {failed ? "Try again" : "Done"}
         </button>
-        <style>{`@keyframes calovan-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }`}</style>
-      </div>
+      </SpringReceiptCard>
     );
   }
 
@@ -1056,7 +1047,10 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
           />
         ) : estPayout > 0 ? (
           <>
-            Win <strong style={{ color: "#C4F564" }}>{formatPrice(estPayout)}</strong>
+            Win{" "}
+            <strong style={{ color: "#C4F564" }}>
+              <AnimatedNumber value={estPayout} format={formatPrice} />
+            </strong>
           </>
         ) : (
           "Min $5 USDC"
@@ -1640,32 +1634,7 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
                     style={{ width: "100%", height: 5, borderRadius: 999 }}
                   />
                 ) : (
-                  <div
-                    style={{
-                      height: 5,
-                      borderRadius: 999,
-                      overflow: "hidden",
-                      background: "rgba(255,255,255,0.08)",
-                      display: "flex",
-                      gap: 2,
-                    }}
-                  >
-                    <div
-                      style={{
-                        width: `${upPct}%`,
-                        background: "linear-gradient(90deg, #9EE84B, #C4F564)",
-                        borderRadius: "999px 0 0 999px",
-                        transition: "width 240ms ease",
-                      }}
-                    />
-                    <div
-                      style={{
-                        flex: 1,
-                        background: "linear-gradient(90deg, #FF766B, #F05252)",
-                        borderRadius: "0 999px 999px 0",
-                      }}
-                    />
-                  </div>
+                  <SpringOddsBar pct={upPct} />
                 )}
 
                 {renderStakeRow(est5mPayout, is5mLoading)}
@@ -2567,32 +2536,7 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
                 </div>
 
                 {/* Dual-Tone Probability Split Bar */}
-                <div
-                  style={{
-                    height: 5,
-                    borderRadius: 999,
-                    overflow: "hidden",
-                    background: "rgba(255,255,255,0.08)",
-                    display: "flex",
-                    gap: 2,
-                  }}
-                >
-                  <div
-                    style={{
-                      width: `${evYesPct}%`,
-                      background: "linear-gradient(90deg, #9EE84B, #C4F564)",
-                      borderRadius: "999px 0 0 999px",
-                      transition: "width 240ms ease",
-                    }}
-                  />
-                  <div
-                    style={{
-                      flex: 1,
-                      background: "linear-gradient(90deg, #FF766B, #F05252)",
-                      borderRadius: "0 999px 999px 0",
-                    }}
-                  />
-                </div>
+                <SpringOddsBar pct={evYesPct} />
 
                 {renderStakeRow(estEventPayout)}
               </div>

@@ -37,6 +37,7 @@ import { AssetIcon } from "./AssetIcon";
 import { ClampedPopover, useDismissOnOutside } from "./ClampedPopover";
 import { PerpVenueIcon } from "./PerpVenueIcon";
 import { SlideToConfirm } from "./SlideToConfirm";
+import { AnimatedNumber, SpringReceiptCard } from "./motion";
 
 export interface IntentMirrorSeed {
   id: number;
@@ -371,35 +372,25 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
   if (receipt) {
     const failed = receipt.status === "failed";
     const pending = receipt.status === "pending";
-    return (
+    const statusIcon = pending ? (
       <div
-        className="cal-lg-card"
         style={{
-          padding: "22px 16px 16px",
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          textAlign: "center",
-          gap: 10,
+          width: 42,
+          height: 42,
+          borderRadius: 999,
+          border: "2.5px solid rgba(255,255,255,0.14)",
+          borderTopColor: "#C4F564",
+          animation: "calovan-spin 0.9s linear infinite",
         }}
-      >
-        {pending ? (
-          <div
-            style={{
-              width: 42,
-              height: 42,
-              borderRadius: 999,
-              border: "2.5px solid rgba(255,255,255,0.14)",
-              borderTopColor: "#C4F564",
-              animation: "calovan-spin 0.9s linear infinite",
-            }}
-          />
-        ) : failed ? (
-          <XCircle size={40} color="#FF766B" strokeWidth={1.8} />
-        ) : (
-          <CheckCircle2 size={40} color="#C4F564" strokeWidth={1.8} />
-        )}
+      />
+    ) : failed ? (
+      <XCircle size={40} color="#FF766B" strokeWidth={1.8} />
+    ) : (
+      <CheckCircle2 size={40} color="#C4F564" strokeWidth={1.8} />
+    );
 
+    return (
+      <SpringReceiptCard status={receipt.status} icon={statusIcon}>
         <div style={{ fontSize: 16, fontWeight: 700 }}>{receipt.title}</div>
         {receipt.subtitle && (
           <div style={{ fontSize: 12, color: "#A5AEBB", lineHeight: 1.45, maxWidth: 310 }}>
@@ -439,8 +430,7 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
         >
           {failed ? "Try again" : "Done"}
         </button>
-        <style>{`@keyframes calovan-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }`}</style>
-      </div>
+      </SpringReceiptCard>
     );
   }
 
@@ -878,12 +868,18 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
             {computedSize ? (
               <>
                 <span>
-                  {computedSize.sizeBase} {symbol}
+                  <AnimatedNumber
+                    value={Number(computedSize.sizeBase)}
+                    format={(n) => n.toFixed(sizeDecimals)}
+                  />{" "}
+                  {symbol}
                 </span>
                 {estLiqPrice && (
                   <>
                     {" · Liq "}
-                    <strong style={{ color: "#D6DCE6" }}>{formatPrice(estLiqPrice)}</strong>
+                    <strong style={{ color: "#D6DCE6" }}>
+                      <AnimatedNumber value={estLiqPrice} format={formatPrice} />
+                    </strong>
                   </>
                 )}
               </>
