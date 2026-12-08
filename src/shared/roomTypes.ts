@@ -324,6 +324,8 @@ export interface PipWalletStatusSnapshot {
   usdcBalance: number | null;
   mainWalletSolBalance: number | null;
   mainWalletUsdcBalance: number | null;
+  phoenixFreeCollateralUsd?: number | null;
+  phoenixEffectiveCollateralUsd?: number | null;
   phoenixOwnerWallet: string | null;
   phoenixTraderExists: boolean | null;
   phoenixKeySelfTraderExists?: boolean | null;
@@ -342,6 +344,8 @@ export const DEFAULT_PIP_WALLET_STATUS: PipWalletStatusSnapshot = {
   usdcBalance: null,
   mainWalletSolBalance: null,
   mainWalletUsdcBalance: null,
+  phoenixFreeCollateralUsd: null,
+  phoenixEffectiveCollateralUsd: null,
   phoenixOwnerWallet: null,
   phoenixTraderExists: null,
   phoenixKeySelfTraderExists: null,

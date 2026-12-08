@@ -1318,6 +1318,17 @@ async function refreshPipWalletStatus(queryRpc = true): Promise<PipWalletStatusS
     mainWallet && currentSession.pipWallet.phoenixOwnerWallet === mainWallet
       ? currentSession.pipWallet.mainWalletUsdcBalance
       : null;
+  const targetPhoenixOwner = mainWallet || publicKey || null;
+  const prevPhoenixOwner =
+    currentSession.pipWallet.phoenixOwnerWallet ||
+    (currentSession.pipWallet.phoenixKeySelfTraderExists ? currentSession.pipWallet.publicKey : null);
+  const samePhoenixOwner = Boolean(targetPhoenixOwner && targetPhoenixOwner === prevPhoenixOwner);
+  let phoenixFreeCollateralUsd = samePhoenixOwner
+    ? (currentSession.pipWallet.phoenixFreeCollateralUsd ?? null)
+    : null;
+  let phoenixEffectiveCollateralUsd = samePhoenixOwner
+    ? (currentSession.pipWallet.phoenixEffectiveCollateralUsd ?? null)
+    : null;
   let phoenixTraderExists =
     mainWallet && currentSession.pipWallet.phoenixOwnerWallet === mainWallet
       ? currentSession.pipWallet.phoenixTraderExists
@@ -1338,9 +1349,10 @@ async function refreshPipWalletStatus(queryRpc = true): Promise<PipWalletStatusS
     const errors: string[] = [];
     if (publicKey) {
       if (!mainWallet) {
-        const [balOutcome, selfDelOutcome] = await Promise.allSettled([
+        const [balOutcome, selfDelOutcome, selfColOutcome] = await Promise.allSettled([
           fetchSolAndUsdcBalances(publicKey),
           fetchPhoenixOnChainDelegation(publicKey, publicKey),
+          fetchPhoenixTraderCollateral(publicKey),
         ]);
         if (balOutcome.status === "fulfilled") {
           solBalance = balOutcome.value.solBalance;
@@ -1354,6 +1366,14 @@ async function refreshPipWalletStatus(queryRpc = true): Promise<PipWalletStatusS
         }
         if (selfDelOutcome.status === "fulfilled") {
           phoenixKeySelfTraderExists = selfDelOutcome.value.traderAccountExists;
+        }
+        if (selfColOutcome.status === "fulfilled") {
+          if (selfColOutcome.value.freeCollateralUsd !== null) {
+            phoenixFreeCollateralUsd = selfColOutcome.value.freeCollateralUsd;
+          }
+          if (selfColOutcome.value.effectiveCollateralUsd !== null) {
+            phoenixEffectiveCollateralUsd = selfColOutcome.value.effectiveCollateralUsd;
+          }
         }
       } else {
         try {
@@ -1371,9 +1391,10 @@ async function refreshPipWalletStatus(queryRpc = true): Promise<PipWalletStatusS
     }
 
     if (mainWallet) {
-      const [delOutcome, mainBalOutcome] = await Promise.allSettled([
+      const [delOutcome, mainBalOutcome, colOutcome] = await Promise.allSettled([
         fetchPhoenixOnChainDelegation(mainWallet, publicKey),
         fetchSolAndUsdcBalances(mainWallet),
+        fetchPhoenixTraderCollateral(mainWallet),
       ]);
       if (delOutcome.status === "fulfilled") {
         phoenixTraderExists = delOutcome.value.traderAccountExists;
@@ -1393,12 +1414,24 @@ async function refreshPipWalletStatus(queryRpc = true): Promise<PipWalletStatusS
         mainWalletSolBalance = mainBalOutcome.value.solBalance;
         mainWalletUsdcBalance = mainBalOutcome.value.usdcBalance;
       }
+      if (colOutcome.status === "fulfilled") {
+        if (colOutcome.value.freeCollateralUsd !== null) {
+          phoenixFreeCollateralUsd = colOutcome.value.freeCollateralUsd;
+        }
+        if (colOutcome.value.effectiveCollateralUsd !== null) {
+          phoenixEffectiveCollateralUsd = colOutcome.value.effectiveCollateralUsd;
+        }
+      }
     } else {
       mainWalletSolBalance = null;
       mainWalletUsdcBalance = null;
       phoenixTraderExists = null;
       phoenixPositionAuthority = null;
       phoenixDelegated = false;
+      if (!publicKey) {
+        phoenixFreeCollateralUsd = null;
+        phoenixEffectiveCollateralUsd = null;
+      }
     }
 
     if (errors.length > 0) {
@@ -1415,6 +1448,8 @@ async function refreshPipWalletStatus(queryRpc = true): Promise<PipWalletStatusS
     usdcBalance,
     mainWalletSolBalance,
     mainWalletUsdcBalance,
+    phoenixFreeCollateralUsd,
+    phoenixEffectiveCollateralUsd,
     phoenixOwnerWallet: mainWallet || null,
     phoenixTraderExists,
     phoenixKeySelfTraderExists,
@@ -2822,6 +2857,42 @@ chrome.runtime.onMessage.addListener(
             const phoenixCollateral = effectiveOwner
               ? await fetchPhoenixTraderCollateral(effectiveOwner)
               : undefined;
+            if (
+              effectiveOwner &&
+              phoenixCollateral &&
+              (phoenixCollateral.freeCollateralUsd !== null ||
+                phoenixCollateral.effectiveCollateralUsd !== null)
+            ) {
+              await updateSessionState(
+                (prev) => {
+                  const prevOwner = resolveEffectivePhoenixOwner(prev.pipWallet, prefs.walletAddress);
+                  if (prevOwner !== effectiveOwner) return null;
+                  const nextFree =
+                    phoenixCollateral.freeCollateralUsd ??
+                    prev.pipWallet.phoenixFreeCollateralUsd ??
+                    null;
+                  const nextEff =
+                    phoenixCollateral.effectiveCollateralUsd ??
+                    prev.pipWallet.phoenixEffectiveCollateralUsd ??
+                    null;
+                  if (
+                    prev.pipWallet.phoenixFreeCollateralUsd === nextFree &&
+                    prev.pipWallet.phoenixEffectiveCollateralUsd === nextEff
+                  ) {
+                    return null;
+                  }
+                  return {
+                    ...prev,
+                    pipWallet: {
+                      ...prev.pipWallet,
+                      phoenixFreeCollateralUsd: nextFree,
+                      phoenixEffectiveCollateralUsd: nextEff,
+                    },
+                  };
+                },
+                { pushToTabs: true },
+              );
+            }
             sendResponse({ ok: true, phoenixCollateral });
             return;
           }

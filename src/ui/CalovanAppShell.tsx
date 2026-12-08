@@ -9,7 +9,7 @@ import { CALOVAN_ROOM_BASE_URL } from "../shared/endpoints";
 import type { BackgroundResponse, UiToBackgroundMessage } from "../shared/extensionMessages";
 import {
   formatHeaderWalletUsdBalance,
-  resolveHeaderWalletUsdBalance,
+  resolveHeaderWalletBreakdown,
 } from "../shared/intentTradeMath";
 import { formatRoomInviteUrl } from "../shared/roomInvite";
 import { normalizeBaseSymbol } from "../shared/roomReducer";
@@ -353,15 +353,17 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
     },
   ];
 
-  const headerUsdBalance = useMemo(
+  const headerBalanceBreakdown = useMemo(
     () =>
-      resolveHeaderWalletUsdBalance({
+      resolveHeaderWalletBreakdown({
         walletAddress: preferences.walletAddress,
         phoenixOwnerWallet: pipWallet.phoenixOwnerWallet,
         mainWalletUsdcBalance: pipWallet.mainWalletUsdcBalance,
         pipWalletConfigured: pipWallet.configured,
         pipWalletPublicKey: pipWallet.publicKey,
         pipWalletUsdcBalance: pipWallet.usdcBalance,
+        phoenixCollateralUsd:
+          pipWallet.phoenixEffectiveCollateralUsd ?? pipWallet.phoenixFreeCollateralUsd ?? null,
       }),
     [
       preferences.walletAddress,
@@ -370,8 +372,11 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
       pipWallet.configured,
       pipWallet.publicKey,
       pipWallet.usdcBalance,
+      pipWallet.phoenixEffectiveCollateralUsd,
+      pipWallet.phoenixFreeCollateralUsd,
     ],
   );
+  const headerUsdBalance = headerBalanceBreakdown.totalUsd;
 
   const walletPillLabel =
     headerUsdBalance !== null
@@ -379,6 +384,42 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
       : oneClickReady
         ? "1-Click"
         : "Wallet";
+
+  const walletPillTooltip = useMemo(() => {
+    const parts: string[] = [];
+    if (headerBalanceBreakdown.walletUsdcUsd !== null) {
+      parts.push(`Wallet ${formatHeaderWalletUsdBalance(headerBalanceBreakdown.walletUsdcUsd)}`);
+    }
+    if (headerBalanceBreakdown.pipSessionUsdcUsd !== null) {
+      parts.push(`1-Click ${formatHeaderWalletUsdBalance(headerBalanceBreakdown.pipSessionUsdcUsd)}`);
+    }
+    if (
+      headerBalanceBreakdown.phoenixCollateralUsd !== null &&
+      (headerBalanceBreakdown.phoenixCollateralUsd > 0 || pipWallet.phoenixTraderExists === true)
+    ) {
+      parts.push(
+        `Phoenix ${formatHeaderWalletUsdBalance(headerBalanceBreakdown.phoenixCollateralUsd)}`,
+      );
+    }
+    const breakdownText = parts.join(" · ");
+    if (oneClickReady) {
+      return breakdownText
+        ? `1-Click trading active (${breakdownText}) — click to manage wallet`
+        : `1-Click trading active (${walletPillLabel}) — click to manage wallet`;
+    }
+    if (headerUsdBalance !== null) {
+      return breakdownText
+        ? `${breakdownText} — click to manage wallet & 1-Click`
+        : `Total balance ${walletPillLabel} USDC — click to manage wallet & 1-Click`;
+    }
+    return "Connect wallet or enable 1-Click trading";
+  }, [
+    headerBalanceBreakdown,
+    headerUsdBalance,
+    oneClickReady,
+    pipWallet.phoenixTraderExists,
+    walletPillLabel,
+  ]);
 
   const showWalletPill = isFlatSurface || headerUsdBalance !== null || oneClickReady;
 
@@ -408,13 +449,7 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
             maxWidth: 112,
             overflow: "hidden",
           }}
-          title={
-            oneClickReady
-              ? `1-Click trading active (${walletPillLabel}) — click to manage wallet`
-              : headerUsdBalance !== null
-                ? `Wallet balance ${walletPillLabel} USDC — click to manage wallet & 1-Click`
-                : "Connect wallet or enable 1-Click trading"
-          }
+          title={walletPillTooltip}
           onClick={() => setSettingsOpen((v) => !v)}
         >
           {oneClickReady ? (

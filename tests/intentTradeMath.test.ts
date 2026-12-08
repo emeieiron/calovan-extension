@@ -3,10 +3,12 @@ import {
   computeAmountShortcuts,
   computeIntentBaseSize,
   estimateIntentLiquidationPrice,
+  fitUntouchedAmountToBalance,
   formatIntentAmount,
   hasInsufficientFunds,
   intentLeverageStops,
   formatHeaderWalletUsdBalance,
+  resolveHeaderWalletBreakdown,
   resolveHeaderWalletUsdBalance,
   resolvePredictAvailableBalance,
   rubberBand,
@@ -234,10 +236,87 @@ describe("intentTradeMath (Calovan Intent Trading sizing, leverage stops, liquid
       }),
     ).toBe(144.75);
 
+    // Sums connected wallet SPL USDC + Phoenix deposited collateral (e.g. $0.03 + $15.00 = $15.03)
+    expect(
+      resolveHeaderWalletBreakdown({
+        walletAddress: "3wof2CW87d97TXJSDpbD5jBkheTqA83TZRuJosg1iKuT",
+        phoenixOwnerWallet: "3wof2CW87d97TXJSDpbD5jBkheTqA83TZRuJosg1iKuT",
+        mainWalletUsdcBalance: 0.03,
+        pipWalletConfigured: false,
+        pipWalletPublicKey: null,
+        pipWalletUsdcBalance: null,
+        phoenixCollateralUsd: 15.0,
+      }),
+    ).toEqual({
+      totalUsd: 15.03,
+      walletUsdcUsd: 0.03,
+      pipSessionUsdcUsd: null,
+      phoenixCollateralUsd: 15,
+    });
+
+    // Sums wallet + distinct 1-Click session key + Phoenix deposited collateral without double-counting
+    expect(
+      resolveHeaderWalletBreakdown({
+        walletAddress: "3wof2CW87d97TXJSDpbD5jBkheTqA83TZRuJosg1iKuT",
+        phoenixOwnerWallet: "3wof2CW87d97TXJSDpbD5jBkheTqA83TZRuJosg1iKuT",
+        mainWalletUsdcBalance: 0.03,
+        pipWalletConfigured: true,
+        pipWalletPublicKey: "8jtn2CW87d97TXJSDpbD5jBkheTqA83TZRuJosg1ZNDf",
+        pipWalletUsdcBalance: 10.0,
+        phoenixCollateralUsd: 15.0,
+      }),
+    ).toEqual({
+      totalUsd: 25.03,
+      walletUsdcUsd: 0.03,
+      pipSessionUsdcUsd: 10,
+      phoenixCollateralUsd: 15,
+    });
+
+    // Does not double-count when imported 1-Click key equals main wallet address
+    expect(
+      resolveHeaderWalletBreakdown({
+        walletAddress: "3wof2CW87d97TXJSDpbD5jBkheTqA83TZRuJosg1iKuT",
+        phoenixOwnerWallet: "3wof2CW87d97TXJSDpbD5jBkheTqA83TZRuJosg1iKuT",
+        mainWalletUsdcBalance: 0.03,
+        pipWalletConfigured: true,
+        pipWalletPublicKey: "3wof2CW87d97TXJSDpbD5jBkheTqA83TZRuJosg1iKuT",
+        pipWalletUsdcBalance: 0.03,
+        phoenixCollateralUsd: 15.0,
+      }),
+    ).toEqual({
+      totalUsd: 15.03,
+      walletUsdcUsd: 0.03,
+      pipSessionUsdcUsd: null,
+      phoenixCollateralUsd: 15,
+    });
+
+    // Ignores stale Phoenix collateral belonging to a different wallet address
+    expect(
+      resolveHeaderWalletUsdBalance({
+        walletAddress: "3wof2CW87d97TXJSDpbD5jBkheTqA83TZRuJosg1iKuT",
+        phoenixOwnerWallet: "8jtn2CW87d97TXJSDpbD5jBkheTqA83TZRuJosg1ZNDf",
+        mainWalletUsdcBalance: 0.03,
+        pipWalletConfigured: false,
+        pipWalletPublicKey: null,
+        pipWalletUsdcBalance: null,
+        phoenixCollateralUsd: 15.0,
+      }),
+    ).toBeNull();
+
     expect(formatHeaderWalletUsdBalance(0)).toBe("$0.00");
     expect(formatHeaderWalletUsdBalance(15.03)).toBe("$15.03");
     expect(formatHeaderWalletUsdBalance(1234.56)).toBe("$1,234.56");
     expect(formatHeaderWalletUsdBalance(15_400)).toBe("$15.4K");
     expect(formatHeaderWalletUsdBalance(1_250_000)).toBe("$1.3M");
+  });
+
+  it("fits untouched default/saved margin amounts into positive free margin without clobbering valid or unfunded states", () => {
+    expect(fitUntouchedAmountToBalance(25, 15)).toBe(7.5);
+    expect(fitUntouchedAmountToBalance(100, 15)).toBe(7.5);
+    expect(fitUntouchedAmountToBalance(25, 6)).toBe(5.88);
+    expect(fitUntouchedAmountToBalance(10, 15)).toBeNull();
+    expect(fitUntouchedAmountToBalance(15, 15)).toBeNull();
+    expect(fitUntouchedAmountToBalance(25, 0)).toBeNull();
+    expect(fitUntouchedAmountToBalance(25, null)).toBeNull();
   });
 });

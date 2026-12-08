@@ -18,6 +18,7 @@ import {
   computeAmountShortcuts,
   computeIntentBaseSize,
   estimateIntentLiquidationPrice,
+  fitUntouchedAmountToBalance,
   formatIntentAmount,
   hasInsufficientFunds,
   intentLeverageStops,
@@ -122,7 +123,9 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
 
   const [openMenu, setOpenMenu] = useState<"market" | "venue" | "leverage" | null>(null);
   const activeMenuWrapRef = useRef<HTMLDivElement | null>(null);
-  const [freeCollateralUsd, setFreeCollateralUsd] = useState<number | null>(null);
+  const [freeCollateralUsd, setFreeCollateralUsd] = useState<number | null>(
+    () => pipWallet.phoenixFreeCollateralUsd ?? null,
+  );
   const [attemptedInsufficient, setAttemptedInsufficient] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
@@ -184,6 +187,12 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
       }
     } catch {}
   }, [effectivePhoenixOwner, onSendMessage]);
+
+  useEffect(() => {
+    if (pipWallet.phoenixFreeCollateralUsd !== undefined && pipWallet.phoenixFreeCollateralUsd !== null) {
+      setFreeCollateralUsd(pipWallet.phoenixFreeCollateralUsd);
+    }
+  }, [pipWallet.phoenixFreeCollateralUsd]);
 
   useEffect(() => {
     void loadPhoenixCollateral();
@@ -296,6 +305,16 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
     () => validAmountUsd && hasInsufficientFunds(parsedAmountUsd, knownFreeMargin),
     [validAmountUsd, parsedAmountUsd, knownFreeMargin],
   );
+
+  // If the account is funded (e.g. $15 free margin) and the user hasn't manually edited the
+  // input yet, fit a stale/default amount ($25 / $100) into available free margin so the slider is ready.
+  useEffect(() => {
+    if (amountDirtyRef.current || amountFocused) return;
+    const fitted = fitUntouchedAmountToBalance(parsedAmountUsd, knownFreeMargin);
+    if (fitted !== null) {
+      setAmountText(formatIntentAmount(fitted));
+    }
+  }, [parsedAmountUsd, knownFreeMargin, amountFocused]);
 
   useEffect(() => {
     setAttemptedInsufficient(false);
@@ -896,19 +915,49 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
         </div>
       </div>
 
-      {/* Inline Validation Hint (insufficient funds only shown when user tries to execute) */}
-      {(validationError || (insufficientFunds && attemptedInsufficient)) && (
+      {/* Inline Validation Hint:
+        - When unfunded ($0), stay quiet until the user tries to slide.
+        - When funded (> $0) and the user explicitly enters an amount above free margin, show why it's disabled + 1-click Use max. */}
+      {(validationError ||
+        (insufficientFunds &&
+          (attemptedInsufficient || (knownFreeMargin !== null && knownFreeMargin > 0)))) && (
         <div
           style={{
             fontSize: 11,
-            color: insufficientFunds && attemptedInsufficient ? "#FF766B" : "#F5B942",
+            color: insufficientFunds ? "#FF766B" : "#F5B942",
             textAlign: "center",
             marginTop: -4,
             marginBottom: -4,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 6,
+            flexWrap: "wrap",
           }}
         >
-          {validationError ??
-            `Insufficient funds (${formatUsdBalance(knownFreeMargin ?? 0)} free margin on ${activeVenue.shortLabel}).`}
+          <span>
+            {validationError ??
+              (knownFreeMargin !== null && knownFreeMargin > 0
+                ? `Amount exceeds ${formatUsdBalance(knownFreeMargin)} free margin on ${activeVenue.shortLabel}.`
+                : `Insufficient funds (${formatUsdBalance(knownFreeMargin ?? 0)} free margin on ${activeVenue.shortLabel}).`)}
+          </span>
+          {!validationError && insufficientFunds && knownFreeMargin !== null && knownFreeMargin > 0 && (
+            <button
+              type="button"
+              className="cal-btn-ghost"
+              style={{
+                padding: 0,
+                fontSize: 11,
+                fontWeight: 600,
+                color: "#C4F564",
+                textDecoration: "underline",
+                cursor: "pointer",
+              }}
+              onClick={() => updateAmount(Number((knownFreeMargin * 0.98).toFixed(2)))}
+            >
+              Use max
+            </button>
+          )}
         </div>
       )}
 

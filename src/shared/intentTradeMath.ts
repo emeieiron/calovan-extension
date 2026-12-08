@@ -132,6 +132,31 @@ export function computeAmountShortcuts(params: {
     .map((v) => ({ label: `$${v}`, amountUsd: v }));
 }
 
+/**
+ * Fits an untouched default/saved USD margin amount to a positive available balance so
+ * funded accounts (e.g. $15 free margin vs a $25/$100 default) open with a ready-to-trade slider.
+ * Returns `null` when no adjustment is needed (unfunded, unknown balance, or already within balance).
+ */
+export function fitUntouchedAmountToBalance(
+  currentAmountUsd: number,
+  availableUsd: number | null,
+): number | null {
+  if (availableUsd === null || !Number.isFinite(availableUsd) || availableUsd <= 0) return null;
+  if (
+    Number.isFinite(currentAmountUsd) &&
+    currentAmountUsd > 0 &&
+    currentAmountUsd <= availableUsd + 1e-6
+  ) {
+    return null;
+  }
+  const maxSafe = Number((availableUsd * 0.98).toFixed(2));
+  if (maxSafe <= 0) return null;
+  if (availableUsd >= 10) {
+    return Math.min(maxSafe, Number((availableUsd * 0.5).toFixed(2)));
+  }
+  return maxSafe;
+}
+
 /** Smooth hyperbolic rubber-band curve matching Calovan's `SlideToConfirm.kt`. */
 export function rubberBand(distance: number, limit: number): number {
   if (distance <= 0 || limit <= 0) return 0;
@@ -180,41 +205,91 @@ export function resolvePredictAvailableBalance(params: {
   return null;
 }
 
-/**
- * Resolves the total spendable USDC balance to display in the header Wallet pill.
- * Returns `null` when no wallet is connected or balances have not hydrated yet.
- */
-export function resolveHeaderWalletUsdBalance(params: {
+export interface HeaderWalletBalanceInput {
   walletAddress: string;
   phoenixOwnerWallet: string | null;
   mainWalletUsdcBalance: number | null;
   pipWalletConfigured: boolean;
   pipWalletPublicKey: string | null;
   pipWalletUsdcBalance: number | null;
-}): number | null {
+  phoenixCollateralUsd?: number | null;
+}
+
+export interface HeaderWalletBalanceBreakdown {
+  totalUsd: number | null;
+  walletUsdcUsd: number | null;
+  pipSessionUsdcUsd: number | null;
+  phoenixCollateralUsd: number | null;
+}
+
+/**
+ * Resolves the total USD balance and per-source breakdown for the compact header Wallet chip:
+ * main wallet SPL USDC + distinct 1-Click session key SPL USDC + Phoenix deposited collateral.
+ * Returns `totalUsd: null` when no wallet is connected or no balances have hydrated yet.
+ */
+export function resolveHeaderWalletBreakdown(
+  params: HeaderWalletBalanceInput,
+): HeaderWalletBalanceBreakdown {
   const cleanMain = params.walletAddress.trim();
-  const hasMainBalance =
-    Boolean(cleanMain) &&
-    params.phoenixOwnerWallet === cleanMain &&
+  const mainOwnerMatches = Boolean(cleanMain) && params.phoenixOwnerWallet === cleanMain;
+
+  const walletUsdcUsd =
+    mainOwnerMatches &&
     params.mainWalletUsdcBalance !== null &&
-    Number.isFinite(params.mainWalletUsdcBalance);
+    Number.isFinite(params.mainWalletUsdcBalance)
+      ? Math.max(0, Number(params.mainWalletUsdcBalance.toFixed(2)))
+      : null;
+
   const hasDistinctPip =
     params.pipWalletConfigured &&
     Boolean(params.pipWalletPublicKey) &&
-    params.pipWalletPublicKey !== cleanMain &&
-    params.pipWalletUsdcBalance !== null &&
-    Number.isFinite(params.pipWalletUsdcBalance);
+    params.pipWalletPublicKey !== cleanMain;
+  const hasStandalonePip = !cleanMain && params.pipWalletConfigured;
 
-  if (hasMainBalance && hasDistinctPip) {
-    return Number((params.mainWalletUsdcBalance! + params.pipWalletUsdcBalance!).toFixed(2));
+  const pipSessionUsdcUsd =
+    (hasDistinctPip || hasStandalonePip) &&
+    params.pipWalletUsdcBalance !== null &&
+    Number.isFinite(params.pipWalletUsdcBalance)
+      ? Math.max(0, Number(params.pipWalletUsdcBalance.toFixed(2)))
+      : null;
+
+  const phoenixOwnerMatches = cleanMain ? mainOwnerMatches : params.pipWalletConfigured;
+  const phoenixCollateralUsd =
+    phoenixOwnerMatches &&
+    params.phoenixCollateralUsd !== null &&
+    params.phoenixCollateralUsd !== undefined &&
+    Number.isFinite(params.phoenixCollateralUsd)
+      ? Math.max(0, Number(params.phoenixCollateralUsd.toFixed(2)))
+      : null;
+
+  if (walletUsdcUsd === null && pipSessionUsdcUsd === null && phoenixCollateralUsd === null) {
+    return {
+      totalUsd: null,
+      walletUsdcUsd: null,
+      pipSessionUsdcUsd: null,
+      phoenixCollateralUsd: null,
+    };
   }
-  if (hasMainBalance) {
-    return Number(params.mainWalletUsdcBalance!.toFixed(2));
-  }
-  if (params.pipWalletConfigured && params.pipWalletUsdcBalance !== null && Number.isFinite(params.pipWalletUsdcBalance)) {
-    return Number(params.pipWalletUsdcBalance.toFixed(2));
-  }
-  return null;
+
+  const totalUsd = Number(
+    ((walletUsdcUsd ?? 0) + (pipSessionUsdcUsd ?? 0) + (phoenixCollateralUsd ?? 0)).toFixed(2),
+  );
+
+  return {
+    totalUsd,
+    walletUsdcUsd,
+    pipSessionUsdcUsd,
+    phoenixCollateralUsd,
+  };
+}
+
+/**
+ * Resolves the total USD balance to display in the header Wallet pill
+ * (connected wallet SPL USDC + distinct 1-Click session USDC + Phoenix deposited collateral).
+ * Returns `null` when no wallet is connected or balances have not hydrated yet.
+ */
+export function resolveHeaderWalletUsdBalance(params: HeaderWalletBalanceInput): number | null {
+  return resolveHeaderWalletBreakdown(params).totalUsd;
 }
 
 /**
