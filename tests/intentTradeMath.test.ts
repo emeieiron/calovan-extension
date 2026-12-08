@@ -6,6 +6,7 @@ import {
   formatIntentAmount,
   hasInsufficientFunds,
   intentLeverageStops,
+  formatHeaderWalletUsdBalance,
   resolveHeaderWalletUsdBalance,
   resolvePredictAvailableBalance,
   rubberBand,
@@ -232,5 +233,11 @@ describe("intentTradeMath (Calovan Intent Trading sizing, leverage stops, liquid
         pipWalletUsdcBalance: 24.25,
       }),
     ).toBe(144.75);
+
+    expect(formatHeaderWalletUsdBalance(0)).toBe("$0.00");
+    expect(formatHeaderWalletUsdBalance(15.03)).toBe("$15.03");
+    expect(formatHeaderWalletUsdBalance(1234.56)).toBe("$1,234.56");
+    expect(formatHeaderWalletUsdBalance(15_400)).toBe("$15.4K");
+    expect(formatHeaderWalletUsdBalance(1_250_000)).toBe("$1.3M");
   });
 });

@@ -7,7 +7,10 @@ import {
 } from "../background/hybridExecutionPolicy";
 import { CALOVAN_ROOM_BASE_URL } from "../shared/endpoints";
 import type { BackgroundResponse, UiToBackgroundMessage } from "../shared/extensionMessages";
-import { resolveHeaderWalletUsdBalance } from "../shared/intentTradeMath";
+import {
+  formatHeaderWalletUsdBalance,
+  resolveHeaderWalletUsdBalance,
+} from "../shared/intentTradeMath";
 import { formatRoomInviteUrl } from "../shared/roomInvite";
 import { normalizeBaseSymbol } from "../shared/roomReducer";
 import type { ChartTimeframe, ExtensionStateSnapshot } from "../shared/roomTypes";
@@ -372,12 +375,7 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
 
   const walletPillLabel =
     headerUsdBalance !== null
-      ? headerUsdBalance >= 10_000
-        ? `$${(headerUsdBalance / 1000).toFixed(1)}K`
-        : `$${headerUsdBalance.toLocaleString("en-US", {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2,
-          })}`
+      ? formatHeaderWalletUsdBalance(headerUsdBalance)
       : oneClickReady
         ? "1-Click"
         : "Wallet";
@@ -385,7 +383,17 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
   const showWalletPill = isFlatSurface || headerUsdBalance !== null || oneClickReady;
 
   const utilityControls = (
-    <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
+    <div
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: 4,
+        flexShrink: 0,
+        minWidth: 0,
+        maxWidth: "100%",
+        marginLeft: isFloatingSurface ? "auto" : undefined,
+      }}
+    >
       {/* Compact 1-Click / Wallet Balance Pill (hidden as a bare duplicate on disconnected overlay) */}
       {showWalletPill && (
         <button
@@ -396,6 +404,9 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
             padding: "0 8px",
             fontSize: 10.5,
             gap: 4,
+            minWidth: 0,
+            maxWidth: 112,
+            overflow: "hidden",
           }}
           title={
             oneClickReady
@@ -406,8 +417,12 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
           }
           onClick={() => setSettingsOpen((v) => !v)}
         >
-          {oneClickReady ? <Zap size={11} /> : <Wallet size={11} />}
-          <span>{walletPillLabel}</span>
+          {oneClickReady ? (
+            <Zap size={11} style={{ flexShrink: 0 }} />
+          ) : (
+            <Wallet size={11} style={{ flexShrink: 0 }} />
+          )}
+          <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{walletPillLabel}</span>
         </button>
       )}
 
@@ -543,7 +558,10 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "space-between",
-                  gap: 8,
+                  flexWrap: "wrap",
+                  rowGap: 6,
+                  columnGap: 8,
+                  minWidth: 0,
                 }}
               >
                 {headerLiveAction}
@@ -572,7 +590,11 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
               display: "flex",
               alignItems: "center",
               justifyContent: "space-between",
-              gap: 6,
+              flexWrap: "wrap",
+              rowGap: 8,
+              columnGap: 6,
+              width: "100%",
+              minWidth: 0,
             }}
           >
             <GlassSegmented

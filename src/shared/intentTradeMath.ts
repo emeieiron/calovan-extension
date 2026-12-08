@@ -216,3 +216,17 @@ export function resolveHeaderWalletUsdBalance(params: {
   }
   return null;
 }
+
+/**
+ * Formats a compact, fixed-budget USD balance string for the header wallet chip so
+ * large balances never cause header overflow on narrow overlay/sidebar surfaces.
+ */
+export function formatHeaderWalletUsdBalance(balance: number): string {
+  if (!Number.isFinite(balance) || balance <= 0) return "$0.00";
+  if (balance >= 1_000_000) return `$${(balance / 1_000_000).toFixed(1)}M`;
+  if (balance >= 10_000) return `$${(balance / 1_000).toFixed(1)}K`;
+  return `$${balance.toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
