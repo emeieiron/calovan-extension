@@ -23,8 +23,8 @@ describe("solanaRpc (Calovan backend RPC proxy, failover cooldown, holdings, sli
     vi.restoreAllMocks();
   });
 
-  it("uses Calovan's jupiter.mcxross.xyz/rpc/v1 as primary default with custom RPC override and publicnode failover", () => {
-    expect(DEFAULT_SOLANA_RPC_URL).toBe("https://jupiter.mcxross.xyz/rpc/v1");
+  it("uses Calovan's jupiter.calovan.xyz/rpc/v1 as primary default with custom RPC override and publicnode failover", () => {
+    expect(DEFAULT_SOLANA_RPC_URL).toBe("https://jupiter.calovan.xyz/rpc/v1");
     expect(resolveSolanaRpcEndpoints()).toEqual([
       DEFAULT_SOLANA_RPC_URL,
       FALLBACK_SOLANA_RPC_URL,

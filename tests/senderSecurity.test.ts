@@ -23,8 +23,8 @@ describe("senderSecurity (MV3 message sender guards & preference allowlist)", ()
     };
     const signerTab = {
       id: EXT_ID,
-      url: "https://live.mcxross.xyz/sign?req=sign_abc",
-      tab: { id: 99, url: "https://live.mcxross.xyz/sign?req=sign_abc" },
+      url: "https://live.calovan.xyz/sign?req=sign_abc",
+      tab: { id: 99, url: "https://live.calovan.xyz/sign?req=sign_abc" },
     };
     const foreignExt = { id: "other-ext", url: "chrome-extension://other-ext/popup.html" };
     const untrustedSite = {
@@ -47,9 +47,9 @@ describe("senderSecurity (MV3 message sender guards & preference allowlist)", ()
     expect(isExtensionPageSender(signerTab, EXT_ID)).toBe(false);
     expect(isExtensionPageSender(foreignExt, EXT_ID)).toBe(false);
 
-    expect(isHostedSignerSender(signerTab, EXT_ID, "https://live.mcxross.xyz")).toBe(true);
-    expect(isHostedSignerSender(phoenixTab, EXT_ID, "https://live.mcxross.xyz")).toBe(false);
-    expect(isHostedSignerSender(untrustedSite, EXT_ID, "https://live.mcxross.xyz")).toBe(false);
+    expect(isHostedSignerSender(signerTab, EXT_ID, "https://live.calovan.xyz")).toBe(true);
+    expect(isHostedSignerSender(phoenixTab, EXT_ID, "https://live.calovan.xyz")).toBe(false);
+    expect(isHostedSignerSender(untrustedSite, EXT_ID, "https://live.calovan.xyz")).toBe(false);
 
     expect(isTrustedCalovanUiSender(sidepanel, EXT_ID)).toBe(true);
     expect(isTrustedCalovanUiSender(phoenixTab, EXT_ID)).toBe(true);

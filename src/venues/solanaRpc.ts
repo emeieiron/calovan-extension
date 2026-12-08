@@ -56,7 +56,7 @@ export function resolveSolanaRpcUrl(customRpcUrl?: string): string {
 /**
  * Builds the ordered Solana mainnet RPC failover list matching Calovan's `SolanaRpcClient`:
  * 1. Optional user-supplied custom RPC URL (if configured)
- * 2. Calovan's Worker RPC proxy (`https://jupiter.mcxross.xyz/rpc/v1`)
+ * 2. Calovan's Worker RPC proxy (`https://jupiter.calovan.xyz/rpc/v1`)
  * 3. PublicNode mainnet RPC fallback (`https://solana-rpc.publicnode.com`)
  */
 export function resolveSolanaRpcEndpoints(customRpcUrl?: string): string[] {

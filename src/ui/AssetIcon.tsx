@@ -19,7 +19,7 @@ interface AssetIconProps {
 
 /**
  * Renders an asset icon powered by Calovan's `flare-edge-worker` asset catalog
- * (`https://markets.mcxross.xyz/v1/assets/manifest.json`), with automatic CSP data-URL fallback
+ * (`https://markets.calovan.xyz/v1/assets/manifest.json`), with automatic CSP data-URL fallback
  * when embedded inside third-party pages, an exact-shape shimmer while the manifest or icon image
  * loads, and a clean monogram badge if an icon isn't available.
  *

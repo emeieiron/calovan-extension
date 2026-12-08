@@ -21,26 +21,26 @@ describe("assetCatalog (flare-edge-worker icons)", () => {
     ).toBe("https://flare.mcxross.xyz/api/assets/v1/icons/sol.svg");
 
     // Unsafe URLs must be rejected
-    expect(resolveAssetIconUrl("http://markets.mcxross.xyz/v1/assets/icons/sol.png")).toBeNull();
+    expect(resolveAssetIconUrl("http://markets.calovan.xyz/v1/assets/icons/sol.png")).toBeNull();
     expect(resolveAssetIconUrl("//evil.example/sol.png")).toBeNull();
     expect(resolveAssetIconUrl("/v1/assets/../secrets")).toBeNull();
     expect(resolveAssetIconUrl("/v1/assets/%2e%2e/secrets")).toBeNull();
-    expect(resolveAssetIconUrl("https://user:pass@markets.mcxross.xyz/a.png")).toBeNull();
+    expect(resolveAssetIconUrl("https://user:pass@markets.calovan.xyz/a.png")).toBeNull();
     expect(resolveAssetIconUrl("javascript:alert(1)")).toBeNull();
   });
 
   it("restricts CSP icon proxy strictly to trusted Calovan asset hosts", () => {
     expect(
-      isTrustedAssetIconUrl("https://markets.mcxross.xyz/v1/assets/icons/solana-1234567890ab.png"),
+      isTrustedAssetIconUrl("https://markets.calovan.xyz/v1/assets/icons/solana-1234567890ab.png"),
     ).toBe(true);
     expect(isTrustedAssetIconUrl("https://flare.mcxross.xyz/api/assets/v1/icons/sol.svg")).toBe(
       true,
     );
     expect(isTrustedAssetIconUrl("https://evil.example/sol.png")).toBe(false);
-    expect(isTrustedAssetIconUrl("http://markets.mcxross.xyz/v1/assets/icons/sol.png")).toBe(
+    expect(isTrustedAssetIconUrl("http://markets.calovan.xyz/v1/assets/icons/sol.png")).toBe(
       false,
     );
-    expect(isTrustedAssetIconUrl("https://markets.mcxross.xyz/v1/assets/../admin")).toBe(false);
+    expect(isTrustedAssetIconUrl("https://markets.calovan.xyz/v1/assets/../admin")).toBe(false);
   });
 
   it("parses flare-edge-worker schemaVersion 1 manifests and resolves venue symbol variants", () => {
@@ -53,7 +53,7 @@ describe("assetCatalog (flare-edge-worker icons)", () => {
           symbol: "SOL",
           name: "Solana",
           kind: "crypto",
-          icon: "https://markets.mcxross.xyz/v1/assets/icons/solana-aabbccddeeff.png",
+          icon: "https://markets.calovan.xyz/v1/assets/icons/solana-aabbccddeeff.png",
           sha256: validSha,
           source: "coingecko",
         },
@@ -87,7 +87,7 @@ describe("assetCatalog (flare-edge-worker icons)", () => {
     expect(parsed?.assets.SOL.sha256).toBe(validSha);
     expect(parsed?.assets.BONK.sha256).toBeNull();
     expect(parsed?.assets.BONK.iconUrl).toBe(
-      "https://markets.mcxross.xyz/v1/assets/icons/bonk-112233445566.webp",
+      "https://markets.calovan.xyz/v1/assets/icons/bonk-112233445566.webp",
     );
 
     // Exact & cross-venue symbol resolution

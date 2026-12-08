@@ -1337,7 +1337,7 @@ async function signViaEphemeralPhoenixPopup(params: {
  * Option 1 Non-Custodial Wallet Signer Bridge:
  * 1. Reuses an already-open phoenix.trade tab (if present and wallet responds) — zero extra popups.
  * 2. Otherwise (e.g. user closed phoenix.trade and is trading from PiP!), opens our sleek
- *    https://live.mcxross.xyz/sign?req=<id> companion signer popup (auto-closes after approval).
+ *    https://live.calovan.xyz/sign?req=<id> companion signer popup (auto-closes after approval).
  * 3. If /sign isn't live yet on the configured room worker host, seamlessly falls back to an
  *    ephemeral compact phoenix.trade signer popup so Option 1 works out-of-the-box immediately.
  */

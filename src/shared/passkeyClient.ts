@@ -142,7 +142,7 @@ export async function createVaultPasskey(opts?: {
     : "1-Click Session Key";
 
   // Default to the extension's own origin (omitting rp.id). If Chrome/OS requires a DNS RP ID,
-  // retry cleanly once with our manifest-authorized Calovan host (`live.mcxross.xyz`).
+  // retry cleanly once with our manifest-authorized Calovan host (`live.calovan.xyz`).
   let usedRpId: string | null = null;
   let cred: PublicKeyCredential;
   try {

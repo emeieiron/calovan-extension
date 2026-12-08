@@ -9,14 +9,19 @@ describe("roomInvite", () => {
     expect(normalizeRoomCode("ab")).toBeNull();
   });
 
-  it("formats live.mcxross.xyz invite links with phoenix venue", () => {
-    expect(formatRoomInviteUrl("2xwxnu", "https://live.mcxross.xyz/", "phoenix")).toBe(
-      "https://live.mcxross.xyz/r/2XWXNU?venue=phoenix",
+  it("formats live.calovan.xyz invite links with phoenix venue", () => {
+    expect(formatRoomInviteUrl("2xwxnu", "https://live.calovan.xyz/", "phoenix")).toBe(
+      "https://live.calovan.xyz/r/2XWXNU?venue=phoenix",
     );
   });
 
-  it("parses raw codes, live.mcxross.xyz links, app deep links, and phoenix.trade query invites", () => {
+  it("parses raw codes, live.calovan.xyz and legacy live.mcxross.xyz links, app deep links, and phoenix.trade query invites", () => {
     expect(parseRoomInvite("2xwxnu")).toEqual({ roomId: "2XWXNU" });
+    expect(parseRoomInvite("https://live.calovan.xyz/r/2xwxnu?venue=phoenix&market=SOL")).toEqual({
+      roomId: "2XWXNU",
+      marketId: "SOL",
+      venueId: "phoenix",
+    });
     expect(parseRoomInvite("https://live.mcxross.xyz/r/2xwxnu?venue=phoenix&market=SOL")).toEqual({
       roomId: "2XWXNU",
       marketId: "SOL",

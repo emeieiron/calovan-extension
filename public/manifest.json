@@ -30,10 +30,10 @@
   "host_permissions": [
     "https://www.phoenix.trade/*",
     "https://phoenix.trade/*",
-    "https://live.mcxross.xyz/*",
-    "https://markets.mcxross.xyz/*",
+    "https://live.calovan.xyz/*",
+    "https://markets.calovan.xyz/*",
     "https://flare.mcxross.xyz/*",
-    "https://jupiter.mcxross.xyz/*",
+    "https://jupiter.calovan.xyz/*",
     "https://perp-api.phoenix.trade/*",
     "https://solana-rpc.publicnode.com/*"
   ],
@@ -50,13 +50,13 @@
       "run_at": "document_idle"
     },
     {
-      "matches": ["https://live.mcxross.xyz/sign*"],
+      "matches": ["https://live.calovan.xyz/sign*"],
       "js": ["signer-bridge.js"],
       "world": "MAIN",
       "run_at": "document_idle"
     },
     {
-      "matches": ["https://live.mcxross.xyz/sign*"],
+      "matches": ["https://live.calovan.xyz/sign*"],
       "js": ["signer-content.js"],
       "run_at": "document_idle"
     }

@@ -158,7 +158,7 @@ describe("pipWalletVault (PBKDF2 + AES-GCM encryption & local Ed25519 Solana sig
 
     const encrypted = await encryptSeedWithPasskeyAssertion(seed, {
       credentialIdB64: credIdB64,
-      rpId: "live.mcxross.xyz",
+      rpId: "live.calovan.xyz",
       publicKeySpkiB64: bytesToBase64(spkiBytes),
       publicKeyAlg: -7,
     });
@@ -175,7 +175,7 @@ describe("pipWalletVault (PBKDF2 + AES-GCM encryption & local Ed25519 Solana sig
       }),
     );
     const rpIdHash = new Uint8Array(
-      await crypto.subtle.digest("SHA-256", new TextEncoder().encode("live.mcxross.xyz")),
+      await crypto.subtle.digest("SHA-256", new TextEncoder().encode("live.calovan.xyz")),
     );
     const authData = new Uint8Array(37);
     authData.set(rpIdHash, 0);

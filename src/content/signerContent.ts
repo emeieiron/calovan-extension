@@ -13,7 +13,7 @@ interface DiscoveredWalletInfo {
 }
 
 /**
- * Isolated-world content script injected on https://live.mcxross.xyz/sign*.
+ * Isolated-world content script injected on https://live.calovan.xyz/sign*.
  * Fetches the pending Option 1 signing request from the Calovan service worker
  * (keeping transaction payloads out of URLs/logs), drives the compact signer UI,
  * invokes Wallet Standard via signerBridge.ts, and sends the signed result back.

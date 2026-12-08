@@ -283,8 +283,8 @@ describe("jupiterPredictionApi (managed proxy, trading-status, profiles, claimab
     vi.restoreAllMocks();
   });
 
-  it("routes all Prediction API calls through Calovan's jupiter.mcxross.xyz managed proxy", () => {
-    expect(JUPITER_PREDICTION_API_BASE).toBe("https://jupiter.mcxross.xyz/prediction/v1");
+  it("routes all Prediction API calls through Calovan's jupiter.calovan.xyz managed proxy", () => {
+    expect(JUPITER_PREDICTION_API_BASE).toBe("https://jupiter.calovan.xyz/prediction/v1");
   });
 
   it("parses trading-status responses including active, paused, and geo-blocked (451)", async () => {
@@ -428,7 +428,7 @@ describe("jupiterPredictionApi (managed proxy, trading-status, profiles, claimab
       ownerPubkey: owner,
     });
     expect(fetchSpy).toHaveBeenLastCalledWith(
-      "https://jupiter.mcxross.xyz/prediction/v1/positions/POS_WIN/claim",
+      "https://jupiter.calovan.xyz/prediction/v1/positions/POS_WIN/claim",
       expect.objectContaining({ method: "POST" }),
     );
     expect(claim.transactionBase64).toBe("AQAAAA==");

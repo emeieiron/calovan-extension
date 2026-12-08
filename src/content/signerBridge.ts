@@ -13,7 +13,7 @@ interface WalletStandardWallet {
 }
 
 /**
- * MAIN-world bridge injected strictly on https://live.mcxross.xyz/sign*.
+ * MAIN-world bridge injected strictly on https://live.calovan.xyz/sign*.
  * Discovers Solana Wallet Standard providers (Phantom, Solflare, Backpack, etc.)
  * and prompts user-confirmed signing for Option 1 non-custodial PiP trades.
  */
