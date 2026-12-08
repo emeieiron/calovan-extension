@@ -1,5 +1,16 @@
 import RealtimeKitClient, { type RTKParticipant } from "@cloudflare/realtimekit";
 import type { VoiceStateSnapshot } from "../shared/roomTypes";
+import {
+  clearParticipantSpeaking,
+  formatVoiceErrorMessage,
+  isMicPermissionError,
+  isRealtimeLocalMediaError,
+  MIC_PERMISSION_ENDED_MESSAGE,
+  MIC_PERMISSION_REQUIRED_MESSAGE,
+  pruneMutedActiveSpeaker,
+  reduceVoiceOnError,
+  type VoiceErrorLike,
+} from "./voicePolicy";
 
 export interface VoiceClientCallbacks {
   onStateChange: (state: VoiceStateSnapshot) => void;
@@ -10,6 +21,10 @@ export class RealtimeVoiceClient {
   private meeting: RealtimeKitClient | null = null;
   private audioElements = new Map<string, HTMLAudioElement>();
   private generation = 0;
+  private selfAudioTrack: MediaStreamTrack | null = null;
+  private onSelfTrackEnded: (() => void) | null = null;
+  private isAttemptingUnmute = false;
+  private unmuteAttemptError: VoiceErrorLike | null = null;
   private state: VoiceStateSnapshot = {
     status: "IDLE",
     micMuted: true,
@@ -20,9 +35,16 @@ export class RealtimeVoiceClient {
 
   constructor(private readonly callbacks: VoiceClientCallbacks) {}
 
+  getState(): VoiceStateSnapshot {
+    return {
+      ...this.state,
+      unmutedParticipantIds: [...this.state.unmutedParticipantIds],
+    };
+  }
+
   private emit(patch: Partial<VoiceStateSnapshot>): void {
     this.state = { ...this.state, ...patch };
-    this.callbacks.onStateChange(this.state);
+    this.callbacks.onStateChange(this.getState());
   }
 
   private resolveExternalId(p: { customParticipantId?: string; id?: string }): string {
@@ -30,26 +52,89 @@ export class RealtimeVoiceClient {
     return custom || p.id || "";
   }
 
+  private getSelfId(): string | null {
+    return this.meeting ? this.resolveExternalId(this.meeting.self) || null : null;
+  }
+
+  private isSelfAudioLive(m: RealtimeKitClient): boolean {
+    if (!m.self.audioEnabled) return false;
+    const track = m.self.audioTrack;
+    return !track || track.readyState === "live";
+  }
+
+  private detachSelfTrackListener(): void {
+    if (this.selfAudioTrack && this.onSelfTrackEnded) {
+      this.selfAudioTrack.removeEventListener("ended", this.onSelfTrackEnded);
+    }
+    this.selfAudioTrack = null;
+    this.onSelfTrackEnded = null;
+  }
+
+  private syncSelfTrackListener(track: MediaStreamTrack | null | undefined, gen: number): void {
+    if (track && track === this.selfAudioTrack) return;
+    this.detachSelfTrackListener();
+    if (!track || track.readyState === "ended") return;
+
+    const handler = () => {
+      if (gen !== this.generation) return;
+      this.detachSelfTrackListener();
+      const m = this.meeting;
+      if (m && this.isSelfAudioLive(m)) {
+        this.syncSelfTrackListener(m.self.audioTrack, gen);
+        return;
+      }
+      const wasUnmuted = !this.state.micMuted;
+      const cleared = clearParticipantSpeaking(this.state, this.getSelfId());
+      this.emit({
+        ...cleared,
+        micMuted: true,
+        ...(wasUnmuted && !this.state.error ? { error: MIC_PERMISSION_ENDED_MESSAGE } : {}),
+      });
+    };
+
+    this.selfAudioTrack = track;
+    this.onSelfTrackEnded = handler;
+    track.addEventListener("ended", handler, { once: true });
+  }
+
   private refreshUnmuted(): void {
     const m = this.meeting;
     if (!m) {
-      this.emit({ unmutedParticipantIds: [] });
+      this.emit({
+        micMuted: true,
+        activeSpeakerId: null,
+        unmutedParticipantIds: [],
+      });
       return;
     }
-    const ids = new Set<string>();
-    if (m.self.audioEnabled) {
-      const selfId = this.resolveExternalId(m.self);
-      if (selfId) ids.add(selfId);
-    }
-    for (const remote of m.participants.joined.toArray()) {
-      if (remote.audioEnabled) {
-        const rid = this.resolveExternalId(remote);
-        if (rid) ids.add(rid);
+
+    const unmutedIds = new Set<string>();
+    const mutedIds = new Set<string>();
+    const selfId = this.resolveExternalId(m.self);
+    const selfLive = this.isSelfAudioLive(m);
+
+    if (selfId) {
+      if (selfLive) {
+        unmutedIds.add(selfId);
+      } else {
+        mutedIds.add(selfId);
       }
     }
+
+    for (const remote of m.participants.joined.toArray()) {
+      const rid = this.resolveExternalId(remote);
+      if (!rid) continue;
+      if (remote.audioEnabled) {
+        unmutedIds.add(rid);
+      } else {
+        mutedIds.add(rid);
+      }
+    }
+
     this.emit({
-      micMuted: !m.self.audioEnabled,
-      unmutedParticipantIds: Array.from(ids),
+      micMuted: !selfLive,
+      activeSpeakerId: pruneMutedActiveSpeaker(this.state.activeSpeakerId, mutedIds),
+      unmutedParticipantIds: Array.from(unmutedIds),
     });
   }
 
@@ -113,11 +198,19 @@ export class RealtimeVoiceClient {
         },
         onError: (err) => {
           if (gen !== this.generation) return;
-          this.emit({
-            status: "ERROR",
-            micMuted: true,
-            error: err?.message || "Room audio disconnected.",
+          if (this.isAttemptingUnmute && isRealtimeLocalMediaError(err)) {
+            this.unmuteAttemptError = err;
+            return;
+          }
+          const next = reduceVoiceOnError(this.state, {
+            err,
+            selfId: this.getSelfId(),
+            roomJoined: Boolean(this.meeting?.self.roomJoined),
           });
+          if (next.micMuted) {
+            this.detachSelfTrackListener();
+          }
+          this.emit(next);
         },
       });
 
@@ -128,14 +221,40 @@ export class RealtimeVoiceClient {
 
       this.meeting = meeting;
 
-      meeting.self.on("audioUpdate", ({ audioEnabled }) => {
+      meeting.self.on("audioUpdate", ({ audioEnabled, audioTrack }) => {
         if (gen !== this.generation) return;
-        this.emit({ micMuted: !audioEnabled });
+        if (audioEnabled) {
+          this.syncSelfTrackListener(audioTrack ?? meeting.self.audioTrack, gen);
+        } else {
+          this.detachSelfTrackListener();
+        }
         this.refreshUnmuted();
+      });
+
+      meeting.self.on("mediaPermissionError", ({ message, kind }) => {
+        if (gen !== this.generation || kind !== "audio") return;
+        const syntheticErr: VoiceErrorLike =
+          message === "NO_DEVICES_AVAILABLE"
+            ? { name: "NotFoundError", message }
+            : message === "COULD_NOT_START"
+              ? { name: "NotReadableError", message }
+              : { name: "NotAllowedError", message };
+        if (this.isAttemptingUnmute) {
+          this.unmuteAttemptError = syntheticErr;
+          return;
+        }
+        const next = reduceVoiceOnError(this.state, {
+          err: syntheticErr,
+          selfId: this.getSelfId(),
+          roomJoined: Boolean(meeting.self.roomJoined),
+        });
+        this.detachSelfTrackListener();
+        this.emit(next);
       });
 
       meeting.self.on("roomLeft", () => {
         if (gen !== this.generation) return;
+        this.detachSelfTrackListener();
         this.clearAllRemoteAudio();
         this.emit({
           status: "IDLE",
@@ -174,10 +293,12 @@ export class RealtimeVoiceClient {
           return;
         }
         if (peerId === meeting.self.id) {
+          if (!this.isSelfAudioLive(meeting)) return;
           this.emit({ activeSpeakerId: this.resolveExternalId(meeting.self) || null });
           return;
         }
         const remote = meeting.participants.joined.get(peerId);
+        if (remote && !remote.audioEnabled) return;
         this.emit({
           activeSpeakerId: remote ? this.resolveExternalId(remote) : peerId,
         });
@@ -202,14 +323,22 @@ export class RealtimeVoiceClient {
       }
     } catch (err) {
       if (gen !== this.generation) return;
-      const msg = err instanceof Error ? err.message : "Room audio could not connect.";
-      this.emit({ status: "ERROR", micMuted: true, error: msg });
+      this.detachSelfTrackListener();
+      this.emit({
+        status: "ERROR",
+        micMuted: true,
+        activeSpeakerId: null,
+        unmutedParticipantIds: [],
+        error: formatVoiceErrorMessage(err as VoiceErrorLike, { isLocalMedia: false }),
+      });
     }
   }
 
   async setMuted(muted: boolean): Promise<void> {
     const m = this.meeting;
     if (muted) {
+      // Detach ended listener BEFORE stopping track so intentional mute never reports revocation
+      this.detachSelfTrackListener();
       if (m) {
         try {
           await m.self.disableAudio();
@@ -219,8 +348,11 @@ export class RealtimeVoiceClient {
           });
         }
       }
-      this.emit({ micMuted: true });
-      this.refreshUnmuted();
+      const cleared = clearParticipantSpeaking(this.state, this.getSelfId());
+      this.emit({ ...cleared, micMuted: true });
+      if (m) {
+        this.refreshUnmuted();
+      }
       return;
     }
 
@@ -231,33 +363,101 @@ export class RealtimeVoiceClient {
           name: "microphone" as PermissionName,
         });
         if (perm.state !== "granted") {
+          const cleared = clearParticipantSpeaking(this.state, this.getSelfId());
+          this.emit({
+            ...cleared,
+            micMuted: true,
+            error: MIC_PERMISSION_REQUIRED_MESSAGE,
+          });
           this.callbacks.onNeedsMicPermission();
           return;
         }
       }
     } catch {
-      // Fallback: attempt enableAudio directly and trigger helper if NotAllowedError
+      // Fallback: attempt enableAudio directly and probe getUserMedia if audio stays disabled
     }
 
     if (!m || this.state.status !== "CONNECTED") {
-      this.emit({ error: "Voice is still connecting…" });
+      this.emit({ micMuted: true, error: "Voice is still connecting…" });
       return;
     }
 
+    const gen = this.generation;
+    this.isAttemptingUnmute = true;
+    this.unmuteAttemptError = null;
     try {
-      await m.self.enableAudio();
-      this.emit({ micMuted: false, error: null });
-      this.refreshUnmuted();
-    } catch (err) {
-      const name = err instanceof DOMException ? err.name : "";
-      if (name === "NotAllowedError" || name === "PermissionDeniedError") {
-        this.callbacks.onNeedsMicPermission();
-        return;
+      try {
+        await m.self.enableAudio();
+      } catch (err) {
+        this.unmuteAttemptError = err as VoiceErrorLike;
       }
-      this.emit({
-        micMuted: true,
-        error: err instanceof Error ? err.message : "Could not enable microphone.",
-      });
+
+      if (gen !== this.generation) return;
+
+      // RealtimeKit's LocalMediaHandler.enableAudio() swallows getUserMedia failures internally
+      // and can also stall on a dead _mediaTrack after Chrome revokes a one-time grant.
+      // Verify actual track state instead of blindly assuming enableAudio() succeeded.
+      if (!this.isSelfAudioLive(m)) {
+        try {
+          const probe = await navigator.mediaDevices.getUserMedia({ audio: true });
+          for (const track of probe.getTracks()) track.stop();
+        } catch (probeErr) {
+          if (gen !== this.generation) return;
+          const cleared = clearParticipantSpeaking(this.state, this.getSelfId());
+          if (isMicPermissionError(probeErr as VoiceErrorLike)) {
+            this.emit({
+              ...cleared,
+              micMuted: true,
+              error: MIC_PERMISSION_REQUIRED_MESSAGE,
+            });
+            this.callbacks.onNeedsMicPermission();
+            return;
+          }
+          this.emit({
+            ...cleared,
+            micMuted: true,
+            error: formatVoiceErrorMessage(probeErr as VoiceErrorLike, { isLocalMedia: true }),
+          });
+          return;
+        }
+
+        if (gen !== this.generation) return;
+
+        // Permission is granted and a mic exists: clear any stale/ended track and re-acquire
+        // a clean RealtimeKit-owned non-custom track via setupTracks({ audio: true }).
+        try {
+          await m.self.setupTracks({ audio: true });
+        } catch (setupErr) {
+          this.unmuteAttemptError = setupErr as VoiceErrorLike;
+        }
+      }
+
+      if (gen !== this.generation) return;
+
+      if (this.isSelfAudioLive(m)) {
+        this.syncSelfTrackListener(m.self.audioTrack, gen);
+        this.emit({ micMuted: false, error: null });
+        this.refreshUnmuted();
+      } else {
+        const cleared = clearParticipantSpeaking(this.state, this.getSelfId());
+        if (isMicPermissionError(this.unmuteAttemptError)) {
+          this.emit({
+            ...cleared,
+            micMuted: true,
+            error: MIC_PERMISSION_REQUIRED_MESSAGE,
+          });
+          this.callbacks.onNeedsMicPermission();
+          return;
+        }
+        this.emit({
+          ...cleared,
+          micMuted: true,
+          error: formatVoiceErrorMessage(this.unmuteAttemptError, { isLocalMedia: true }),
+        });
+      }
+    } finally {
+      this.isAttemptingUnmute = false;
+      this.unmuteAttemptError = null;
     }
   }
 
@@ -276,6 +476,9 @@ export class RealtimeVoiceClient {
   private async cleanupMeeting(): Promise<void> {
     const active = this.meeting;
     this.meeting = null;
+    this.isAttemptingUnmute = false;
+    this.unmuteAttemptError = null;
+    this.detachSelfTrackListener();
     this.clearAllRemoteAudio();
     if (!active) return;
     try {

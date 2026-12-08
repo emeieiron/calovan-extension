@@ -1,27 +1,68 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Mic, CheckCircle2, AlertCircle } from "lucide-react";
+import type { BackgroundResponse } from "../shared/extensionMessages";
 import "../styles/calovan.css";
 
 function MicPermissionApp() {
-  const [status, setStatus] = useState<"idle" | "granted" | "denied">("idle");
+  const [status, setStatus] = useState<"idle" | "enabling" | "granted" | "denied">("idle");
   const [error, setError] = useState<string | null>(null);
+  const [permState, setPermState] = useState<PermissionState | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    if (!navigator.permissions?.query) return;
+    void navigator.permissions
+      .query({ name: "microphone" as PermissionName })
+      .then((perm) => {
+        if (!active) return;
+        setPermState(perm.state);
+        if (perm.state === "denied") {
+          setStatus("denied");
+          setError(
+            "Chrome has blocked microphone access for Calovan. Click the site settings icon in Chrome's address bar and change Microphone to Allow, then try again.",
+          );
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const requestMic = async () => {
+    if (status === "enabling" || status === "granted") return;
     setError(null);
+    setStatus("enabling");
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       for (const track of stream.getTracks()) track.stop();
+      const res = (await chrome.runtime.sendMessage({
+        type: "MIC_PERMISSION_GRANTED",
+      })) as BackgroundResponse | undefined;
+      if (res && res.ok && res.state?.room && res.state.voice.micMuted && res.state.voice.error) {
+        setStatus("denied");
+        setError(res.state.voice.error);
+        return;
+      }
       setStatus("granted");
-      await chrome.runtime.sendMessage({ type: "MIC_PERMISSION_GRANTED" });
       setTimeout(() => window.close(), 900);
     } catch (err) {
       setStatus("denied");
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Microphone access was blocked. Allow microphone permission in Chrome site settings.",
-      );
+      const domName = err instanceof DOMException ? err.name : "";
+      if (domName === "NotFoundError" || domName === "DevicesNotFoundError") {
+        setError("No microphone was detected. Connect a microphone and try again.");
+      } else if (domName === "NotAllowedError" || domName === "PermissionDeniedError") {
+        setError(
+          'Microphone permission was not granted. Click "Allow microphone" and choose "Allow while visiting" in Chrome\'s prompt.',
+        );
+      } else {
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Microphone access was blocked. Allow microphone permission in Chrome site settings.",
+        );
+      }
     }
   };
 
@@ -78,8 +119,26 @@ function MicPermissionApp() {
         <p style={{ margin: 0, fontSize: 13, color: "#A3A3A3", lineHeight: 1.5 }}>
           {status === "granted"
             ? "Voice is active in your Calovan room. Returning you to Phoenix…"
-            : "Chrome requires a one-time microphone grant so Calovan voice stays live while you switch markets on phoenix.trade."}
+            : 'Choose "Allow while visiting" in Chrome\'s prompt so Calovan voice stays live after this tab closes.'}
         </p>
+
+        {status !== "granted" && permState !== "denied" && (
+          <div
+            style={{
+              padding: "9px 12px",
+              borderRadius: 12,
+              border: "1px solid rgba(245, 185, 66, 0.34)",
+              background: "rgba(245, 185, 66, 0.08)",
+              color: "#F5D27A",
+              fontSize: 12,
+              lineHeight: 1.45,
+              textAlign: "left",
+            }}
+          >
+            Avoid <strong>&ldquo;Allow this time&rdquo;</strong> — Chrome turns off temporary
+            microphone access as soon as this setup tab closes.
+          </div>
+        )}
 
         {error && (
           <div
@@ -89,6 +148,7 @@ function MicPermissionApp() {
               border: "1px solid #FF766B",
               color: "#FF766B",
               fontSize: 12,
+              lineHeight: 1.45,
               textAlign: "left",
             }}
           >
@@ -100,11 +160,12 @@ function MicPermissionApp() {
           <button
             type="button"
             className="cal-pill-btn cal-btn-primary"
-            style={{ width: "100%", height: 44 }}
-            onClick={requestMic}
+            disabled={status === "enabling"}
+            style={{ width: "100%", height: 44, opacity: status === "enabling" ? 0.7 : 1 }}
+            onClick={() => void requestMic()}
           >
             <Mic size={16} />
-            Allow microphone
+            {status === "enabling" ? "Enabling microphone…" : "Allow microphone"}
           </button>
         )}
       </div>

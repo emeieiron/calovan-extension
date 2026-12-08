@@ -25,6 +25,7 @@ function notifyBackground(msg: OffscreenToBackgroundMessage): void {
 
 // --- Room WebSocket state ---
 let activeGeneration = 0;
+let voiceSeq = 0;
 let roomSocket: WebSocket | null = null;
 let roomPingTimer: number | null = null;
 let roomReconnectTimer: number | null = null;
@@ -60,6 +61,7 @@ const voiceClient = new RealtimeVoiceClient({
       type: "OFFSCREEN_VOICE_STATE",
       sessionGeneration: sess.sessionGeneration,
       voice,
+      voiceSeq: ++voiceSeq,
     });
   },
   onNeedsMicPermission: () => {
@@ -234,7 +236,10 @@ function connectRoomSocket(): void {
   };
 }
 
-function sendPhoenixSub(type: "subscribe" | "unsubscribe", subscription: Record<string, unknown>): void {
+function sendPhoenixSub(
+  type: "subscribe" | "unsubscribe",
+  subscription: Record<string, unknown>,
+): void {
   if (!phoenixSocket || phoenixSocket.readyState !== WebSocket.OPEN) return;
   try {
     phoenixSocket.send(JSON.stringify({ type, subscription }));
@@ -281,7 +286,10 @@ async function refreshTraderPositionsSnapshot(authority: string, gen: number): P
   }
 }
 
-function syncCurrentSelfPosition(emitCalloutOnDelta: boolean, previous?: PhoenixPositionInfo): void {
+function syncCurrentSelfPosition(
+  emitCalloutOnDelta: boolean,
+  previous?: PhoenixPositionInfo,
+): void {
   const sess = roomSession;
   if (!sess) return;
 
@@ -402,7 +410,8 @@ function connectPhoenixSocket(): void {
             const mark = latestMids[sym];
             if (pos && mark) {
               const dir = pos.isLong ? 1 : -1;
-              pos.roePercent = ((mark - pos.entryPrice) / pos.entryPrice) * dir * pos.leverage * 100;
+              pos.roePercent =
+                ((mark - pos.entryPrice) / pos.entryPrice) * dir * pos.leverage * 100;
             }
           }
         }, 1_500);
@@ -530,13 +539,13 @@ chrome.runtime.onMessage.addListener(
             return;
           }
           await voiceClient.connect(rawMsg.authToken, rawMsg.startMuted);
-          sendResponse({ ok: true });
+          sendResponse({ ok: true, voice: voiceClient.getState(), voiceSeq: ++voiceSeq });
           return;
         }
 
         case "OFFSCREEN_VOICE_SET_MUTED": {
           await voiceClient.setMuted(rawMsg.muted);
-          sendResponse({ ok: true });
+          sendResponse({ ok: true, voice: voiceClient.getState(), voiceSeq: ++voiceSeq });
           return;
         }
       }

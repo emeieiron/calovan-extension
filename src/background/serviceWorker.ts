@@ -1,4 +1,8 @@
 import {
+  clearParticipantSpeaking,
+  MIC_PERMISSION_REQUIRED_MESSAGE,
+} from "../offscreen/voicePolicy";
+import {
   ASSET_CATALOG_STORAGE_KEY,
   ASSET_CATALOG_TTL_MS,
   ASSET_MANIFEST_PATH,
@@ -14,6 +18,7 @@ import type {
   BackgroundResponse,
   BackgroundToOffscreenMessage,
   BackgroundToUiMessage,
+  OffscreenCommandResponse,
   OffscreenToBackgroundMessage,
   OrderPrefillRequest,
   OrderPrefillResult,
@@ -129,6 +134,7 @@ import {
 const VOICE_REFRESH_ALARM = "calovan_voice_refresh";
 const OFFSCREEN_URL = "offscreen.html";
 const PIP_PAGE_PATH = "pip.html";
+const MIC_PERMISSION_PAGE_PATH = "mic-permission.html";
 const PASSKEY_AUTH_PAGE_PATH = "passkey-auth.html";
 const PASSKEY_CHALLENGE_TTL_MS = 2 * 60_000;
 const PASSKEY_AUTH_REQ_TTL_MS = 5 * 60_000;
@@ -152,6 +158,8 @@ const DEFAULT_VOICE_STATE: VoiceStateSnapshot = {
 const uiPorts = new Set<chrome.runtime.Port>();
 let offscreenCreatePromise: Promise<void> | null = null;
 let pipOpenPromise: Promise<void> | null = null;
+let voiceConnectSeq = 0;
+let lastVoiceSync = { generation: -1, seq: -1 };
 const reactionTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 interface CompanionSignOutcome {
@@ -351,13 +359,20 @@ function toSnapshot(
 
 async function updateSessionState(
   updater: (prev: PersistedSessionState) => PersistedSessionState | null,
-  options: { pushToTabs?: boolean } = {},
+  options: {
+    pushToTabs?: boolean | ((prev: PersistedSessionState, next: PersistedSessionState) => boolean);
+  } = {},
 ): Promise<ExtensionStateSnapshot> {
   let changed = false;
+  let shouldPushToTabs = false;
   const next = await sessionStore.update((prev) => {
     const candidate = updater(prev);
     if (!candidate || candidate === prev) return prev;
     changed = true;
+    shouldPushToTabs =
+      typeof options.pushToTabs === "function"
+        ? options.pushToTabs(prev, candidate)
+        : Boolean(options.pushToTabs);
     return {
       ...candidate,
       stateVersion: prev.stateVersion + 1,
@@ -368,7 +383,7 @@ async function updateSessionState(
   const snapshot = toSnapshot(next, prefs);
   if (changed) {
     await updateActionBadge(next.room);
-    broadcastToUis({ type: "STATE_SNAPSHOT", state: snapshot }, options.pushToTabs ?? false);
+    broadcastToUis({ type: "STATE_SNAPSHOT", state: snapshot }, shouldPushToTabs);
   }
   return snapshot;
 }
@@ -442,9 +457,59 @@ async function ensureOffscreenDocument(): Promise<void> {
   await offscreenCreatePromise;
 }
 
-async function sendToOffscreen(msg: BackgroundToOffscreenMessage): Promise<void> {
+async function sendToOffscreen(
+  msg: BackgroundToOffscreenMessage,
+): Promise<OffscreenCommandResponse | undefined> {
   await ensureOffscreenDocument();
-  await chrome.runtime.sendMessage(msg).catch(() => {});
+  return (await chrome.runtime.sendMessage(msg).catch(() => undefined)) as
+    OffscreenCommandResponse | undefined;
+}
+
+async function applyOffscreenVoiceState(
+  sessionGeneration: number,
+  voice: VoiceStateSnapshot,
+  voiceSeq?: number,
+  forcePushToTabs = false,
+): Promise<ExtensionStateSnapshot | null> {
+  if (voiceSeq !== undefined) {
+    if (sessionGeneration === lastVoiceSync.generation && voiceSeq < lastVoiceSync.seq) {
+      return null;
+    }
+    lastVoiceSync = { generation: sessionGeneration, seq: voiceSeq };
+  }
+  return updateSessionState(
+    (prev) => {
+      if (!prev.room || !isMatchingGeneration(sessionGeneration, prev.sessionGeneration)) {
+        return null;
+      }
+      return { ...prev, voice };
+    },
+    {
+      pushToTabs: (prev, next) =>
+        forcePushToTabs ||
+        prev.voice.status !== next.voice.status ||
+        prev.voice.micMuted !== next.voice.micMuted ||
+        prev.voice.error !== next.voice.error,
+    },
+  );
+}
+
+async function openOrFocusMicPermissionTab(): Promise<void> {
+  const url = chrome.runtime.getURL(MIC_PERMISSION_PAGE_PATH);
+  try {
+    const existing = await chrome.tabs.query({ url });
+    const tab = existing[0];
+    if (tab?.id !== undefined) {
+      await chrome.tabs.update(tab.id, { active: true });
+      if (tab.windowId !== undefined) {
+        await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+      }
+      return;
+    }
+  } catch {
+    // Fall through to creating a new tab
+  }
+  await chrome.tabs.create({ url });
 }
 
 async function resolveParticipantId(prefs: UserPreferences): Promise<string> {
@@ -460,36 +525,52 @@ async function connectRoomVoice(
   sessionGeneration: number,
   startMuted: boolean,
 ): Promise<void> {
+  const reqSeq = ++voiceConnectSeq;
   try {
     const issued = await requestVoiceTokenApi(CALOVAN_ROOM_BASE_URL, roomId, participantToken);
+    if (reqSeq !== voiceConnectSeq) return;
     // Abort if the user already left/ended or switched rooms while the token request was in flight
     const latest = await getSessionState();
     if (!latest.room || !isMatchingGeneration(sessionGeneration, latest.sessionGeneration)) {
       return;
     }
 
-    await sendToOffscreen({
+    const res = await sendToOffscreen({
       type: "OFFSCREEN_VOICE_CONNECT",
       sessionGeneration,
       authToken: issued.token,
       startMuted,
     });
+    if (res?.voice) {
+      await applyOffscreenVoiceState(sessionGeneration, res.voice, res.voiceSeq, true);
+    }
     const expiresAtMs = Date.parse(issued.expiresOn);
     const delayMinutes = Number.isFinite(expiresAtMs)
       ? Math.max(1, Math.min(12, (expiresAtMs - Date.now() - 120_000) / 60_000))
       : 12;
     await chrome.alarms.create(VOICE_REFRESH_ALARM, { delayInMinutes: delayMinutes });
   } catch (err) {
+    if (reqSeq !== voiceConnectSeq) return;
     const message = err instanceof Error ? err.message : "Room audio unavailable.";
-    await updateSessionState((prev) => {
-      if (!prev.room || !isMatchingGeneration(sessionGeneration, prev.sessionGeneration)) {
-        return null;
-      }
-      return {
-        ...prev,
-        voice: { ...prev.voice, status: "ERROR", micMuted: true, error: message },
-      };
-    });
+    await updateSessionState(
+      (prev) => {
+        if (!prev.room || !isMatchingGeneration(sessionGeneration, prev.sessionGeneration)) {
+          return null;
+        }
+        return {
+          ...prev,
+          voice: {
+            ...prev.voice,
+            status: "ERROR",
+            micMuted: true,
+            activeSpeakerId: null,
+            unmutedParticipantIds: [],
+            error: message,
+          },
+        };
+      },
+      { pushToTabs: true },
+    );
   }
 }
 
@@ -633,6 +714,14 @@ async function handleOffscreenEvent(msg: OffscreenToBackgroundMessage): Promise<
           sharePosition: prefs.sharePosition,
           hidePositionSize: prefs.hidePositionSize,
         });
+        if (session.voice.status !== "IDLE") {
+          void connectRoomVoice(
+            session.room.roomId,
+            session.room.participantToken,
+            session.sessionGeneration,
+            true,
+          );
+        }
       }
       return;
     }
@@ -727,30 +816,29 @@ async function handleOffscreenEvent(msg: OffscreenToBackgroundMessage): Promise<
     }
 
     case "OFFSCREEN_VOICE_STATE":
-      await updateSessionState((prev) => {
-        if (!prev.room || !isMatchingGeneration(msg.sessionGeneration, prev.sessionGeneration)) {
-          return null;
-        }
-        return { ...prev, voice: msg.voice };
-      });
+      await applyOffscreenVoiceState(msg.sessionGeneration, msg.voice, msg.voiceSeq);
       return;
 
     case "OFFSCREEN_VOICE_NEEDS_MIC_PERMISSION": {
-      const snap = await updateSessionState((prev) => {
-        if (!prev.room || !isMatchingGeneration(msg.sessionGeneration, prev.sessionGeneration)) {
-          return null;
-        }
-        return {
-          ...prev,
-          voice: {
-            ...prev.voice,
-            micMuted: true,
-            error: "Allow microphone access in the opened tab to speak.",
-          },
-        };
-      });
+      const snap = await updateSessionState(
+        (prev) => {
+          if (!prev.room || !isMatchingGeneration(msg.sessionGeneration, prev.sessionGeneration)) {
+            return null;
+          }
+          const cleared = clearParticipantSpeaking(prev.voice, prev.room.participantId);
+          return {
+            ...prev,
+            voice: {
+              ...cleared,
+              micMuted: true,
+              error: MIC_PERMISSION_REQUIRED_MESSAGE,
+            },
+          };
+        },
+        { pushToTabs: true },
+      );
       if (snap.room && isMatchingGeneration(msg.sessionGeneration, snap.sessionGeneration)) {
-        await chrome.tabs.create({ url: chrome.runtime.getURL("mic-permission.html") });
+        await openOrFocusMicPermissionTab();
       }
       return;
     }
@@ -2330,10 +2418,18 @@ chrome.runtime.onMessage.addListener(
               return;
             }
             if (session.voice.status === "CONNECTED") {
-              await sendToOffscreen({
+              const res = await sendToOffscreen({
                 type: "OFFSCREEN_VOICE_SET_MUTED",
                 muted: !session.voice.micMuted,
               });
+              if (res?.voice) {
+                await applyOffscreenVoiceState(
+                  session.sessionGeneration,
+                  res.voice,
+                  res.voiceSeq,
+                  true,
+                );
+              }
             } else if (session.voice.status !== "CONNECTING") {
               await connectRoomVoice(
                 session.room.roomId,
@@ -2342,7 +2438,7 @@ chrome.runtime.onMessage.addListener(
                 false,
               );
             }
-            sendResponse({ ok: true });
+            sendResponse({ ok: true, state: await getFullSnapshot() });
             return;
           }
 
@@ -2350,7 +2446,18 @@ chrome.runtime.onMessage.addListener(
             const session = await getSessionState();
             if (session.room) {
               if (session.voice.status === "CONNECTED") {
-                await sendToOffscreen({ type: "OFFSCREEN_VOICE_SET_MUTED", muted: false });
+                const res = await sendToOffscreen({
+                  type: "OFFSCREEN_VOICE_SET_MUTED",
+                  muted: false,
+                });
+                if (res?.voice) {
+                  await applyOffscreenVoiceState(
+                    session.sessionGeneration,
+                    res.voice,
+                    res.voiceSeq,
+                    true,
+                  );
+                }
               } else {
                 await connectRoomVoice(
                   session.room.roomId,
@@ -2361,10 +2468,16 @@ chrome.runtime.onMessage.addListener(
               }
             }
             const state = await updateSessionState(
-              (prev) => ({
-                ...prev,
-                voice: { ...prev.voice, error: null },
-              }),
+              (prev) => {
+                if (prev.room && prev.voice.micMuted && prev.voice.error) {
+                  return null;
+                }
+                if (!prev.voice.error) return null;
+                return {
+                  ...prev,
+                  voice: { ...prev.voice, error: null },
+                };
+              },
               { pushToTabs: true },
             );
             sendResponse({ ok: true, state });
@@ -3610,6 +3723,16 @@ chrome.runtime.onMessage.addListener(
             const state = await updateSessionState((prev) => ({ ...prev, error: null }), {
               pushToTabs: true,
             });
+            sendResponse({ ok: true, state });
+            return;
+          }
+
+          case "CLEAR_VOICE_ERROR": {
+            const state = await updateSessionState(
+              (prev) =>
+                prev.voice.error ? { ...prev, voice: { ...prev.voice, error: null } } : null,
+              { pushToTabs: true },
+            );
             sendResponse({ ok: true, state });
             return;
           }

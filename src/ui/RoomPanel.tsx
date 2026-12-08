@@ -435,9 +435,23 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
             background: "rgba(245,185,66,0.08)",
             color: "#F5B942",
             fontSize: 11,
+            display: "flex",
+            alignItems: "flex-start",
+            justifyContent: "space-between",
+            gap: 8,
+            lineHeight: 1.4,
           }}
         >
-          {voice.error}
+          <span>{voice.error}</span>
+          <button
+            type="button"
+            aria-label="Dismiss voice notice"
+            className="cal-btn-ghost"
+            style={{ padding: "0 4px", color: "#F5B942", flexShrink: 0 }}
+            onClick={() => void onSendMessage({ type: "CLEAR_VOICE_ERROR" })}
+          >
+            ×
+          </button>
         </div>
       )}
     </SpringCollapse>
@@ -509,12 +523,21 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
         <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
           <button
             type="button"
-            title={voice.micMuted ? "Unmute room voice" : "Mute room voice"}
+            title={
+              voice.error ? voice.error : voice.micMuted ? "Unmute room voice" : "Mute room voice"
+            }
             onClick={() => void onSendMessage({ type: "TOGGLE_MIC" })}
             className={
               voice.micMuted ? "cal-pill-btn cal-btn-outline" : "cal-pill-btn cal-btn-primary"
             }
-            style={{ height: 30, padding: "0 11px", fontSize: 12 }}
+            style={{
+              height: 30,
+              padding: "0 11px",
+              fontSize: 12,
+              ...(voice.micMuted && voice.error
+                ? { borderColor: "rgba(245, 185, 66, 0.72)", color: "#F5B942" }
+                : {}),
+            }}
           >
             {voice.micMuted ? <MicOff size={13} /> : <Mic size={13} />}
             <span>{voice.micMuted ? "Muted" : "Live"}</span>

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  AlertCircle,
   Check,
   ChevronDown,
   Copy,
@@ -670,6 +671,16 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
     config: SPRING_SNAPPY,
   });
 
+  const voiceErrorTransition = useTransition(
+    room && voice.error && !drawerOpen ? voice.error : null,
+    {
+      from: { opacity: 0, y: -6, scale: 0.96 },
+      enter: { opacity: 1, y: 0, scale: 1 },
+      leave: { opacity: 0, y: -5, scale: 0.96 },
+      config: SPRING_SNAPPY,
+    },
+  );
+
   const reactionTrayTransition = useTransition(Boolean(room && reactionsOpen), {
     from: { opacity: 0, y: -6, scale: 0.92 },
     enter: { opacity: 1, y: 0, scale: 1 },
@@ -898,24 +909,37 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
                 />
 
                 {/* Mic Toggle */}
-                <button
-                  type="button"
-                  title={voice.micMuted ? "Unmute voice" : "Mute voice"}
-                  onClick={() => void sendMessage({ type: "TOGGLE_MIC" })}
-                  style={{
-                    width: 30,
-                    height: 30,
-                    borderRadius: 999,
-                    border: `1px solid ${voice.micMuted ? "#2A2A2A" : "#C4F564"}`,
-                    background: voice.micMuted ? "#232323" : "#C4F564",
-                    color: voice.micMuted ? "#F5F5F5" : "#0A0A0A",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  {voice.micMuted ? <MicOff size={14} /> : <Mic size={14} />}
-                </button>
+                {(() => {
+                  const micHasNotice = voice.micMuted && Boolean(voice.error);
+                  return (
+                    <button
+                      type="button"
+                      title={
+                        voice.error ? voice.error : voice.micMuted ? "Unmute voice" : "Mute voice"
+                      }
+                      onClick={() => void sendMessage({ type: "TOGGLE_MIC" })}
+                      style={{
+                        width: 30,
+                        height: 30,
+                        borderRadius: 999,
+                        border: `1px solid ${
+                          !voice.micMuted
+                            ? "#C4F564"
+                            : micHasNotice
+                              ? "rgba(245, 185, 66, 0.72)"
+                              : "#2A2A2A"
+                        }`,
+                        background: voice.micMuted ? "#232323" : "#C4F564",
+                        color: !voice.micMuted ? "#0A0A0A" : micHasNotice ? "#F5B942" : "#F5F5F5",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                      }}
+                    >
+                      {voice.micMuted ? <MicOff size={14} /> : <Mic size={14} />}
+                    </button>
+                  );
+                })()}
 
                 {/* Reactions Tray Button */}
                 <button
@@ -1107,6 +1131,63 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
                       onClick={() => setUrlInviteCode(null)}
                     >
                       <X size={14} />
+                    </button>
+                  </div>
+                </GlassSurface>
+              </animated.div>
+            ) : null,
+          )}
+
+          {/* Compact Dismissible Voice Notice (e.g. one-time mic permission revoked) */}
+          {voiceErrorTransition((anim, voiceErr) =>
+            voiceErr ? (
+              <animated.div
+                style={{
+                  marginTop: 8,
+                  pointerEvents: "auto",
+                  transformOrigin: anchorOrigin,
+                  opacity: anim.opacity,
+                  transform: anim.y.to(
+                    (y) => `translate3d(0, ${y}px, 0) scale(${anim.scale.get()})`,
+                  ),
+                }}
+              >
+                <GlassSurface
+                  radius={14}
+                  refraction={12}
+                  bezel={0.35}
+                  blur={8}
+                  tone="obsidian"
+                  style={{
+                    padding: "7px 10px",
+                    border: "1px solid rgba(245, 185, 66, 0.42)",
+                    width: Math.min(340, responsivePanelWidth),
+                  }}
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "flex-start",
+                      gap: 8,
+                      fontSize: 11.5,
+                      lineHeight: 1.4,
+                      color: "#F5D27A",
+                    }}
+                  >
+                    <AlertCircle
+                      size={13}
+                      color="#F5B942"
+                      style={{ flexShrink: 0, marginTop: 2 }}
+                    />
+                    <span style={{ flex: 1 }}>{voiceErr}</span>
+                    <button
+                      type="button"
+                      aria-label="Dismiss voice notice"
+                      className="cal-btn-ghost"
+                      style={{ padding: 2, color: "#F5B942", flexShrink: 0 }}
+                      onClick={() => void sendMessage({ type: "CLEAR_VOICE_ERROR" })}
+                    >
+                      <X size={13} />
                     </button>
                   </div>
                 </GlassSurface>

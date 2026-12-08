@@ -210,7 +210,8 @@ export type UiToBackgroundMessage =
     }
   | { type: "FETCH_ASSET_CATALOG"; force?: boolean }
   | { type: "FETCH_ASSET_ICON_DATA_URL"; url: string }
-  | { type: "CLEAR_ERROR" };
+  | { type: "CLEAR_ERROR" }
+  | { type: "CLEAR_VOICE_ERROR" };
 
 /** Messages sent from Background SW to Offscreen Document. */
 export type BackgroundToOffscreenMessage =
@@ -254,9 +255,20 @@ export type OffscreenToBackgroundMessage =
       reason: "room_ended" | "kicked" | "unauthorized" | "transient";
     }
   | { type: "OFFSCREEN_ROOM_EVENT"; sessionGeneration: number; event: unknown }
-  | { type: "OFFSCREEN_VOICE_STATE"; sessionGeneration: number; voice: VoiceStateSnapshot }
+  | {
+      type: "OFFSCREEN_VOICE_STATE";
+      sessionGeneration: number;
+      voice: VoiceStateSnapshot;
+      voiceSeq?: number;
+    }
   | { type: "OFFSCREEN_VOICE_NEEDS_MIC_PERMISSION"; sessionGeneration: number }
   | { type: "OFFSCREEN_MARK_PRICES"; sessionGeneration: number; mids: Record<string, number> };
+
+export interface OffscreenCommandResponse {
+  ok: boolean;
+  voice?: VoiceStateSnapshot;
+  voiceSeq?: number;
+}
 
 /** Messages broadcast from Background SW to all UI surfaces & content scripts. */
 export type BackgroundToUiMessage =
