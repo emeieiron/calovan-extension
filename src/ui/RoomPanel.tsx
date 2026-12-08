@@ -65,6 +65,8 @@ interface RoomPanelProps {
   onMirrorIntent?: (req: RoomMirrorRequest) => void;
   onPinRoomFollow?: () => void;
   pipOpen?: boolean;
+  /** Compact room management view used inside the phoenix.trade overlay drawer (omits chart & top-pill duplicates). */
+  managementOnly?: boolean;
 }
 
 /**
@@ -89,6 +91,7 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
   onMirrorIntent,
   onPinRoomFollow,
   pipOpen = false,
+  managementOnly = false,
 }) => {
   const { room, busy, error, voice, markPrices } = snapshot;
   const [inviteInput, setInviteInput] = useState("");
@@ -891,6 +894,149 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
     </div>
   );
 
+  const participantsListNode = room.participants.map((p) => {
+    const isSelf = p.id === room.participantId;
+    const isMemberHost = p.id === room.ownerId || p.role === "owner";
+    const speaking = voice.activeSpeakerId === p.id;
+    const unmuted = voice.unmutedParticipantIds.includes(p.id);
+    const tags = [
+      isSelf ? "You" : null,
+      isMemberHost ? "Host" : null,
+      p.venue ? formatVenueLabel(p.venue) : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+
+    return (
+      <div
+        key={p.id}
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 8,
+          fontSize: 12,
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+          <RoomAvatar seed={p.avatarSeed} size={22} speaking={speaking} />
+          <div style={{ minWidth: 0 }}>
+            <div
+              style={{
+                fontWeight: 600,
+                whiteSpace: "nowrap",
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+              }}
+            >
+              {roomParticipantDisplayLabel(p, p.id)}
+            </div>
+            {tags && <div style={{ fontSize: 10, color: "#7C8594" }}>{tags}</div>}
+          </div>
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
+          <span style={{ color: unmuted ? "#C4F564" : "#7C8594", display: "inline-flex" }}>
+            {unmuted ? <Mic size={13} /> : <MicOff size={13} />}
+          </span>
+          {room.isHost && !isSelf && (
+            <>
+              <button
+                type="button"
+                className="cal-btn-ghost"
+                title="Mute participant"
+                onClick={() =>
+                  void onSendMessage({
+                    type: "SEND_ROOM_COMMAND",
+                    command: { type: "mute_participant", participantId: p.id },
+                  })
+                }
+              >
+                <VolumeX size={13} />
+              </button>
+              <button
+                type="button"
+                className="cal-btn-ghost"
+                title="Remove from room"
+                style={{ color: "#FF766B" }}
+                onClick={() =>
+                  void onSendMessage({
+                    type: "SEND_ROOM_COMMAND",
+                    command: { type: "kick_participant", participantId: p.id },
+                  })
+                }
+              >
+                <UserMinus size={13} />
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  });
+
+  const hostControlsContentNode = room.isHost ? (
+    <>
+      <GlassSwitch
+        label="Host-only drawing"
+        checked={room.hostOnlyDraw}
+        onChange={(v) =>
+          void onSendMessage({
+            type: "SEND_ROOM_COMMAND",
+            command: { type: "set_settings", hostOnlyDraw: v },
+          })
+        }
+      />
+      <GlassSwitch
+        label="Lock room"
+        checked={room.locked}
+        onChange={(v) =>
+          void onSendMessage({
+            type: "SEND_ROOM_COMMAND",
+            command: { type: "set_settings", locked: v },
+          })
+        }
+      />
+      {(room.drawings.length > 0 || !soloTrader) && (
+        <div style={{ display: "flex", gap: 6 }}>
+          {room.drawings.length > 0 && (
+            <button
+              type="button"
+              className="cal-pill-btn cal-btn-outline"
+              style={{ flex: 1, height: 32, fontSize: 11 }}
+              onClick={() =>
+                void onSendMessage({
+                  type: "SEND_ROOM_COMMAND",
+                  command: { type: "clear_drawings" },
+                })
+              }
+            >
+              <Trash2 size={12} />
+              Clear chart
+            </button>
+          )}
+          {!soloTrader && (
+            <button
+              type="button"
+              className="cal-pill-btn cal-btn-danger"
+              style={{ flex: 1, height: 32, fontSize: 11 }}
+              disabled={closingMode !== null}
+              onClick={() => {
+                if (closingMode !== null) return;
+                setClosingMode("end");
+                void Promise.resolve(onSendMessage({ type: "END_ROOM" })).finally(() => {
+                  setClosingMode(null);
+                });
+              }}
+            >
+              <Lock size={12} />
+              {closingMode === "end" ? "Ending…" : "End room"}
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  ) : null;
+
   /* 7. Compact Participants + Leave Footer (Expandable Roster & Host Controls) */
   const rosterFooterNode = (
     <div style={{ display: "flex", flexDirection: "column", gap: 8, paddingTop: 2 }}>
@@ -975,87 +1121,9 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
           className="cal-lg-card"
           style={{ padding: 11, display: "flex", flexDirection: "column", gap: 9 }}
         >
-          {room.participants.map((p) => {
-            const isSelf = p.id === room.participantId;
-            const isMemberHost = p.id === room.ownerId || p.role === "owner";
-            const speaking = voice.activeSpeakerId === p.id;
-            const unmuted = voice.unmutedParticipantIds.includes(p.id);
-            const tags = [
-              isSelf ? "You" : null,
-              isMemberHost ? "Host" : null,
-              p.venue ? formatVenueLabel(p.venue) : null,
-            ]
-              .filter(Boolean)
-              .join(" · ");
+          {participantsListNode}
 
-            return (
-              <div
-                key={p.id}
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 8,
-                  fontSize: 12,
-                }}
-              >
-                <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-                  <RoomAvatar seed={p.avatarSeed} size={22} speaking={speaking} />
-                  <div style={{ minWidth: 0 }}>
-                    <div
-                      style={{
-                        fontWeight: 600,
-                        whiteSpace: "nowrap",
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                      }}
-                    >
-                      {roomParticipantDisplayLabel(p, p.id)}
-                    </div>
-                    {tags && <div style={{ fontSize: 10, color: "#7C8594" }}>{tags}</div>}
-                  </div>
-                </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
-                  <span style={{ color: unmuted ? "#C4F564" : "#7C8594", display: "inline-flex" }}>
-                    {unmuted ? <Mic size={13} /> : <MicOff size={13} />}
-                  </span>
-                  {room.isHost && !isSelf && (
-                    <>
-                      <button
-                        type="button"
-                        className="cal-btn-ghost"
-                        title="Mute participant"
-                        onClick={() =>
-                          void onSendMessage({
-                            type: "SEND_ROOM_COMMAND",
-                            command: { type: "mute_participant", participantId: p.id },
-                          })
-                        }
-                      >
-                        <VolumeX size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        className="cal-btn-ghost"
-                        title="Remove from room"
-                        style={{ color: "#FF766B" }}
-                        onClick={() =>
-                          void onSendMessage({
-                            type: "SEND_ROOM_COMMAND",
-                            command: { type: "kick_participant", participantId: p.id },
-                          })
-                        }
-                      >
-                        <UserMinus size={13} />
-                      </button>
-                    </>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-
-          {room.isHost && (
+          {hostControlsContentNode && (
             <div
               style={{
                 display: "flex",
@@ -1065,70 +1133,88 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
                 borderTop: "1px solid rgba(255,255,255,0.08)",
               }}
             >
-              <GlassSwitch
-                label="Host-only drawing"
-                checked={room.hostOnlyDraw}
-                onChange={(v) =>
-                  void onSendMessage({
-                    type: "SEND_ROOM_COMMAND",
-                    command: { type: "set_settings", hostOnlyDraw: v },
-                  })
-                }
-              />
-              <GlassSwitch
-                label="Lock room"
-                checked={room.locked}
-                onChange={(v) =>
-                  void onSendMessage({
-                    type: "SEND_ROOM_COMMAND",
-                    command: { type: "set_settings", locked: v },
-                  })
-                }
-              />
-              {(room.drawings.length > 0 || !soloTrader) && (
-                <div style={{ display: "flex", gap: 6 }}>
-                  {room.drawings.length > 0 && (
-                    <button
-                      type="button"
-                      className="cal-pill-btn cal-btn-outline"
-                      style={{ flex: 1, height: 32, fontSize: 11 }}
-                      onClick={() =>
-                        void onSendMessage({
-                          type: "SEND_ROOM_COMMAND",
-                          command: { type: "clear_drawings" },
-                        })
-                      }
-                    >
-                      <Trash2 size={12} />
-                      Clear chart
-                    </button>
-                  )}
-                  {!soloTrader && (
-                    <button
-                      type="button"
-                      className="cal-pill-btn cal-btn-danger"
-                      style={{ flex: 1, height: 32, fontSize: 11 }}
-                      disabled={closingMode !== null}
-                      onClick={() => {
-                        if (closingMode !== null) return;
-                        setClosingMode("end");
-                        void Promise.resolve(onSendMessage({ type: "END_ROOM" })).finally(() => {
-                          setClosingMode(null);
-                        });
-                      }}
-                    >
-                      <Lock size={12} />
-                      {closingMode === "end" ? "Ending…" : "End room"}
-                    </button>
-                  )}
-                </div>
-              )}
+              {hostControlsContentNode}
             </div>
           )}
         </div>
       </SpringCollapse>
     </div>
   );
+
+  // --- OVERLAY ROOM MANAGEMENT MODE (No chart / mic / reactions duplication with top pill) ---
+  if (managementOnly) {
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        {voiceWarningNode}
+        {mismatchBannerNode}
+        {presenterStripNode}
+
+        {/* Traders Roster + Invite Copy */}
+        <div
+          className="cal-lg-card"
+          style={{ padding: "11px 12px", display: "flex", flexDirection: "column", gap: 9 }}
+        >
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
+            }}
+          >
+            <span
+              style={{
+                fontSize: 10,
+                fontWeight: 700,
+                letterSpacing: "0.07em",
+                color: "#8B93A1",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 5,
+              }}
+            >
+              <span>
+                TRADERS ({count})
+                {activeSpeaker
+                  ? ` · ${roomParticipantDisplayLabel(activeSpeaker, activeSpeaker.id)} speaking`
+                  : ""}
+              </span>
+              {room.locked && <Lock size={10} color="#F5B942" />}
+            </span>
+
+            <button
+              type="button"
+              className={`cal-lg-chip cal-tabular ${copiedInvite ? "cal-lg-chip--lime" : ""}`}
+              title={copiedInvite ? "Invite link copied" : "Copy room invite link"}
+              onClick={() => void copyInviteLink(inviteUrl)}
+              style={{ height: 22, padding: "0 8px", fontSize: 10, gap: 4 }}
+            >
+              {copiedInvite ? <Check size={10} /> : <Copy size={10} />}
+              <span>{copiedInvite ? "Copied" : room.roomId}</span>
+            </button>
+          </div>
+          {participantsListNode}
+        </div>
+
+        {/* Host Room Controls */}
+        {hostControlsContentNode && (
+          <div
+            className="cal-lg-card"
+            style={{ padding: "11px 12px", display: "flex", flexDirection: "column", gap: 9 }}
+          >
+            <span
+              style={{ fontSize: 10, fontWeight: 700, letterSpacing: "0.07em", color: "#8B93A1" }}
+            >
+              ROOM CONTROLS
+            </span>
+            {hostControlsContentNode}
+          </div>
+        )}
+
+        {secondaryPanelsNode}
+      </div>
+    );
+  }
 
   if (desktopWide) {
     return (
