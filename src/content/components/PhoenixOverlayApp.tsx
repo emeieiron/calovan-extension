@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  Check,
   ChevronDown,
   ChevronUp,
   Copy,
   Crosshair,
   GripVertical,
+  LogOut,
   Mic,
   MicOff,
   PictureInPicture2,
@@ -18,13 +20,15 @@ import {
   PIP_MINI_HEIGHT,
   PIP_MINI_WIDTH,
 } from "../../background/autoPipPolicy";
+import { CALOVAN_ROOM_BASE_URL } from "../../shared/endpoints";
 import type { OrderPrefillRequest, OrderPrefillResult } from "../../shared/extensionMessages";
 import {
   formatPrice,
   formatSignedPercent,
   roomParticipantDisplayLabel,
 } from "../../shared/identicon";
-import { parseRoomInvite } from "../../shared/roomInvite";
+import { formatRoomInviteUrl, parseRoomInvite } from "../../shared/roomInvite";
+import { shouldCloseRoomOnLeave } from "../../shared/roomReducer";
 import {
   ROOM_REACTIONS,
   type ChartTimeframe,
@@ -62,6 +66,9 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [reactionsOpen, setReactionsOpen] = useState(false);
   const [laserEnabled, setLaserEnabled] = useState(false);
+  const [copiedInvite, setCopiedInvite] = useState(false);
+  const [leavingRoom, setLeavingRoom] = useState(false);
+  const copiedInviteTimerRef = useRef<number | null>(null);
   const [tvStatus, setTvStatus] = useState<{ connected: boolean; chartSymbol: string | null }>({
     connected: false,
     chartSymbol: null,
@@ -275,6 +282,50 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
       title: `${snapshot.room?.marketSymbol || marketSymbol} · Calovan Live`,
     });
   }, [pip, pipMode, snapshot.room?.marketSymbol, marketSymbol]);
+
+  useEffect(() => {
+    setLeavingRoom(false);
+    setCopiedInvite(false);
+  }, [snapshot.room?.roomId]);
+
+  useEffect(() => {
+    return () => {
+      if (copiedInviteTimerRef.current !== null) {
+        window.clearTimeout(copiedInviteTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopyRoomInvite = useCallback(async () => {
+    const activeRoom = snapshot.room;
+    if (!activeRoom) return;
+    const inviteUrl = formatRoomInviteUrl(activeRoom.roomId, CALOVAN_ROOM_BASE_URL, "phoenix");
+    try {
+      await navigator.clipboard.writeText(inviteUrl);
+      setCopiedInvite(true);
+      setLiveAnnouncement("Room invite link copied.");
+      if (copiedInviteTimerRef.current !== null) {
+        window.clearTimeout(copiedInviteTimerRef.current);
+      }
+      copiedInviteTimerRef.current = window.setTimeout(() => {
+        setCopiedInvite(false);
+        copiedInviteTimerRef.current = null;
+      }, 1_600);
+    } catch {}
+  }, [snapshot.room]);
+
+  const handleLeaveOrCloseRoom = useCallback(async () => {
+    const activeRoom = snapshot.room;
+    if (!activeRoom || leavingRoom) return;
+    const soloTrader = shouldCloseRoomOnLeave(activeRoom);
+    setLeavingRoom(true);
+    try {
+      await sendMessage({ type: soloTrader ? "END_ROOM" : "LEAVE_ROOM" });
+      setReactionsOpen(false);
+    } finally {
+      setLeavingRoom(false);
+    }
+  }, [snapshot.room, leavingRoom, sendMessage]);
 
   const handleToggleHeaderPip = useCallback(() => {
     if (pip.isOpen) {
@@ -746,7 +797,12 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
               <>
                 <button
                   type="button"
-                  onClick={() => setDrawerOpen((v) => !v)}
+                  title={
+                    copiedInvite
+                      ? "Room invite link copied"
+                      : `Click to copy invite link (${room.roomId})`
+                  }
+                  onClick={() => void handleCopyRoomInvite()}
                   style={{
                     display: "inline-flex",
                     alignItems: "center",
@@ -756,12 +812,18 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
                     padding: "0 2px",
                     fontSize: 13,
                     fontWeight: 600,
+                    color: copiedInvite ? "#C4F564" : "#F5F7FA",
+                    cursor: "pointer",
                   }}
                 >
                   <span className={room.connected ? "cal-dot-live" : "cal-dot-offline"} />
-                  <AssetIcon symbol={room.marketSymbol} size={16} />
+                  {copiedInvite ? (
+                    <Check size={14} color="#C4F564" />
+                  ) : (
+                    <AssetIcon symbol={room.marketSymbol} size={16} />
+                  )}
                   <span className="cal-tabular">
-                    {room.marketSymbol} · {room.roomId}
+                    {copiedInvite ? "Copied invite" : `${room.marketSymbol} · ${room.roomId}`}
                   </span>
                 </button>
 
@@ -860,6 +922,35 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
                     <PictureInPicture2 size={14} />
                   </button>
                 )}
+
+                {/* Leave / Close Room directly on the top HUD bar */}
+                {(() => {
+                  const soloTrader = shouldCloseRoomOnLeave(room);
+                  return (
+                    <button
+                      type="button"
+                      disabled={leavingRoom}
+                      title={soloTrader ? "Close room (you're the only trader here)" : "Leave room"}
+                      aria-label={soloTrader ? "Close room" : "Leave room"}
+                      onClick={() => void handleLeaveOrCloseRoom()}
+                      style={{
+                        width: 30,
+                        height: 30,
+                        borderRadius: 999,
+                        border: "1px solid rgba(255, 118, 107, 0.38)",
+                        background: "rgba(255, 118, 107, 0.1)",
+                        color: "#FF766B",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        opacity: leavingRoom ? 0.5 : 1,
+                        cursor: leavingRoom ? "wait" : "pointer",
+                      }}
+                    >
+                      <LogOut size={13} />
+                    </button>
+                  );
+                })()}
 
                 {/* Drawer Expand */}
                 <button
@@ -1152,7 +1243,7 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
               snapshot={snapshot}
               currentMarketSymbol={marketSymbol}
               surface="overlay"
-              defaultTab={room ? "room" : "perps"}
+              defaultTab="perps"
               onSendMessage={sendMessage}
               onPopOutPip={pip.supported ? handleToggleHeaderPip : undefined}
               onPinRoomFollow={pip.supported ? handlePinRoomFollow : undefined}

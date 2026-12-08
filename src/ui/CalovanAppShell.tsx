@@ -90,9 +90,18 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
   onClose,
 }) => {
   const { room, pipWallet, preferences } = snapshot;
-  const [activeTab, setActiveTab] = useState<CalovanMainTab>(defaultTab);
+  const hideActiveRoomTab = surface === "overlay" && Boolean(room);
+  const [activeTab, setActiveTab] = useState<CalovanMainTab>(() =>
+    hideActiveRoomTab && defaultTab === "room" ? "perps" : defaultTab,
+  );
   const [pipMode, setPipMode] = useState<"mini" | "full">(initialPipMode);
   const [settingsOpen, setSettingsOpen] = useState(false);
+
+  useEffect(() => {
+    if (hideActiveRoomTab && activeTab === "room") {
+      setActiveTab("perps");
+    }
+  }, [hideActiveRoomTab, activeTab]);
 
   const shellRef = useRef<HTMLDivElement | null>(null);
   const [shellWidth, setShellWidth] = useState<number>(() => {
@@ -302,25 +311,31 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
   const isFloatingSurface = surface === "overlay";
   const isFlatSurface = !isFloatingSurface;
   const compactStatusPill = !isFlatSurface && Boolean(onOpenSidePanel && onPopOutPip);
+  const visibleTab: CalovanMainTab =
+    hideActiveRoomTab && activeTab === "room" ? "perps" : activeTab;
 
   const tabOptions = [
     { value: "perps" as const, label: "Perps", accent: "lime" as const },
     { value: "predict" as const, label: "Predict", accent: "cyan" as const },
-    {
-      value: "room" as const,
-      label: (
-        <>
-          {room && (
-            <span
-              className={room.connected ? "cal-dot-live" : "cal-dot-offline"}
-              style={{ width: 5, height: 5 }}
-            />
-          )}
-          <span>{room ? `Room·${roomCount}` : "Room"}</span>
-        </>
-      ),
-      accent: "neutral" as const,
-    },
+    ...(!hideActiveRoomTab
+      ? [
+          {
+            value: "room" as const,
+            label: (
+              <>
+                {room && (
+                  <span
+                    className={room.connected ? "cal-dot-live" : "cal-dot-offline"}
+                    style={{ width: 5, height: 5 }}
+                  />
+                )}
+                <span>{room ? `Room·${roomCount}` : "Room"}</span>
+              </>
+            ),
+            accent: "neutral" as const,
+          },
+        ]
+      : []),
   ];
 
   const headerUsdBalance = useMemo(
@@ -550,7 +565,7 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
         >
           <GlassSegmented
             ariaLabel="Calovan view"
-            value={activeTab}
+            value={visibleTab}
             onChange={(next) => {
               setSettingsOpen(false);
               if (next === "predict" && jupiterRounds.length === 0) {
@@ -572,7 +587,7 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
           onSendMessage={onSendMessage}
           onClose={() => setSettingsOpen(false)}
         />
-      ) : activeTab === "perps" ? (
+      ) : visibleTab === "perps" ? (
         isDesktopWide ? (
           /* Desktop-Wide (>= 740px): Full-Width Market Telemetry Header + 2-Column Pro Desk (Chart + Book | Intent Ticket) */
           <div style={{ display: "flex", flexDirection: "column", gap: 11 }}>
@@ -714,6 +729,22 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
               </div>
             </div>
           </div>
+        ) : isFloatingSurface ? (
+          /* On-site Overlay Drawer: strictly compact intent-based Perps composer (native Phoenix chart is already behind it) */
+          <IntentTradePanel
+            symbol={symbol}
+            markPrice={markPrice}
+            markets={stream.markets}
+            marketOptions={marketOptions}
+            walletAddress={preferences.walletAddress}
+            pipWallet={pipWallet}
+            mirrorSeed={mirrorSeed}
+            onSelectSymbol={(nextSym) => {
+              const clean = normalizeBaseSymbol(nextSym);
+              if (clean) setSymbol(clean);
+            }}
+            onSendMessage={onSendMessage}
+          />
         ) : (
           /* Compact (< 500px): Calovan Mobile 1:1 stack */
           <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
@@ -748,7 +779,7 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
             />
           </div>
         )
-      ) : activeTab === "predict" ? (
+      ) : visibleTab === "predict" ? (
         <PredictPanel
           symbol={symbol}
           rounds={jupiterRounds}
@@ -799,7 +830,7 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
     </div>
   );
 
-  const surfaceTone = activeTab === "predict" || activeTab === "room" ? "cyan" : "obsidian";
+  const surfaceTone = visibleTab === "predict" || visibleTab === "room" ? "cyan" : "obsidian";
 
   if (isFloatingSurface) {
     return (
