@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   Check,
   ChevronDown,
-  ChevronUp,
   Copy,
   Lock,
   Mic,
@@ -34,6 +33,14 @@ import { AssetIcon } from "./AssetIcon";
 import { GlassSwitch } from "./liquidGlass/components";
 import { RoomAvatar, RoomAvatarStack } from "./RoomAvatar";
 import { RoomMiniChart } from "./RoomMiniChart";
+import {
+  animated,
+  SpringCollapse,
+  SPRING_SHEET,
+  to,
+  useMotionImmediate,
+  useTransition,
+} from "./motion";
 
 export interface RoomMirrorRequest {
   symbol: string;
@@ -116,6 +123,8 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
     }
   };
 
+  const immediate = useMotionImmediate();
+
   const setups = useMemo(
     () =>
       (room?.drawings ?? []).filter(
@@ -125,36 +134,60 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
     [room?.drawings],
   );
 
+  const positions = useMemo(() => room?.positions ?? [], [room?.positions]);
+
+  const setupTransitions = useTransition(setups, {
+    keys: (s) => s.id,
+    initial: { opacity: 1, y: 0, scale: 1 },
+    from: { opacity: 0, y: 8, scale: 0.97 },
+    enter: { opacity: 1, y: 0, scale: 1 },
+    leave: { opacity: 0, y: -4, scale: 0.97 },
+    config: SPRING_SHEET,
+    immediate,
+  });
+
+  const positionTransitions = useTransition(positions, {
+    keys: (p) => p.id,
+    initial: { opacity: 1, y: 0 },
+    from: { opacity: 0, y: 8 },
+    enter: { opacity: 1, y: 0 },
+    leave: { opacity: 0, y: -4 },
+    config: SPRING_SHEET,
+    immediate,
+  });
+
   // --- NOT IN ROOM: CLEAN COMPACT LOBBY ---
   if (!room) {
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-        {error && (
-          <div
-            style={{
-              padding: "9px 11px",
-              borderRadius: 12,
-              border: "1px solid rgba(255,118,107,0.48)",
-              background: "rgba(255,118,107,0.1)",
-              color: "#FF766B",
-              fontSize: 12,
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-              gap: 8,
-            }}
-          >
-            <span>{error}</span>
-            <button
-              type="button"
-              className="cal-btn-ghost"
-              style={{ padding: "0 4px", color: "#FF766B" }}
-              onClick={() => void onSendMessage({ type: "CLEAR_ERROR" })}
+        <SpringCollapse open={Boolean(error)}>
+          {error && (
+            <div
+              style={{
+                padding: "9px 11px",
+                borderRadius: 12,
+                border: "1px solid rgba(255,118,107,0.48)",
+                background: "rgba(255,118,107,0.1)",
+                color: "#FF766B",
+                fontSize: 12,
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 8,
+              }}
             >
-              ×
-            </button>
-          </div>
-        )}
+              <span>{error}</span>
+              <button
+                type="button"
+                className="cal-btn-ghost"
+                style={{ padding: "0 4px", color: "#FF766B" }}
+                onClick={() => void onSendMessage({ type: "CLEAR_ERROR" })}
+              >
+                ×
+              </button>
+            </div>
+          )}
+        </SpringCollapse>
 
         {wide ? (
           <div className="cal-room-lobby-grid">
@@ -393,20 +426,24 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
     Boolean(currentMarketSymbol) &&
     currentMarketSymbol.toUpperCase() !== room.marketSymbol.toUpperCase();
 
-  const voiceWarningNode = voice.error ? (
-    <div
-      style={{
-        padding: "8px 10px",
-        borderRadius: 12,
-        border: "1px solid rgba(245,185,66,0.45)",
-        background: "rgba(245,185,66,0.08)",
-        color: "#F5B942",
-        fontSize: 11,
-      }}
-    >
-      {voice.error}
-    </div>
-  ) : null;
+  const voiceWarningNode = (
+    <SpringCollapse open={Boolean(voice.error)}>
+      {voice.error && (
+        <div
+          style={{
+            padding: "8px 10px",
+            borderRadius: 12,
+            border: "1px solid rgba(245,185,66,0.45)",
+            background: "rgba(245,185,66,0.08)",
+            color: "#F5B942",
+            fontSize: 11,
+          }}
+        >
+          {voice.error}
+        </div>
+      )}
+    </SpringCollapse>
+  );
 
   /* 1. Compact Room Identity + Voice Bar */
   const identityCardNode = (
@@ -577,7 +614,7 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
                 SHARED SETUPS ({setups.length})
               </span>
             </div>
-            {setups.map((setup) => {
+            {setupTransitions((anim, setup) => {
               const isLong = setup.targetPrice >= setup.entryPrice;
               const risk = Math.abs(setup.entryPrice - setup.stopPrice);
               const reward = Math.abs(setup.targetPrice - setup.entryPrice);
@@ -590,8 +627,7 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
                 stopPrice: setup.stopPrice,
               };
               return (
-                <div
-                  key={setup.id}
+                <animated.div
                   style={{
                     padding: "9px 10px",
                     borderRadius: 13,
@@ -600,6 +636,11 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
                     display: "flex",
                     flexDirection: "column",
                     gap: 7,
+                    opacity: anim.opacity,
+                    transform: to(
+                      [anim.y, anim.scale],
+                      (y, s) => `translate3d(0, ${y}px, 0) scale(${s})`,
+                    ),
                   }}
                 >
                   <div
@@ -656,7 +697,7 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
                       {onMirrorIntent ? "Mirror via Intent" : "Use setup on Phoenix"}
                     </button>
                   </div>
-                </div>
+                </animated.div>
               );
             })}
           </div>
@@ -673,14 +714,22 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
             >
               LIVE POSITIONS ({room.positions.length})
             </div>
-            {room.positions.map((pos, idx) => {
+            {positionTransitions((anim, pos, _state, idx) => {
               const owner = room.participants.find((p) => p.id === pos.participantId);
               const liveRoe =
                 currentMark > 0
                   ? computePositionRoePercent(pos, currentMark)
                   : (pos.roePercent ?? null);
               return (
-                <React.Fragment key={pos.id}>
+                <animated.div
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 9,
+                    opacity: anim.opacity,
+                    transform: anim.y.to((y) => `translate3d(0, ${y}px, 0)`),
+                  }}
+                >
                   {idx > 0 && (
                     <div style={{ height: 1, background: "rgba(255, 255, 255, 0.07)" }} />
                   )}
@@ -758,7 +807,7 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
                       )}
                     </div>
                   </div>
-                </React.Fragment>
+                </animated.div>
               );
             })}
           </div>
@@ -879,11 +928,15 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
               ? ` · ${roomParticipantDisplayLabel(activeSpeaker, activeSpeaker.id)} speaking`
               : ""}
           </span>
-          {rosterOpen ? (
-            <ChevronUp size={13} color="#7C8594" />
-          ) : (
-            <ChevronDown size={13} color="#7C8594" />
-          )}
+          <ChevronDown
+            size={13}
+            color="#7C8594"
+            style={{
+              transform: rosterOpen ? "rotate(180deg)" : "rotate(0deg)",
+              transition: "transform 180ms cubic-bezier(0.22, 1, 0.36, 1)",
+              flexShrink: 0,
+            }}
+          />
         </button>
 
         <button
@@ -917,7 +970,7 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
         </button>
       </div>
 
-      {rosterOpen && (
+      <SpringCollapse open={rosterOpen}>
         <div
           className="cal-lg-card"
           style={{ padding: 11, display: "flex", flexDirection: "column", gap: 9 }}
@@ -1073,7 +1126,7 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
             </div>
           )}
         </div>
-      )}
+      </SpringCollapse>
     </div>
   );
 

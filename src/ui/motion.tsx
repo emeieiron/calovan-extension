@@ -6,7 +6,15 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { animated, Globals, useSpring, useTransition, type SpringConfig } from "@react-spring/web";
+import {
+  animated,
+  Globals,
+  to,
+  useSpring,
+  useSprings,
+  useTransition,
+  type SpringConfig,
+} from "@react-spring/web";
 
 /**
  * Calovan motion presets — tuned for fast, near-critically-damped responsiveness
@@ -14,7 +22,7 @@ import { animated, Globals, useSpring, useTransition, type SpringConfig } from "
  */
 export const SPRING_SNAPPY: SpringConfig = { tension: 520, friction: 36 };
 export const SPRING_SHEET: SpringConfig = { tension: 420, friction: 34 };
-export const SPRING_COLLAPSE: SpringConfig = { tension: 400, friction: 34 };
+export const SPRING_COLLAPSE: SpringConfig = { tension: 440, friction: 34, clamp: true };
 export const SPRING_POP: SpringConfig = { tension: 480, friction: 26 };
 export const SPRING_NUMBER: SpringConfig = { tension: 320, friction: 28, precision: 0.005 };
 
@@ -167,21 +175,26 @@ interface SpringReceiptCardProps {
  */
 export const SpringReceiptCard: React.FC<SpringReceiptCardProps> = ({ status, icon, children }) => {
   const immediate = useMotionImmediate();
-  const cardSpring = useSpring({
-    from: { opacity: 0, y: 8, scale: 0.96 },
-    to: { opacity: 1, y: 0, scale: 1 },
-    config: SPRING_SHEET,
-    immediate,
-  });
+  const [cardSpring] = useSpring(
+    () => ({
+      from: { opacity: 0, y: 8, scale: 0.96 },
+      to: { opacity: 1, y: 0, scale: 1 },
+      config: SPRING_SHEET,
+      immediate,
+    }),
+    [],
+  );
 
-  const iconSpring = useSpring({
-    from: status === "pending" ? { scale: 0.85, opacity: 0.7 } : { scale: 0.6, opacity: 0 },
-    to: { scale: 1, opacity: 1 },
-    reset: status !== "pending",
-    config: SPRING_POP,
-    immediate,
-    key: status,
-  });
+  const [iconSpring] = useSpring(
+    () => ({
+      from: status === "pending" ? { scale: 0.85, opacity: 0.7 } : { scale: 0.6, opacity: 0 },
+      to: { scale: 1, opacity: 1 },
+      reset: status !== "pending",
+      config: SPRING_POP,
+      immediate,
+    }),
+    [status],
+  );
 
   return (
     <animated.div
@@ -194,8 +207,9 @@ export const SpringReceiptCard: React.FC<SpringReceiptCardProps> = ({ status, ic
         textAlign: "center",
         gap: 10,
         opacity: cardSpring.opacity,
-        transform: cardSpring.y.to(
-          (y) => `translate3d(0, ${y}px, 0) scale(${cardSpring.scale.get()})`,
+        transform: to(
+          [cardSpring.y, cardSpring.scale],
+          (y, s) => `translate3d(0, ${y}px, 0) scale(${s})`,
         ),
       }}
     >
@@ -254,4 +268,4 @@ export const SpringOddsBar: React.FC<{ pct: number }> = ({ pct }) => {
   );
 };
 
-export { animated, useSpring, useTransition };
+export { animated, to, useSpring, useSprings, useTransition };

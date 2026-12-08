@@ -1,6 +1,7 @@
 import React, { useMemo } from "react";
 import { roomAvatarAccent, roomIdenticonBits } from "../shared/identicon";
 import type { RoomParticipant } from "../shared/roomTypes";
+import { animated, SPRING_POP, useMotionImmediate, useSpring, useTransition } from "./motion";
 
 interface RoomAvatarProps {
   seed: number;
@@ -51,8 +52,15 @@ export const RoomAvatar: React.FC<RoomAvatarProps> = ({
     }
   }
 
+  const immediate = useMotionImmediate();
+  const speakSpring = useSpring({
+    scale: speaking ? 1.07 : 1,
+    config: SPRING_POP,
+    immediate,
+  });
+
   return (
-    <span
+    <animated.span
       style={{
         display: "inline-flex",
         alignItems: "center",
@@ -64,6 +72,7 @@ export const RoomAvatar: React.FC<RoomAvatarProps> = ({
         background: speaking ? "#C4F564" : ringColor,
         boxShadow: speaking ? "0 0 0 1px #C4F564" : "none",
         flexShrink: 0,
+        transform: speakSpring.scale.to((s) => `scale(${s})`),
       }}
     >
       <svg
@@ -75,7 +84,7 @@ export const RoomAvatar: React.FC<RoomAvatarProps> = ({
         <circle cx="50" cy="50" r="49" fill="#151715" stroke="#2C2E2C" strokeWidth="2.5" />
         {cells}
       </svg>
-    </span>
+    </animated.span>
   );
 };
 
@@ -92,20 +101,40 @@ export const RoomAvatarStack: React.FC<RoomAvatarStackProps> = ({
   maxVisible = 3,
   size = 24,
 }) => {
-  if (participants.length === 0) return null;
+  const immediate = useMotionImmediate();
   const visible = participants.slice(0, maxVisible);
   const overflow = Math.max(0, participants.length - visible.length);
 
+  const avatarTransitions = useTransition(visible, {
+    keys: (p) => p.id,
+    initial: { opacity: 1, scale: 1 },
+    from: { opacity: 0, scale: 0.55 },
+    enter: { opacity: 1, scale: 1 },
+    leave: { opacity: 0, scale: 0.55 },
+    config: SPRING_POP,
+    immediate,
+  });
+
+  if (participants.length === 0) return null;
+
   return (
     <span style={{ display: "inline-flex", alignItems: "center" }}>
-      {visible.map((p, idx) => (
-        <span key={p.id} style={{ marginLeft: idx === 0 ? 0 : -6, zIndex: visible.length - idx }}>
+      {avatarTransitions((anim, p, _state, idx) => (
+        <animated.span
+          style={{
+            display: "inline-flex",
+            marginLeft: idx === 0 ? 0 : -6,
+            zIndex: Math.max(1, visible.length - idx),
+            opacity: anim.opacity,
+            transform: anim.scale.to((s) => `scale(${s})`),
+          }}
+        >
           <RoomAvatar
             seed={p.avatarSeed}
             size={size}
             speaking={Boolean(activeSpeakerId && p.id === activeSpeakerId)}
           />
-        </span>
+        </animated.span>
       ))}
       {overflow > 0 && (
         <span

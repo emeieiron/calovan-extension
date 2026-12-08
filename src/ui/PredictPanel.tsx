@@ -49,7 +49,19 @@ import {
 } from "../venues/jupiter/jupiterPredictionApi";
 import { AssetIcon } from "./AssetIcon";
 import { SlideToConfirm } from "./SlideToConfirm";
-import { AnimatedNumber, SpringOddsBar, SpringReceiptCard } from "./motion";
+import {
+  animated,
+  AnimatedNumber,
+  SpringOddsBar,
+  SpringReceiptCard,
+  SPRING_SHEET,
+  SPRING_SNAPPY,
+  to,
+  useMotionImmediate,
+  useSpring,
+  useSprings,
+  useTransition,
+} from "./motion";
 
 export type PredictViewMode = "5m" | JupiterEventCategory;
 
@@ -219,6 +231,245 @@ const EventThumb: React.FC<{
     >
       {categoryIcon(category, Math.max(12, Math.round(size * 0.48)))}
     </div>
+  );
+};
+
+const PredictEventCardList: React.FC<{
+  events: JupiterPredictionEvent[];
+  listKey: string;
+  onOpenEvent: (ev: JupiterPredictionEvent, opts?: { marketId?: string; isYes?: boolean }) => void;
+}> = ({ events, listKey, onOpenEvent }) => {
+  const immediate = useMotionImmediate();
+  const visible = events.slice(0, 12);
+  const [springs] = useSprings(
+    visible.length,
+    (idx) => ({
+      from: idx < 6 ? { opacity: 0, y: 10 } : { opacity: 1, y: 0 },
+      to: { opacity: 1, y: 0 },
+      delay: immediate || idx >= 6 ? 0 : idx * 24,
+      reset: idx < 6,
+      config: SPRING_SNAPPY,
+      immediate,
+    }),
+    [listKey, visible.length],
+  );
+
+  return (
+    <>
+      {springs.map((anim, evIdx) => {
+        const ev = visible[evIdx];
+        if (!ev) return null;
+        const closeLabel = formatShortDate(ev.closeTimeSec);
+        const primaryMarket = ev.markets[0];
+        return (
+          <animated.div
+            key={ev.eventId}
+            className="cal-lg-card"
+            style={{
+              padding: "10px 11px",
+              borderRadius: 15,
+              display: "flex",
+              flexDirection: "column",
+              gap: 8,
+              opacity: anim.opacity,
+              transform: anim.y.to((y) => `translate3d(0, ${y}px, 0)`),
+            }}
+          >
+            {/* Event Header */}
+            <button
+              type="button"
+              onClick={() => onOpenEvent(ev)}
+              style={{
+                display: "flex",
+                alignItems: "flex-start",
+                gap: 9,
+                width: "100%",
+                border: "none",
+                background: "transparent",
+                padding: 0,
+                textAlign: "left",
+                cursor: "pointer",
+              }}
+            >
+              <EventThumb
+                imageUrl={ev.imageUrl}
+                category={ev.category}
+                size={28}
+                eager={evIdx < 5}
+              />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div
+                  style={{
+                    fontSize: 12.5,
+                    fontWeight: 600,
+                    color: "#F5F7FA",
+                    lineHeight: 1.3,
+                    display: "-webkit-box",
+                    WebkitLineClamp: 2,
+                    WebkitBoxOrient: "vertical",
+                    overflow: "hidden",
+                  }}
+                >
+                  {ev.title}
+                </div>
+                <div
+                  className="cal-tabular"
+                  style={{
+                    marginTop: 2,
+                    fontSize: 10,
+                    color: "#7C8594",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                  }}
+                >
+                  {ev.volumeUsd > 0 && <span>{formatCompactUsd(ev.volumeUsd)} vol</span>}
+                  {closeLabel && <span>· {closeLabel}</span>}
+                  {!ev.isBinary && ev.totalOpenMarkets > 2 && (
+                    <span>· {ev.totalOpenMarkets} outcomes</span>
+                  )}
+                </div>
+              </div>
+            </button>
+
+            {/* Quick Outcome / YES-NO Action Row */}
+            {ev.isBinary && primaryMarket ? (
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+                <button
+                  type="button"
+                  onClick={() => onOpenEvent(ev, { marketId: primaryMarket.marketId, isYes: true })}
+                  className="cal-tabular"
+                  style={{
+                    height: 28,
+                    borderRadius: 10,
+                    border: "1px solid rgba(196,245,100,0.3)",
+                    background: "rgba(196,245,100,0.09)",
+                    color: "#C4F564",
+                    fontSize: 11.5,
+                    fontWeight: 700,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    padding: "0 10px",
+                  }}
+                >
+                  <span>Yes</span>
+                  <span>{formatCents(primaryMarket.yesPriceUsd)}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenEvent(ev, {
+                      marketId: primaryMarket.marketId,
+                      isYes: false,
+                    })
+                  }
+                  className="cal-tabular"
+                  style={{
+                    height: 28,
+                    borderRadius: 10,
+                    border: "1px solid rgba(255,118,107,0.3)",
+                    background: "rgba(255,118,107,0.09)",
+                    color: "#FF766B",
+                    fontSize: 11.5,
+                    fontWeight: 700,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    padding: "0 10px",
+                  }}
+                >
+                  <span>No</span>
+                  <span>{formatCents(primaryMarket.noPriceUsd)}</span>
+                </button>
+              </div>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                {ev.markets.slice(0, 2).map((m) => (
+                  <div
+                    key={m.marketId}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 8,
+                      padding: "4px 6px 4px 8px",
+                      borderRadius: 10,
+                      background: "rgba(255,255,255,0.035)",
+                      border: "1px solid rgba(255,255,255,0.06)",
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onOpenEvent(ev, { marketId: m.marketId, isYes: true })}
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        border: "none",
+                        background: "transparent",
+                        padding: 0,
+                        textAlign: "left",
+                        fontSize: 11.5,
+                        fontWeight: 600,
+                        color: "#D6DCE6",
+                        whiteSpace: "nowrap",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                      }}
+                    >
+                      {m.title}
+                    </button>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 4,
+                        flexShrink: 0,
+                      }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onOpenEvent(ev, { marketId: m.marketId, isYes: true })}
+                        className="cal-tabular"
+                        style={{
+                          height: 22,
+                          padding: "0 8px",
+                          borderRadius: 7,
+                          border: "1px solid rgba(196,245,100,0.28)",
+                          background: "rgba(196,245,100,0.1)",
+                          color: "#C4F564",
+                          fontSize: 10.5,
+                          fontWeight: 700,
+                        }}
+                      >
+                        {formatCents(m.yesPriceUsd)}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onOpenEvent(ev, { marketId: m.marketId, isYes: false })}
+                        className="cal-tabular"
+                        style={{
+                          height: 22,
+                          padding: "0 7px",
+                          borderRadius: 7,
+                          border: "1px solid rgba(255,118,107,0.26)",
+                          background: "rgba(255,118,107,0.08)",
+                          color: "#FF766B",
+                          fontSize: 10.5,
+                          fontWeight: 700,
+                        }}
+                      >
+                        No
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </animated.div>
+        );
+      })}
+    </>
   );
 };
 
@@ -863,6 +1114,65 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
     };
   }, [handleRefresh]);
 
+  const immediate = useMotionImmediate();
+  const predictViewKey = selectedEvent
+    ? `ev:${selectedEvent.eventId}`
+    : searchOpen
+      ? "search"
+      : `cat:${category}`;
+  const prevPredictViewRef = useRef<{ key: string; wasEvent: boolean } | null>(null);
+  const [predictViewSpring] = useSpring(() => {
+    const prev = prevPredictViewRef.current;
+    const isEventNow = Boolean(selectedEvent);
+    prevPredictViewRef.current = { key: predictViewKey, wasEvent: isEventNow };
+    if (!prev) {
+      return {
+        from: { opacity: 1, x: 0, y: 0 },
+        to: { opacity: 1, x: 0, y: 0 },
+        immediate: true,
+      };
+    }
+    const fromState =
+      isEventNow && !prev.wasEvent
+        ? { opacity: 0.45, x: 16, y: 0 }
+        : !isEventNow && prev.wasEvent
+          ? { opacity: 0.55, x: -14, y: 0 }
+          : { opacity: 0.72, x: 0, y: 5 };
+    return {
+      from: fromState,
+      to: { opacity: 1, x: 0, y: 0 },
+      reset: true,
+      config: isEventNow !== prev.wasEvent ? SPRING_SHEET : SPRING_SNAPPY,
+      immediate,
+    };
+  }, [predictViewKey]);
+
+  const [searchBarSpring] = useSpring(
+    () => ({
+      from: { opacity: searchOpen ? 0 : 1, x: searchOpen ? 10 : 0 },
+      to: { opacity: 1, x: 0 },
+      reset: searchOpen,
+      config: SPRING_SNAPPY,
+      immediate,
+    }),
+    [searchOpen],
+  );
+
+  const claimableCount = useMemo(() => positions.filter((p) => p.claimable).length, [positions]);
+  const visiblePositions = useMemo(
+    () => positions.slice(0, Math.max(4, claimableCount)),
+    [positions, claimableCount],
+  );
+  const positionTransitions = useTransition(visiblePositions, {
+    keys: (p) => p.id,
+    initial: { opacity: 1, y: 0 },
+    from: { opacity: 0, y: 6 },
+    enter: { opacity: 1, y: 0 },
+    leave: { opacity: 0, y: -4 },
+    config: SPRING_SHEET,
+    immediate,
+  });
+
   if (receipt) {
     const failed = receipt.status === "failed";
     const pending = receipt.status === "pending";
@@ -1102,7 +1412,7 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
         }}
       >
         {searchOpen ? (
-          <div
+          <animated.div
             className="cal-lg-token"
             style={{
               flex: 1,
@@ -1112,6 +1422,8 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
               gap: 6,
               borderColor: "rgba(100,217,231,0.45)",
               minWidth: 0,
+              opacity: searchBarSpring.opacity,
+              transform: searchBarSpring.x.to((x) => `translate3d(${x}px, 0, 0)`),
             }}
           >
             <Search size={12} color="#64D9E7" style={{ flexShrink: 0 }} />
@@ -1155,7 +1467,7 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
             >
               <X size={12} />
             </button>
-          </div>
+          </animated.div>
         ) : (
           <div
             style={{
@@ -1231,155 +1543,24 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
         )}
       </div>
 
-      {/* 2A. 5-MINUTE CRYPTO ROUNDS VIEW */}
-      {!isEventBrowseMode &&
-        !selectedEvent &&
-        (() => {
-          const is5mLoading = loadingRounds && !activeRound;
-          const left5mColumn = (
-            <div style={{ display: "flex", flexDirection: "column", gap: 10, minWidth: 0 }}>
-              {/* Compact Asset Chips + Live Countdown (in wide view, chips move to the right Live 5m Board) */}
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 8,
-                }}
-              >
-                {wide ? (
-                  <span
-                    style={{
-                      fontSize: 10.5,
-                      fontWeight: 700,
-                      letterSpacing: "0.06em",
-                      color: "#7C8594",
-                      textTransform: "uppercase",
-                    }}
-                  >
-                    Active 5m Round
-                  </span>
-                ) : (
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 5,
-                      overflowX: "auto",
-                      scrollbarWidth: "none",
-                      minWidth: 0,
-                      flex: 1,
-                      paddingRight: rounds.length > 3 ? 14 : 0,
-                      WebkitMaskImage:
-                        rounds.length > 3
-                          ? "linear-gradient(to right, #000 0%, #000 calc(100% - 22px), transparent 100%)"
-                          : undefined,
-                      maskImage:
-                        rounds.length > 3
-                          ? "linear-gradient(to right, #000 0%, #000 calc(100% - 22px), transparent 100%)"
-                          : undefined,
-                    }}
-                  >
-                    {rounds.length > 0 ? (
-                      rounds.slice(0, 6).map((r) => {
-                        const selected = activeRound?.eventId === r.eventId;
-                        return (
-                          <button
-                            key={r.eventId}
-                            type="button"
-                            className={`cal-lg-chip ${selected ? "cal-lg-chip--cyan" : ""}`}
-                            style={{
-                              height: 26,
-                              padding: "0 8px 0 6px",
-                              fontSize: 11,
-                              flexShrink: 0,
-                            }}
-                            onClick={() => onSelectSymbol(r.symbol)}
-                          >
-                            <AssetIcon symbol={r.symbol} size={14} />
-                            <span>{r.symbol}</span>
-                          </button>
-                        );
-                      })
-                    ) : is5mLoading ? (
-                      [26, 28, 26, 34].map((labelW, idx) => (
-                        <span
-                          key={idx}
-                          className="cal-lg-chip"
-                          aria-hidden="true"
-                          style={{
-                            height: 26,
-                            padding: "0 8px 0 6px",
-                            flexShrink: 0,
-                            pointerEvents: "none",
-                            gap: 5,
-                          }}
-                        >
-                          <span
-                            className="cal-shimmer"
-                            style={{ width: 14, height: 14, borderRadius: 999 }}
-                          />
-                          <span
-                            className="cal-shimmer cal-shimmer--soft"
-                            style={{ width: labelW, height: 10, borderRadius: 4 }}
-                          />
-                        </span>
-                      ))
-                    ) : (
-                      <span style={{ fontSize: 11, color: "#8B93A1" }}>
-                        {roundsError || "No live 5m rounds"}
-                      </span>
-                    )}
-                  </div>
-                )}
-
-                {is5mLoading ? (
-                  <span
-                    className="cal-shimmer cal-shimmer--cyan"
-                    aria-hidden="true"
-                    style={{
-                      width: 66,
-                      height: 26,
-                      borderRadius: 999,
-                      border: "1px solid rgba(100,217,231,0.22)",
-                      flexShrink: 0,
-                    }}
-                  />
-                ) : (
-                  <span
-                    className={`cal-lg-chip cal-tabular ${urgent ? "" : "cal-lg-chip--cyan"}`}
-                    style={{
-                      height: 26,
-                      padding: "0 9px",
-                      fontSize: 11,
-                      fontWeight: 700,
-                      flexShrink: 0,
-                      ...(urgent
-                        ? {
-                            color: "#FF766B",
-                            borderColor: "rgba(255,118,107,0.45)",
-                            background: "rgba(255,118,107,0.12)",
-                          }
-                        : {}),
-                    }}
-                  >
-                    <Clock size={11} />
-                    {activeRound ? formatCountdown(remainingSec) : "05:00"}
-                  </span>
-                )}
-              </div>
-
-              {/* Main 5m UP / DOWN Liquid Glass Card */}
-              <div
-                className="cal-lg-card"
-                aria-busy={is5mLoading || undefined}
-                style={{
-                  padding: "13px 13px 12px",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 11,
-                }}
-              >
+      {/* 2. Main Predict View Body (directional spring on category switch & event drill-in/back) */}
+      <animated.div
+        style={{
+          opacity: predictViewSpring.opacity,
+          transform: to(
+            [predictViewSpring.x, predictViewSpring.y],
+            (x, y) => `translate3d(${x}px, ${y}px, 0)`,
+          ),
+        }}
+      >
+        {/* 2A. 5-MINUTE CRYPTO ROUNDS VIEW */}
+        {!isEventBrowseMode &&
+          !selectedEvent &&
+          (() => {
+            const is5mLoading = loadingRounds && !activeRound;
+            const left5mColumn = (
+              <div style={{ display: "flex", flexDirection: "column", gap: 10, minWidth: 0 }}>
+                {/* Compact Asset Chips + Live Countdown (in wide view, chips move to the right Live 5m Board) */}
                 <div
                   style={{
                     display: "flex",
@@ -1388,1315 +1569,474 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
                     gap: 8,
                   }}
                 >
-                  {is5mLoading ? (
-                    <>
-                      <div style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0 }}>
-                        <span
-                          className="cal-shimmer"
-                          aria-hidden="true"
-                          style={{ width: 18, height: 18, borderRadius: 999, flexShrink: 0 }}
-                        />
-                        <span
-                          className="cal-shimmer"
-                          aria-hidden="true"
-                          style={{ width: 142, height: 14, borderRadius: 5 }}
-                        />
-                      </div>
-                      <span
-                        className="cal-shimmer cal-shimmer--soft"
-                        aria-hidden="true"
-                        style={{ width: 52, height: 10, borderRadius: 4, flexShrink: 0 }}
-                      />
-                    </>
+                  {wide ? (
+                    <span
+                      style={{
+                        fontSize: 10.5,
+                        fontWeight: 700,
+                        letterSpacing: "0.06em",
+                        color: "#7C8594",
+                        textTransform: "uppercase",
+                      }}
+                    >
+                      Active 5m Round
+                    </span>
                   ) : (
-                    <>
-                      <div style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0 }}>
-                        <AssetIcon symbol={activeRound?.symbol || symbol} size={18} />
-                        <span
-                          style={{
-                            fontSize: 13.5,
-                            fontWeight: 700,
-                            color: "#F5F7FA",
-                            whiteSpace: "nowrap",
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                          }}
-                        >
-                          {activeRound
-                            ? `${activeRound.symbol} 5m Up or Down`
-                            : `${symbol} 5m Round`}
-                        </span>
-                      </div>
-                      {activeRound && activeRound.volumeUsd > 0 && (
-                        <span
-                          className="cal-tabular"
-                          style={{ fontSize: 10.5, color: "#7C8594", flexShrink: 0 }}
-                        >
-                          Vol {formatCompactUsd(activeRound.volumeUsd)}
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 5,
+                        overflowX: "auto",
+                        scrollbarWidth: "none",
+                        minWidth: 0,
+                        flex: 1,
+                        paddingRight: rounds.length > 3 ? 14 : 0,
+                        WebkitMaskImage:
+                          rounds.length > 3
+                            ? "linear-gradient(to right, #000 0%, #000 calc(100% - 22px), transparent 100%)"
+                            : undefined,
+                        maskImage:
+                          rounds.length > 3
+                            ? "linear-gradient(to right, #000 0%, #000 calc(100% - 22px), transparent 100%)"
+                            : undefined,
+                      }}
+                    >
+                      {rounds.length > 0 ? (
+                        rounds.slice(0, 6).map((r) => {
+                          const selected = activeRound?.eventId === r.eventId;
+                          return (
+                            <button
+                              key={r.eventId}
+                              type="button"
+                              className={`cal-lg-chip ${selected ? "cal-lg-chip--cyan" : ""}`}
+                              style={{
+                                height: 26,
+                                padding: "0 8px 0 6px",
+                                fontSize: 11,
+                                flexShrink: 0,
+                              }}
+                              onClick={() => onSelectSymbol(r.symbol)}
+                            >
+                              <AssetIcon symbol={r.symbol} size={14} />
+                              <span>{r.symbol}</span>
+                            </button>
+                          );
+                        })
+                      ) : is5mLoading ? (
+                        [26, 28, 26, 34].map((labelW, idx) => (
+                          <span
+                            key={idx}
+                            className="cal-lg-chip"
+                            aria-hidden="true"
+                            style={{
+                              height: 26,
+                              padding: "0 8px 0 6px",
+                              flexShrink: 0,
+                              pointerEvents: "none",
+                              gap: 5,
+                            }}
+                          >
+                            <span
+                              className="cal-shimmer"
+                              style={{ width: 14, height: 14, borderRadius: 999 }}
+                            />
+                            <span
+                              className="cal-shimmer cal-shimmer--soft"
+                              style={{ width: labelW, height: 10, borderRadius: 4 }}
+                            />
+                          </span>
+                        ))
+                      ) : (
+                        <span style={{ fontSize: 11, color: "#8B93A1" }}>
+                          {roundsError || "No live 5m rounds"}
                         </span>
                       )}
-                    </>
+                    </div>
                   )}
-                </div>
 
-                {is5mLoading ? (
-                  <div
-                    style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}
-                    aria-hidden="true"
-                  >
-                    {[
-                      { tint: "cal-shimmer--lime", labelW: 36 },
-                      { tint: "cal-shimmer--coral", labelW: 50 },
-                    ].map((side, idx) => (
-                      <div
-                        key={idx}
-                        className="cal-predict-side"
-                        style={{
-                          padding: "11px 11px 10px",
-                          borderRadius: 14,
-                          border: "1px solid rgba(255,255,255,0.08)",
-                          background: "rgba(255,255,255,0.03)",
-                          display: "flex",
-                          flexDirection: "column",
-                          alignItems: "flex-start",
-                          gap: 6,
-                        }}
-                      >
-                        <div
-                          style={{
-                            width: "100%",
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "space-between",
-                          }}
-                        >
-                          <span
-                            className={`cal-shimmer ${side.tint}`}
-                            style={{ width: side.labelW, height: 13, borderRadius: 5 }}
-                          />
-                          <span
-                            className="cal-shimmer cal-shimmer--soft"
-                            style={{ width: 32, height: 11, borderRadius: 4 }}
-                          />
-                        </div>
-                        <span
-                          className="cal-shimmer"
-                          style={{ width: 46, height: 22, borderRadius: 6 }}
-                        />
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-                    <button
-                      type="button"
-                      className={`cal-predict-side ${isUp ? "cal-predict-side--up" : ""}`}
-                      onClick={() => setIsUp(true)}
+                  {is5mLoading ? (
+                    <span
+                      className="cal-shimmer cal-shimmer--cyan"
+                      aria-hidden="true"
                       style={{
-                        padding: "11px 11px 10px",
-                        borderRadius: 14,
-                        border: isUp
-                          ? "1px solid rgba(196,245,100,0.62)"
-                          : "1px solid rgba(255,255,255,0.09)",
-                        background: isUp
-                          ? "radial-gradient(120% 100% at 15% 0%, rgba(196,245,100,0.22), rgba(18,24,18,0.55) 75%)"
-                          : "rgba(255,255,255,0.03)",
-                        boxShadow: isUp
-                          ? "inset 0 1px 0 rgba(255,255,255,0.26), 0 8px 20px rgba(196,245,100,0.12)"
-                          : "inset 0 1px 0 rgba(255,255,255,0.08)",
-                        display: "flex",
-                        flexDirection: "column",
-                        alignItems: "flex-start",
-                        gap: 4,
-                        textAlign: "left",
-                        transition:
-                          "border-color 140ms ease, background 140ms ease, transform 120ms ease",
+                        width: 66,
+                        height: 26,
+                        borderRadius: 999,
+                        border: "1px solid rgba(100,217,231,0.22)",
+                        flexShrink: 0,
+                      }}
+                    />
+                  ) : (
+                    <span
+                      className={`cal-lg-chip cal-tabular ${urgent ? "" : "cal-lg-chip--cyan"}`}
+                      style={{
+                        height: 26,
+                        padding: "0 9px",
+                        fontSize: 11,
+                        fontWeight: 700,
+                        flexShrink: 0,
+                        ...(urgent
+                          ? {
+                              color: "#FF766B",
+                              borderColor: "rgba(255,118,107,0.45)",
+                              background: "rgba(255,118,107,0.12)",
+                            }
+                          : {}),
                       }}
                     >
-                      <div
-                        style={{
-                          width: "100%",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                        }}
-                      >
-                        <span
-                          style={{
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: 3,
-                            fontSize: 12,
-                            fontWeight: 700,
-                            color: isUp ? "#C4F564" : "#B7C0CE",
-                          }}
-                        >
-                          <ArrowUpRight size={13} />
-                          UP
-                        </span>
-                        <span
-                          className="cal-tabular"
-                          style={{ fontSize: 11, color: "#8B93A1", fontWeight: 600 }}
-                        >
-                          {activeRound?.upMultiplier
-                            ? `${activeRound.upMultiplier.toFixed(2)}×`
-                            : "—"}
-                        </span>
-                      </div>
-                      <div
-                        className="cal-tabular"
-                        style={{
-                          fontSize: 19,
-                          fontWeight: 700,
-                          letterSpacing: "-0.02em",
-                          color: isUp ? "#C4F564" : "#F5F7FA",
-                        }}
-                      >
-                        {activeRound ? formatCents(upOdds) : "—"}
-                      </div>
-                    </button>
-
-                    <button
-                      type="button"
-                      className={`cal-predict-side ${!isUp ? "cal-predict-side--down" : ""}`}
-                      onClick={() => setIsUp(false)}
-                      style={{
-                        padding: "11px 11px 10px",
-                        borderRadius: 14,
-                        border: !isUp
-                          ? "1px solid rgba(255,118,107,0.62)"
-                          : "1px solid rgba(255,255,255,0.09)",
-                        background: !isUp
-                          ? "radial-gradient(120% 100% at 85% 0%, rgba(255,118,107,0.22), rgba(26,16,18,0.58) 75%)"
-                          : "rgba(255,255,255,0.03)",
-                        boxShadow: !isUp
-                          ? "inset 0 1px 0 rgba(255,255,255,0.22), 0 8px 20px rgba(255,118,107,0.14)"
-                          : "inset 0 1px 0 rgba(255,255,255,0.08)",
-                        display: "flex",
-                        flexDirection: "column",
-                        alignItems: "flex-start",
-                        gap: 4,
-                        textAlign: "left",
-                        transition:
-                          "border-color 140ms ease, background 140ms ease, transform 120ms ease",
-                      }}
-                    >
-                      <div
-                        style={{
-                          width: "100%",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                        }}
-                      >
-                        <span
-                          style={{
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: 3,
-                            fontSize: 12,
-                            fontWeight: 700,
-                            color: !isUp ? "#FF766B" : "#B7C0CE",
-                          }}
-                        >
-                          <ArrowDownRight size={13} />
-                          DOWN
-                        </span>
-                        <span
-                          className="cal-tabular"
-                          style={{ fontSize: 11, color: "#8B93A1", fontWeight: 600 }}
-                        >
-                          {activeRound?.downMultiplier
-                            ? `${activeRound.downMultiplier.toFixed(2)}×`
-                            : "—"}
-                        </span>
-                      </div>
-                      <div
-                        className="cal-tabular"
-                        style={{
-                          fontSize: 19,
-                          fontWeight: 700,
-                          letterSpacing: "-0.02em",
-                          color: !isUp ? "#FF766B" : "#F5F7FA",
-                        }}
-                      >
-                        {activeRound ? formatCents(downOdds) : "—"}
-                      </div>
-                    </button>
-                  </div>
-                )}
-
-                {/* Dual-Tone Probability Split Bar */}
-                {is5mLoading ? (
-                  <div
-                    className="cal-shimmer"
-                    aria-hidden="true"
-                    style={{ width: "100%", height: 5, borderRadius: 999 }}
-                  />
-                ) : (
-                  <SpringOddsBar pct={upPct} />
-                )}
-
-                {renderStakeRow(est5mPayout, is5mLoading)}
-              </div>
-
-              {((!is5mLoading && (validationError || gasBlocker)) ||
-                (insufficientFunds && attemptedInsufficient)) && (
-                <div
-                  style={{
-                    fontSize: 11,
-                    color: insufficientFunds && attemptedInsufficient ? "#FF766B" : "#F5B942",
-                    textAlign: "center",
-                    marginTop: -4,
-                    marginBottom: -4,
-                  }}
-                >
-                  {(!is5mLoading && (validationError || gasBlocker)) ||
-                    `Insufficient funds ($${Math.max(0, knownPredictBalance ?? 0).toFixed(2)} USDC available).`}
-                </div>
-              )}
-
-              <SlideToConfirm
-                label={
-                  hasWallet
-                    ? `Slide to Predict ${isUp ? "UP" : "DOWN"} · $${
-                        Number.isFinite(parsedAmount) && parsedAmount > 0
-                          ? Math.round(parsedAmount)
-                          : "—"
-                      }`
-                    : "Connect wallet to predict"
-                }
-                tint={isUp ? "#C4F564" : "#FF766B"}
-                onTint={isUp ? "#070A06" : "#FFFFFF"}
-                enabled={
-                  hasWallet && !validationError && !gasBlocker && !insufficientFunds && !submitting
-                }
-                working={submitting}
-                onConfirm={() => void executePrediction()}
-                onDisabledAttempt={() => {
-                  if (insufficientFunds) setAttemptedInsufficient(true);
-                }}
-              />
-            </div>
-          );
-
-          if (!wide) return left5mColumn;
-
-          return (
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "minmax(0, 1.22fr) minmax(192px, 0.78fr)",
-                gap: 11,
-                alignItems: "start",
-              }}
-            >
-              {left5mColumn}
-
-              {/* Right Rail (Wide): Live 5m Markets Board */}
-              <div
-                className="cal-lg-card"
-                style={{
-                  padding: "11px 11px 10px",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 7,
-                  minWidth: 0,
-                }}
-              >
-                <div
-                  style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}
-                >
-                  <span
-                    style={{
-                      fontSize: 10,
-                      fontWeight: 700,
-                      letterSpacing: "0.07em",
-                      color: "#8B93A1",
-                    }}
-                  >
-                    LIVE 5M MARKETS
-                  </span>
-                  {rounds.length > 0 && (
-                    <span className="cal-tabular" style={{ fontSize: 10, color: "#6E7582" }}>
-                      {rounds.length} live
+                      <Clock size={11} />
+                      {activeRound ? formatCountdown(remainingSec) : "05:00"}
                     </span>
                   )}
                 </div>
 
-                {is5mLoading ? (
-                  <div
-                    style={{ display: "flex", flexDirection: "column", gap: 6 }}
-                    aria-hidden="true"
-                  >
-                    {[0, 1, 2, 3].map((idx) => (
-                      <div
-                        key={idx}
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          padding: "7px 8px",
-                          borderRadius: 10,
-                          background: "rgba(255,255,255,0.03)",
-                          border: "1px solid rgba(255,255,255,0.06)",
-                        }}
-                      >
-                        <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
-                          <span
-                            className="cal-shimmer"
-                            style={{ width: 16, height: 16, borderRadius: 999 }}
-                          />
-                          <span
-                            className="cal-shimmer"
-                            style={{ width: 32, height: 11, borderRadius: 4 }}
-                          />
-                        </div>
-                        <div style={{ display: "flex", gap: 4 }}>
-                          <span
-                            className="cal-shimmer cal-shimmer--lime"
-                            style={{ width: 34, height: 18, borderRadius: 6 }}
-                          />
-                          <span
-                            className="cal-shimmer cal-shimmer--coral"
-                            style={{ width: 34, height: 18, borderRadius: 6 }}
-                          />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                ) : rounds.length === 0 ? (
-                  <div style={{ fontSize: 11, color: "#7C8594", padding: "8px 2px" }}>
-                    {roundsError || "No active 5m rounds right now."}
-                  </div>
-                ) : (
-                  <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-                    {rounds.slice(0, 8).map((r) => {
-                      const selected = activeRound?.eventId === r.eventId;
-                      return (
-                        <button
-                          key={r.eventId}
-                          type="button"
-                          onClick={() => onSelectSymbol(r.symbol)}
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "space-between",
-                            gap: 8,
-                            width: "100%",
-                            padding: "7px 8px",
-                            borderRadius: 10,
-                            border: selected
-                              ? "1px solid rgba(100,217,231,0.42)"
-                              : "1px solid rgba(255,255,255,0.06)",
-                            background: selected
-                              ? "rgba(100,217,231,0.09)"
-                              : "rgba(255,255,255,0.03)",
-                            textAlign: "left",
-                            cursor: "pointer",
-                          }}
-                        >
-                          <span
-                            style={{
-                              display: "inline-flex",
-                              alignItems: "center",
-                              gap: 7,
-                              minWidth: 0,
-                            }}
-                          >
-                            <AssetIcon symbol={r.symbol} size={16} />
-                            <span
-                              style={{
-                                fontSize: 12,
-                                fontWeight: 700,
-                                color: selected ? "#FFFFFF" : "#D6DCE6",
-                              }}
-                            >
-                              {r.symbol}
-                            </span>
-                          </span>
-                          <span
-                            className="cal-tabular"
-                            style={{
-                              display: "inline-flex",
-                              alignItems: "center",
-                              gap: 4,
-                              flexShrink: 0,
-                            }}
-                          >
-                            <span
-                              style={{
-                                padding: "2px 6px",
-                                borderRadius: 6,
-                                background: "rgba(196,245,100,0.11)",
-                                color: "#C4F564",
-                                fontSize: 10,
-                                fontWeight: 700,
-                              }}
-                            >
-                              {formatCents(r.upPriceUsd)}
-                            </span>
-                            <span
-                              style={{
-                                padding: "2px 6px",
-                                borderRadius: 6,
-                                background: "rgba(255,118,107,0.1)",
-                                color: "#FF766B",
-                                fontSize: 10,
-                                fontWeight: 700,
-                              }}
-                            >
-                              {formatCents(r.downPriceUsd)}
-                            </span>
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            </div>
-          );
-        })()}
-
-      {/* 2B. REAL-WORLD EVENTS BROWSE FEED (News / World / Sports / Macro / Culture / Tech / Search) */}
-      {isEventBrowseMode &&
-        !selectedEvent &&
-        (() => {
-          const showEventSkeletons = loadingEvents && events.length === 0;
-          const hasOverflowFade = !wide && (showEventSkeletons || events.length > 2);
-          const eventSkeletons = wide
-            ? [
-                { titleW: "78%", metaW: [46, 30, 56], rows: ["36%", "28%"] },
-                { titleW: "84%", metaW: [40, 30, 52], rows: ["30%", "24%"] },
-                { titleW: "68%", metaW: [48, 34, 58], rows: ["44%", "34%"] },
-                { titleW: "74%", metaW: [42, 30, 50], rows: ["34%", "26%"] },
-              ]
-            : [
-                { titleW: "78%", metaW: [46, 30, 56], rows: ["36%", "28%"] },
-                { titleW: "84%", metaW: [40, 30, 52], rows: ["30%", "24%"] },
-                { titleW: "68%", metaW: [48, 34, 58], rows: ["44%", "34%"] },
-              ];
-          return (
-            <div
-              className="cal-scroll cal-predict-events-grid"
-              aria-busy={showEventSkeletons || undefined}
-              aria-label={showEventSkeletons ? "Loading prediction markets" : undefined}
-              style={{
-                maxHeight:
-                  surface === "sidepanel"
-                    ? "calc(100vh - 148px)"
-                    : wide
-                      ? "calc(100vh - 142px)"
-                      : 344,
-                overflowY: "auto",
-                paddingRight: 2,
-                paddingBottom: hasOverflowFade ? 14 : 4,
-                WebkitMaskImage: hasOverflowFade
-                  ? "linear-gradient(to bottom, #000 0%, #000 calc(100% - 22px), transparent 100%)"
-                  : undefined,
-                maskImage: hasOverflowFade
-                  ? "linear-gradient(to bottom, #000 0%, #000 calc(100% - 22px), transparent 100%)"
-                  : undefined,
-              }}
-            >
-              {showEventSkeletons ? (
-                eventSkeletons.map((skel, idx) => (
-                  <div
-                    key={idx}
-                    className="cal-lg-card"
-                    aria-hidden="true"
-                    style={{
-                      padding: "10px 11px",
-                      borderRadius: 15,
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: 8,
-                    }}
-                  >
-                    {/* Exact Event Header Shape: 28×28 rx-8 icon + title + compact metadata */}
-                    <div
-                      style={{ display: "flex", alignItems: "flex-start", gap: 9, width: "100%" }}
-                    >
-                      <span
-                        className="cal-shimmer"
-                        style={{
-                          width: 28,
-                          height: 28,
-                          borderRadius: 8,
-                          flexShrink: 0,
-                        }}
-                      />
-                      <div
-                        style={{
-                          flex: 1,
-                          minWidth: 0,
-                          display: "flex",
-                          flexDirection: "column",
-                          gap: 5,
-                          paddingTop: 1,
-                        }}
-                      >
-                        <span
-                          className="cal-shimmer"
-                          style={{ width: skel.titleW, height: 13, borderRadius: 5 }}
-                        />
-                        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                          {skel.metaW.map((w, mIdx) => (
-                            <span
-                              key={mIdx}
-                              className="cal-shimmer cal-shimmer--soft"
-                              style={{ width: w, height: 9, borderRadius: 4 }}
-                            />
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Exact Outcome Rows Shape: 2 pill rows with left label + right [¢] [No] buttons */}
-                    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                      {skel.rows.map((rowW, rIdx) => (
-                        <div
-                          key={rIdx}
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "space-between",
-                            gap: 8,
-                            padding: "4px 6px 4px 8px",
-                            borderRadius: 10,
-                            background: "rgba(255,255,255,0.035)",
-                            border: "1px solid rgba(255,255,255,0.06)",
-                          }}
-                        >
-                          <span
-                            className="cal-shimmer"
-                            style={{ width: rowW, height: 12, borderRadius: 5 }}
-                          />
-                          <div
-                            style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}
-                          >
-                            <span
-                              className="cal-shimmer cal-shimmer--lime"
-                              style={{
-                                width: 40,
-                                height: 22,
-                                borderRadius: 7,
-                                border: "1px solid rgba(196,245,100,0.18)",
-                              }}
-                            />
-                            <span
-                              className="cal-shimmer cal-shimmer--coral"
-                              style={{
-                                width: 32,
-                                height: 22,
-                                borderRadius: 7,
-                                border: "1px solid rgba(255,118,107,0.16)",
-                              }}
-                            />
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ))
-              ) : eventsError && events.length === 0 ? (
+                {/* Main 5m UP / DOWN Liquid Glass Card */}
                 <div
                   className="cal-lg-card"
+                  aria-busy={is5mLoading || undefined}
                   style={{
-                    gridColumn: "1 / -1",
-                    padding: "18px 14px",
-                    textAlign: "center",
+                    padding: "13px 13px 12px",
                     display: "flex",
                     flexDirection: "column",
-                    alignItems: "center",
-                    gap: 8,
+                    gap: 11,
                   }}
                 >
-                  <div style={{ fontSize: 12, color: "#A5AEBB" }}>{eventsError}</div>
-                  <button
-                    type="button"
-                    className="cal-lg-chip cal-lg-chip--cyan"
-                    style={{ height: 28, padding: "0 12px", fontSize: 11 }}
-                    onClick={handleRefresh}
-                  >
-                    Retry
-                  </button>
-                </div>
-              ) : events.length === 0 ? (
-                <div
-                  className="cal-lg-card"
-                  style={{
-                    gridColumn: "1 / -1",
-                    padding: "20px 14px",
-                    textAlign: "center",
-                    fontSize: 12,
-                    color: "#8B93A1",
-                  }}
-                >
-                  {searchOpen
-                    ? searchQuery.trim().length < 2
-                      ? "Type at least 2 characters to search Jupiter markets."
-                      : `No active markets found for “${searchQuery.trim()}”.`
-                    : `No active ${activeCategoryLabel.toLowerCase()} markets right now.`}
-                </div>
-              ) : (
-                events.slice(0, 12).map((ev, evIdx) => {
-                  const closeLabel = formatShortDate(ev.closeTimeSec);
-                  const primaryMarket = ev.markets[0];
-                  return (
-                    <div
-                      key={ev.eventId}
-                      className="cal-lg-card"
-                      style={{
-                        padding: "10px 11px",
-                        borderRadius: 15,
-                        display: "flex",
-                        flexDirection: "column",
-                        gap: 8,
-                      }}
-                    >
-                      {/* Event Header */}
-                      <button
-                        type="button"
-                        onClick={() => openEventTicket(ev)}
-                        style={{
-                          display: "flex",
-                          alignItems: "flex-start",
-                          gap: 9,
-                          width: "100%",
-                          border: "none",
-                          background: "transparent",
-                          padding: 0,
-                          textAlign: "left",
-                          cursor: "pointer",
-                        }}
-                      >
-                        <EventThumb
-                          imageUrl={ev.imageUrl}
-                          category={ev.category}
-                          size={28}
-                          eager={evIdx < 5}
-                        />
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <div
-                            style={{
-                              fontSize: 12.5,
-                              fontWeight: 600,
-                              color: "#F5F7FA",
-                              lineHeight: 1.3,
-                              display: "-webkit-box",
-                              WebkitLineClamp: 2,
-                              WebkitBoxOrient: "vertical",
-                              overflow: "hidden",
-                            }}
-                          >
-                            {ev.title}
-                          </div>
-                          <div
-                            className="cal-tabular"
-                            style={{
-                              marginTop: 2,
-                              fontSize: 10,
-                              color: "#7C8594",
-                              display: "flex",
-                              alignItems: "center",
-                              gap: 6,
-                            }}
-                          >
-                            {ev.volumeUsd > 0 && <span>{formatCompactUsd(ev.volumeUsd)} vol</span>}
-                            {closeLabel && <span>· {closeLabel}</span>}
-                            {!ev.isBinary && ev.totalOpenMarkets > 2 && (
-                              <span>· {ev.totalOpenMarkets} outcomes</span>
-                            )}
-                          </div>
-                        </div>
-                      </button>
-
-                      {/* Quick Outcome / YES-NO Action Row */}
-                      {ev.isBinary && primaryMarket ? (
-                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              openEventTicket(ev, { marketId: primaryMarket.marketId, isYes: true })
-                            }
-                            className="cal-tabular"
-                            style={{
-                              height: 28,
-                              borderRadius: 10,
-                              border: "1px solid rgba(196,245,100,0.3)",
-                              background: "rgba(196,245,100,0.09)",
-                              color: "#C4F564",
-                              fontSize: 11.5,
-                              fontWeight: 700,
-                              display: "flex",
-                              alignItems: "center",
-                              justifyContent: "space-between",
-                              padding: "0 10px",
-                            }}
-                          >
-                            <span>Yes</span>
-                            <span>{formatCents(primaryMarket.yesPriceUsd)}</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              openEventTicket(ev, {
-                                marketId: primaryMarket.marketId,
-                                isYes: false,
-                              })
-                            }
-                            className="cal-tabular"
-                            style={{
-                              height: 28,
-                              borderRadius: 10,
-                              border: "1px solid rgba(255,118,107,0.3)",
-                              background: "rgba(255,118,107,0.09)",
-                              color: "#FF766B",
-                              fontSize: 11.5,
-                              fontWeight: 700,
-                              display: "flex",
-                              alignItems: "center",
-                              justifyContent: "space-between",
-                              padding: "0 10px",
-                            }}
-                          >
-                            <span>No</span>
-                            <span>{formatCents(primaryMarket.noPriceUsd)}</span>
-                          </button>
-                        </div>
-                      ) : (
-                        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                          {ev.markets.slice(0, 2).map((m) => (
-                            <div
-                              key={m.marketId}
-                              style={{
-                                display: "flex",
-                                alignItems: "center",
-                                justifyContent: "space-between",
-                                gap: 8,
-                                padding: "4px 6px 4px 8px",
-                                borderRadius: 10,
-                                background: "rgba(255,255,255,0.035)",
-                                border: "1px solid rgba(255,255,255,0.06)",
-                              }}
-                            >
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  openEventTicket(ev, { marketId: m.marketId, isYes: true })
-                                }
-                                style={{
-                                  flex: 1,
-                                  minWidth: 0,
-                                  border: "none",
-                                  background: "transparent",
-                                  padding: 0,
-                                  textAlign: "left",
-                                  fontSize: 11.5,
-                                  fontWeight: 600,
-                                  color: "#D6DCE6",
-                                  whiteSpace: "nowrap",
-                                  overflow: "hidden",
-                                  textOverflow: "ellipsis",
-                                }}
-                              >
-                                {m.title}
-                              </button>
-                              <div
-                                style={{
-                                  display: "flex",
-                                  alignItems: "center",
-                                  gap: 4,
-                                  flexShrink: 0,
-                                }}
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    openEventTicket(ev, { marketId: m.marketId, isYes: true })
-                                  }
-                                  className="cal-tabular"
-                                  style={{
-                                    height: 22,
-                                    padding: "0 8px",
-                                    borderRadius: 7,
-                                    border: "1px solid rgba(196,245,100,0.28)",
-                                    background: "rgba(196,245,100,0.1)",
-                                    color: "#C4F564",
-                                    fontSize: 10.5,
-                                    fontWeight: 700,
-                                  }}
-                                >
-                                  {formatCents(m.yesPriceUsd)}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    openEventTicket(ev, { marketId: m.marketId, isYes: false })
-                                  }
-                                  className="cal-tabular"
-                                  style={{
-                                    height: 22,
-                                    padding: "0 7px",
-                                    borderRadius: 7,
-                                    border: "1px solid rgba(255,118,107,0.26)",
-                                    background: "rgba(255,118,107,0.08)",
-                                    color: "#FF766B",
-                                    fontSize: 10.5,
-                                    fontWeight: 700,
-                                  }}
-                                >
-                                  No
-                                </button>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          );
-        })()}
-
-      {/* 2C. FOCUSED REAL-WORLD EVENT TRADE TICKET */}
-      {selectedEvent &&
-        activeEventMarket &&
-        (() => {
-          const hasMultiOutcomes = !selectedEvent.isBinary && selectedEvent.markets.length > 1;
-          const otherEvents = events
-            .filter((ev) => ev.eventId !== selectedEvent.eventId)
-            .slice(0, 6);
-          const ticketColumn = (
-            <div style={{ display: "flex", flexDirection: "column", gap: 10, minWidth: 0 }}>
-              {/* Compact Back Row */}
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 8,
-                }}
-              >
-                <button
-                  type="button"
-                  className="cal-lg-chip"
-                  style={{ height: 26, padding: "0 9px 0 7px", fontSize: 11, gap: 4 }}
-                  onClick={() => {
-                    setSelectedEvent(null);
-                    setQuote(null);
-                  }}
-                >
-                  <ArrowLeft size={11} />
-                  <span>{searchOpen ? "Search" : activeCategoryLabel}</span>
-                </button>
-
-                <span className="cal-tabular" style={{ fontSize: 10.5, color: "#7C8594" }}>
-                  {selectedEvent.volumeUsd > 0
-                    ? `${formatCompactUsd(selectedEvent.volumeUsd)} vol`
-                    : ""}
-                  {formatShortDate(selectedEvent.closeTimeSec)
-                    ? ` · ${formatShortDate(selectedEvent.closeTimeSec)}`
-                    : ""}
-                </span>
-              </div>
-
-              {/* Focused Event Liquid Glass Card */}
-              <div
-                className="cal-lg-card"
-                style={{
-                  padding: "13px 13px 12px",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 11,
-                }}
-              >
-                <div style={{ display: "flex", alignItems: "flex-start", gap: 9 }}>
-                  <EventThumb
-                    imageUrl={selectedEvent.imageUrl}
-                    category={selectedEvent.category}
-                    size={28}
-                    eager
-                  />
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div
-                      style={{
-                        fontSize: 13,
-                        fontWeight: 700,
-                        color: "#F5F7FA",
-                        lineHeight: 1.3,
-                        display: "-webkit-box",
-                        WebkitLineClamp: 2,
-                        WebkitBoxOrient: "vertical",
-                        overflow: "hidden",
-                      }}
-                    >
-                      {selectedEvent.title}
-                    </div>
-                    {wide && hasMultiOutcomes && (
-                      <div
-                        style={{ fontSize: 11, color: "#64D9E7", fontWeight: 600, marginTop: 2 }}
-                      >
-                        {activeEventMarket.title}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* Multi-Outcome Switcher Pills (compact view only; wide view uses the dedicated right Outcomes rail) */}
-                {!wide && hasMultiOutcomes && (
                   <div
                     style={{
                       display: "flex",
                       alignItems: "center",
-                      gap: 5,
-                      overflowX: "auto",
-                      scrollbarWidth: "none",
-                      paddingRight: selectedEvent.markets.length > 2 ? 14 : 0,
-                      WebkitMaskImage:
-                        selectedEvent.markets.length > 2
-                          ? "linear-gradient(to right, #000 0%, #000 calc(100% - 20px), transparent 100%)"
-                          : undefined,
-                      maskImage:
-                        selectedEvent.markets.length > 2
-                          ? "linear-gradient(to right, #000 0%, #000 calc(100% - 20px), transparent 100%)"
-                          : undefined,
+                      justifyContent: "space-between",
+                      gap: 8,
                     }}
                   >
-                    {selectedEvent.markets.slice(0, 8).map((m) => {
-                      const active = m.marketId === activeEventMarket.marketId;
-                      return (
-                        <button
-                          key={m.marketId}
-                          type="button"
-                          className={`cal-lg-chip cal-tabular ${active ? "cal-lg-chip--cyan" : ""}`}
+                    {is5mLoading ? (
+                      <>
+                        <div style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0 }}>
+                          <span
+                            className="cal-shimmer"
+                            aria-hidden="true"
+                            style={{ width: 18, height: 18, borderRadius: 999, flexShrink: 0 }}
+                          />
+                          <span
+                            className="cal-shimmer"
+                            aria-hidden="true"
+                            style={{ width: 142, height: 14, borderRadius: 5 }}
+                          />
+                        </div>
+                        <span
+                          className="cal-shimmer cal-shimmer--soft"
+                          aria-hidden="true"
+                          style={{ width: 52, height: 10, borderRadius: 4, flexShrink: 0 }}
+                        />
+                      </>
+                    ) : (
+                      <>
+                        <div style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0 }}>
+                          <AssetIcon symbol={activeRound?.symbol || symbol} size={18} />
+                          <span
+                            style={{
+                              fontSize: 13.5,
+                              fontWeight: 700,
+                              color: "#F5F7FA",
+                              whiteSpace: "nowrap",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                            }}
+                          >
+                            {activeRound
+                              ? `${activeRound.symbol} 5m Up or Down`
+                              : `${symbol} 5m Round`}
+                          </span>
+                        </div>
+                        {activeRound && activeRound.volumeUsd > 0 && (
+                          <span
+                            className="cal-tabular"
+                            style={{ fontSize: 10.5, color: "#7C8594", flexShrink: 0 }}
+                          >
+                            Vol {formatCompactUsd(activeRound.volumeUsd)}
+                          </span>
+                        )}
+                      </>
+                    )}
+                  </div>
+
+                  {is5mLoading ? (
+                    <div
+                      style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}
+                      aria-hidden="true"
+                    >
+                      {[
+                        { tint: "cal-shimmer--lime", labelW: 36 },
+                        { tint: "cal-shimmer--coral", labelW: 50 },
+                      ].map((side, idx) => (
+                        <div
+                          key={idx}
+                          className="cal-predict-side"
                           style={{
-                            height: 26,
-                            padding: "0 9px",
-                            fontSize: 11,
-                            flexShrink: 0,
-                            gap: 5,
-                          }}
-                          onClick={() => {
-                            setSelectedMarketId(m.marketId);
-                            setQuote(null);
+                            padding: "11px 11px 10px",
+                            borderRadius: 14,
+                            border: "1px solid rgba(255,255,255,0.08)",
+                            background: "rgba(255,255,255,0.03)",
+                            display: "flex",
+                            flexDirection: "column",
+                            alignItems: "flex-start",
+                            gap: 6,
                           }}
                         >
-                          <span
-                            style={{ maxWidth: 120, overflow: "hidden", textOverflow: "ellipsis" }}
-                          >
-                            {m.title}
-                          </span>
-                          <strong style={{ color: active ? "#64D9E7" : "#8B93A1" }}>
-                            {formatCents(m.yesPriceUsd)}
-                          </strong>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {/* Tactile YES / NO Cards */}
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-                  <button
-                    type="button"
-                    className={`cal-predict-side ${eventIsYes ? "cal-predict-side--up" : ""}`}
-                    onClick={() => setEventIsYes(true)}
-                    style={{
-                      padding: "11px 11px 10px",
-                      borderRadius: 14,
-                      border: eventIsYes
-                        ? "1px solid rgba(196,245,100,0.62)"
-                        : "1px solid rgba(255,255,255,0.09)",
-                      background: eventIsYes
-                        ? "radial-gradient(120% 100% at 15% 0%, rgba(196,245,100,0.22), rgba(18,24,18,0.55) 75%)"
-                        : "rgba(255,255,255,0.03)",
-                      boxShadow: eventIsYes
-                        ? "inset 0 1px 0 rgba(255,255,255,0.26), 0 8px 20px rgba(196,245,100,0.12)"
-                        : "inset 0 1px 0 rgba(255,255,255,0.08)",
-                      display: "flex",
-                      flexDirection: "column",
-                      alignItems: "flex-start",
-                      gap: 4,
-                      textAlign: "left",
-                    }}
-                  >
-                    <div
-                      style={{
-                        width: "100%",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                      }}
-                    >
-                      <span
-                        style={{
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: 3,
-                          fontSize: 12,
-                          fontWeight: 700,
-                          color: eventIsYes ? "#C4F564" : "#B7C0CE",
-                        }}
-                      >
-                        <Check size={13} />
-                        YES
-                      </span>
-                      <span
-                        className="cal-tabular"
-                        style={{ fontSize: 11, color: "#8B93A1", fontWeight: 600 }}
-                      >
-                        {activeEventMarket.yesMultiplier
-                          ? `${activeEventMarket.yesMultiplier.toFixed(2)}×`
-                          : "—"}
-                      </span>
-                    </div>
-                    <div
-                      className="cal-tabular"
-                      style={{
-                        fontSize: 19,
-                        fontWeight: 700,
-                        letterSpacing: "-0.02em",
-                        color: eventIsYes ? "#C4F564" : "#F5F7FA",
-                      }}
-                    >
-                      {formatCents(evYesOdds)}
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    className={`cal-predict-side ${!eventIsYes ? "cal-predict-side--down" : ""}`}
-                    onClick={() => setEventIsYes(false)}
-                    style={{
-                      padding: "11px 11px 10px",
-                      borderRadius: 14,
-                      border: !eventIsYes
-                        ? "1px solid rgba(255,118,107,0.62)"
-                        : "1px solid rgba(255,255,255,0.09)",
-                      background: !eventIsYes
-                        ? "radial-gradient(120% 100% at 85% 0%, rgba(255,118,107,0.22), rgba(26,16,18,0.58) 75%)"
-                        : "rgba(255,255,255,0.03)",
-                      boxShadow: !eventIsYes
-                        ? "inset 0 1px 0 rgba(255,255,255,0.22), 0 8px 20px rgba(255,118,107,0.14)"
-                        : "inset 0 1px 0 rgba(255,255,255,0.08)",
-                      display: "flex",
-                      flexDirection: "column",
-                      alignItems: "flex-start",
-                      gap: 4,
-                      textAlign: "left",
-                    }}
-                  >
-                    <div
-                      style={{
-                        width: "100%",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                      }}
-                    >
-                      <span
-                        style={{
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: 3,
-                          fontSize: 12,
-                          fontWeight: 700,
-                          color: !eventIsYes ? "#FF766B" : "#B7C0CE",
-                        }}
-                      >
-                        <X size={13} />
-                        NO
-                      </span>
-                      <span
-                        className="cal-tabular"
-                        style={{ fontSize: 11, color: "#8B93A1", fontWeight: 600 }}
-                      >
-                        {activeEventMarket.noMultiplier
-                          ? `${activeEventMarket.noMultiplier.toFixed(2)}×`
-                          : "—"}
-                      </span>
-                    </div>
-                    <div
-                      className="cal-tabular"
-                      style={{
-                        fontSize: 19,
-                        fontWeight: 700,
-                        letterSpacing: "-0.02em",
-                        color: !eventIsYes ? "#FF766B" : "#F5F7FA",
-                      }}
-                    >
-                      {formatCents(evNoOdds)}
-                    </div>
-                  </button>
-                </div>
-
-                {/* Dual-Tone Probability Split Bar */}
-                <SpringOddsBar pct={evYesPct} />
-
-                {renderStakeRow(estEventPayout)}
-              </div>
-
-              {(validationError || gasBlocker || (insufficientFunds && attemptedInsufficient)) && (
-                <div
-                  style={{
-                    fontSize: 11,
-                    color: insufficientFunds && attemptedInsufficient ? "#FF766B" : "#F5B942",
-                    textAlign: "center",
-                    marginTop: -4,
-                    marginBottom: -4,
-                  }}
-                >
-                  {validationError ??
-                    gasBlocker ??
-                    `Insufficient funds ($${Math.max(0, knownPredictBalance ?? 0).toFixed(2)} USDC available).`}
-                </div>
-              )}
-
-              <SlideToConfirm
-                label={
-                  hasWallet
-                    ? `Slide to Buy ${eventIsYes ? "YES" : "NO"} · $${
-                        Number.isFinite(parsedAmount) && parsedAmount > 0
-                          ? Math.round(parsedAmount)
-                          : "—"
-                      }`
-                    : "Connect wallet to predict"
-                }
-                tint={eventIsYes ? "#C4F564" : "#FF766B"}
-                onTint={eventIsYes ? "#070A06" : "#FFFFFF"}
-                enabled={
-                  hasWallet && !validationError && !gasBlocker && !insufficientFunds && !submitting
-                }
-                working={submitting}
-                onConfirm={() => void executePrediction()}
-                onDisabledAttempt={() => {
-                  if (insufficientFunds) setAttemptedInsufficient(true);
-                }}
-              />
-            </div>
-          );
-
-          if (!wide) return ticketColumn;
-
-          return (
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "minmax(0, 1.22fr) minmax(195px, 0.78fr)",
-                gap: 11,
-                alignItems: "start",
-              }}
-            >
-              {ticketColumn}
-
-              {/* Right Rail (Wide): All Outcomes selector OR quick-switch Other Markets */}
-              <div
-                className="cal-lg-card"
-                style={{
-                  padding: "11px 11px 10px",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 7,
-                  minWidth: 0,
-                }}
-              >
-                {hasMultiOutcomes ? (
-                  <>
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                      }}
-                    >
-                      <span
-                        style={{
-                          fontSize: 10,
-                          fontWeight: 700,
-                          letterSpacing: "0.07em",
-                          color: "#8B93A1",
-                        }}
-                      >
-                        OUTCOMES
-                      </span>
-                      <span className="cal-tabular" style={{ fontSize: 10, color: "#6E7582" }}>
-                        {selectedEvent.markets.length}
-                      </span>
-                    </div>
-                    <div
-                      className="cal-scroll"
-                      style={{
-                        display: "flex",
-                        flexDirection: "column",
-                        gap: 4,
-                        maxHeight: 280,
-                        overflowY: "auto",
-                      }}
-                    >
-                      {selectedEvent.markets.slice(0, 16).map((m) => {
-                        const active = m.marketId === activeEventMarket.marketId;
-                        return (
-                          <button
-                            key={m.marketId}
-                            type="button"
-                            onClick={() => {
-                              setSelectedMarketId(m.marketId);
-                              setQuote(null);
-                            }}
+                          <div
                             style={{
+                              width: "100%",
                               display: "flex",
                               alignItems: "center",
                               justifyContent: "space-between",
-                              gap: 8,
-                              width: "100%",
-                              padding: "6px 8px",
-                              borderRadius: 9,
-                              border: active
-                                ? "1px solid rgba(100,217,231,0.42)"
-                                : "1px solid rgba(255,255,255,0.06)",
-                              background: active
-                                ? "rgba(100,217,231,0.09)"
-                                : "rgba(255,255,255,0.03)",
-                              textAlign: "left",
-                              cursor: "pointer",
                             }}
                           >
                             <span
-                              style={{
-                                fontSize: 11.5,
-                                fontWeight: 600,
-                                color: active ? "#FFFFFF" : "#D6DCE6",
-                                overflow: "hidden",
-                                textOverflow: "ellipsis",
-                                whiteSpace: "nowrap",
-                                minWidth: 0,
-                              }}
-                            >
-                              {m.title}
-                            </span>
+                              className={`cal-shimmer ${side.tint}`}
+                              style={{ width: side.labelW, height: 13, borderRadius: 5 }}
+                            />
                             <span
-                              className="cal-tabular"
-                              style={{
-                                fontSize: 10.5,
-                                fontWeight: 700,
-                                color: active ? "#64D9E7" : "#C4F564",
-                                flexShrink: 0,
-                              }}
-                            >
-                              {formatCents(m.yesPriceUsd)}
-                            </span>
-                          </button>
-                        );
-                      })}
+                              className="cal-shimmer cal-shimmer--soft"
+                              style={{ width: 32, height: 11, borderRadius: 4 }}
+                            />
+                          </div>
+                          <span
+                            className="cal-shimmer"
+                            style={{ width: 46, height: 22, borderRadius: 6 }}
+                          />
+                        </div>
+                      ))}
                     </div>
-                  </>
-                ) : (
-                  <>
+                  ) : (
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                      <button
+                        type="button"
+                        className={`cal-predict-side ${isUp ? "cal-predict-side--up" : ""}`}
+                        onClick={() => setIsUp(true)}
+                        style={{
+                          padding: "11px 11px 10px",
+                          borderRadius: 14,
+                          border: isUp
+                            ? "1px solid rgba(196,245,100,0.62)"
+                            : "1px solid rgba(255,255,255,0.09)",
+                          background: isUp
+                            ? "radial-gradient(120% 100% at 15% 0%, rgba(196,245,100,0.22), rgba(18,24,18,0.55) 75%)"
+                            : "rgba(255,255,255,0.03)",
+                          boxShadow: isUp
+                            ? "inset 0 1px 0 rgba(255,255,255,0.26), 0 8px 20px rgba(196,245,100,0.12)"
+                            : "inset 0 1px 0 rgba(255,255,255,0.08)",
+                          display: "flex",
+                          flexDirection: "column",
+                          alignItems: "flex-start",
+                          gap: 4,
+                          textAlign: "left",
+                          transition:
+                            "border-color 140ms ease, background 140ms ease, transform 120ms ease",
+                        }}
+                      >
+                        <div
+                          style={{
+                            width: "100%",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                          }}
+                        >
+                          <span
+                            style={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: 3,
+                              fontSize: 12,
+                              fontWeight: 700,
+                              color: isUp ? "#C4F564" : "#B7C0CE",
+                            }}
+                          >
+                            <ArrowUpRight size={13} />
+                            UP
+                          </span>
+                          <span
+                            className="cal-tabular"
+                            style={{ fontSize: 11, color: "#8B93A1", fontWeight: 600 }}
+                          >
+                            {activeRound?.upMultiplier
+                              ? `${activeRound.upMultiplier.toFixed(2)}×`
+                              : "—"}
+                          </span>
+                        </div>
+                        <div
+                          className="cal-tabular"
+                          style={{
+                            fontSize: 19,
+                            fontWeight: 700,
+                            letterSpacing: "-0.02em",
+                            color: isUp ? "#C4F564" : "#F5F7FA",
+                          }}
+                        >
+                          {activeRound ? formatCents(upOdds) : "—"}
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        className={`cal-predict-side ${!isUp ? "cal-predict-side--down" : ""}`}
+                        onClick={() => setIsUp(false)}
+                        style={{
+                          padding: "11px 11px 10px",
+                          borderRadius: 14,
+                          border: !isUp
+                            ? "1px solid rgba(255,118,107,0.62)"
+                            : "1px solid rgba(255,255,255,0.09)",
+                          background: !isUp
+                            ? "radial-gradient(120% 100% at 85% 0%, rgba(255,118,107,0.22), rgba(26,16,18,0.58) 75%)"
+                            : "rgba(255,255,255,0.03)",
+                          boxShadow: !isUp
+                            ? "inset 0 1px 0 rgba(255,255,255,0.22), 0 8px 20px rgba(255,118,107,0.14)"
+                            : "inset 0 1px 0 rgba(255,255,255,0.08)",
+                          display: "flex",
+                          flexDirection: "column",
+                          alignItems: "flex-start",
+                          gap: 4,
+                          textAlign: "left",
+                          transition:
+                            "border-color 140ms ease, background 140ms ease, transform 120ms ease",
+                        }}
+                      >
+                        <div
+                          style={{
+                            width: "100%",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                          }}
+                        >
+                          <span
+                            style={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: 3,
+                              fontSize: 12,
+                              fontWeight: 700,
+                              color: !isUp ? "#FF766B" : "#B7C0CE",
+                            }}
+                          >
+                            <ArrowDownRight size={13} />
+                            DOWN
+                          </span>
+                          <span
+                            className="cal-tabular"
+                            style={{ fontSize: 11, color: "#8B93A1", fontWeight: 600 }}
+                          >
+                            {activeRound?.downMultiplier
+                              ? `${activeRound.downMultiplier.toFixed(2)}×`
+                              : "—"}
+                          </span>
+                        </div>
+                        <div
+                          className="cal-tabular"
+                          style={{
+                            fontSize: 19,
+                            fontWeight: 700,
+                            letterSpacing: "-0.02em",
+                            color: !isUp ? "#FF766B" : "#F5F7FA",
+                          }}
+                        >
+                          {activeRound ? formatCents(downOdds) : "—"}
+                        </div>
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Dual-Tone Probability Split Bar */}
+                  {is5mLoading ? (
+                    <div
+                      className="cal-shimmer"
+                      aria-hidden="true"
+                      style={{ width: "100%", height: 5, borderRadius: 999 }}
+                    />
+                  ) : (
+                    <SpringOddsBar pct={upPct} />
+                  )}
+
+                  {renderStakeRow(est5mPayout, is5mLoading)}
+                </div>
+
+                {((!is5mLoading && (validationError || gasBlocker)) ||
+                  (insufficientFunds && attemptedInsufficient)) && (
+                  <div
+                    style={{
+                      fontSize: 11,
+                      color: insufficientFunds && attemptedInsufficient ? "#FF766B" : "#F5B942",
+                      textAlign: "center",
+                      marginTop: -4,
+                      marginBottom: -4,
+                    }}
+                  >
+                    {(!is5mLoading && (validationError || gasBlocker)) ||
+                      `Insufficient funds ($${Math.max(0, knownPredictBalance ?? 0).toFixed(2)} USDC available).`}
+                  </div>
+                )}
+
+                <SlideToConfirm
+                  label={
+                    hasWallet
+                      ? `Slide to Predict ${isUp ? "UP" : "DOWN"} · $${
+                          Number.isFinite(parsedAmount) && parsedAmount > 0
+                            ? Math.round(parsedAmount)
+                            : "—"
+                        }`
+                      : "Connect wallet to predict"
+                  }
+                  tint={isUp ? "#C4F564" : "#FF766B"}
+                  onTint={isUp ? "#070A06" : "#FFFFFF"}
+                  enabled={
+                    hasWallet &&
+                    !validationError &&
+                    !gasBlocker &&
+                    !insufficientFunds &&
+                    !submitting
+                  }
+                  working={submitting}
+                  onConfirm={() => void executePrediction()}
+                  onDisabledAttempt={() => {
+                    if (insufficientFunds) setAttemptedInsufficient(true);
+                  }}
+                />
+              </div>
+            );
+
+            if (!wide) return left5mColumn;
+
+            return (
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "minmax(0, 1.22fr) minmax(192px, 0.78fr)",
+                  gap: 11,
+                  alignItems: "start",
+                }}
+              >
+                {left5mColumn}
+
+                {/* Right Rail (Wide): Live 5m Markets Board */}
+                <div
+                  className="cal-lg-card"
+                  style={{
+                    padding: "11px 11px 10px",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 7,
+                    minWidth: 0,
+                  }}
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                    }}
+                  >
                     <span
                       style={{
                         fontSize: 10,
@@ -2705,51 +2045,845 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
                         color: "#8B93A1",
                       }}
                     >
-                      MORE {activeCategoryLabel.toUpperCase()}
+                      LIVE 5M MARKETS
                     </span>
-                    <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-                      {otherEvents.map((ev) => (
-                        <button
-                          key={ev.eventId}
-                          type="button"
-                          onClick={() => openEventTicket(ev)}
+                    {rounds.length > 0 && (
+                      <span className="cal-tabular" style={{ fontSize: 10, color: "#6E7582" }}>
+                        {rounds.length} live
+                      </span>
+                    )}
+                  </div>
+
+                  {is5mLoading ? (
+                    <div
+                      style={{ display: "flex", flexDirection: "column", gap: 6 }}
+                      aria-hidden="true"
+                    >
+                      {[0, 1, 2, 3].map((idx) => (
+                        <div
+                          key={idx}
                           style={{
                             display: "flex",
                             alignItems: "center",
-                            gap: 7,
-                            width: "100%",
-                            padding: "6px 7px",
-                            borderRadius: 9,
-                            border: "1px solid rgba(255,255,255,0.06)",
+                            justifyContent: "space-between",
+                            padding: "7px 8px",
+                            borderRadius: 10,
                             background: "rgba(255,255,255,0.03)",
-                            textAlign: "left",
-                            cursor: "pointer",
+                            border: "1px solid rgba(255,255,255,0.06)",
                           }}
                         >
-                          <EventThumb imageUrl={ev.imageUrl} category={ev.category} size={22} />
-                          <span
-                            style={{
-                              flex: 1,
-                              minWidth: 0,
-                              fontSize: 11,
-                              fontWeight: 600,
-                              color: "#D6DCE6",
-                              overflow: "hidden",
-                              textOverflow: "ellipsis",
-                              whiteSpace: "nowrap",
-                            }}
-                          >
-                            {ev.title}
-                          </span>
-                        </button>
+                          <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
+                            <span
+                              className="cal-shimmer"
+                              style={{ width: 16, height: 16, borderRadius: 999 }}
+                            />
+                            <span
+                              className="cal-shimmer"
+                              style={{ width: 32, height: 11, borderRadius: 4 }}
+                            />
+                          </div>
+                          <div style={{ display: "flex", gap: 4 }}>
+                            <span
+                              className="cal-shimmer cal-shimmer--lime"
+                              style={{ width: 34, height: 18, borderRadius: 6 }}
+                            />
+                            <span
+                              className="cal-shimmer cal-shimmer--coral"
+                              style={{ width: 34, height: 18, borderRadius: 6 }}
+                            />
+                          </div>
+                        </div>
                       ))}
                     </div>
-                  </>
+                  ) : rounds.length === 0 ? (
+                    <div style={{ fontSize: 11, color: "#7C8594", padding: "8px 2px" }}>
+                      {roundsError || "No active 5m rounds right now."}
+                    </div>
+                  ) : (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                      {rounds.slice(0, 8).map((r) => {
+                        const selected = activeRound?.eventId === r.eventId;
+                        return (
+                          <button
+                            key={r.eventId}
+                            type="button"
+                            onClick={() => onSelectSymbol(r.symbol)}
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              gap: 8,
+                              width: "100%",
+                              padding: "7px 8px",
+                              borderRadius: 10,
+                              border: selected
+                                ? "1px solid rgba(100,217,231,0.42)"
+                                : "1px solid rgba(255,255,255,0.06)",
+                              background: selected
+                                ? "rgba(100,217,231,0.09)"
+                                : "rgba(255,255,255,0.03)",
+                              textAlign: "left",
+                              cursor: "pointer",
+                            }}
+                          >
+                            <span
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: 7,
+                                minWidth: 0,
+                              }}
+                            >
+                              <AssetIcon symbol={r.symbol} size={16} />
+                              <span
+                                style={{
+                                  fontSize: 12,
+                                  fontWeight: 700,
+                                  color: selected ? "#FFFFFF" : "#D6DCE6",
+                                }}
+                              >
+                                {r.symbol}
+                              </span>
+                            </span>
+                            <span
+                              className="cal-tabular"
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: 4,
+                                flexShrink: 0,
+                              }}
+                            >
+                              <span
+                                style={{
+                                  padding: "2px 6px",
+                                  borderRadius: 6,
+                                  background: "rgba(196,245,100,0.11)",
+                                  color: "#C4F564",
+                                  fontSize: 10,
+                                  fontWeight: 700,
+                                }}
+                              >
+                                {formatCents(r.upPriceUsd)}
+                              </span>
+                              <span
+                                style={{
+                                  padding: "2px 6px",
+                                  borderRadius: 6,
+                                  background: "rgba(255,118,107,0.1)",
+                                  color: "#FF766B",
+                                  fontSize: 10,
+                                  fontWeight: 700,
+                                }}
+                              >
+                                {formatCents(r.downPriceUsd)}
+                              </span>
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+
+        {/* 2B. REAL-WORLD EVENTS BROWSE FEED (News / World / Sports / Macro / Culture / Tech / Search) */}
+        {isEventBrowseMode &&
+          !selectedEvent &&
+          (() => {
+            const showEventSkeletons = loadingEvents && events.length === 0;
+            const hasOverflowFade = !wide && (showEventSkeletons || events.length > 2);
+            const eventSkeletons = wide
+              ? [
+                  { titleW: "78%", metaW: [46, 30, 56], rows: ["36%", "28%"] },
+                  { titleW: "84%", metaW: [40, 30, 52], rows: ["30%", "24%"] },
+                  { titleW: "68%", metaW: [48, 34, 58], rows: ["44%", "34%"] },
+                  { titleW: "74%", metaW: [42, 30, 50], rows: ["34%", "26%"] },
+                ]
+              : [
+                  { titleW: "78%", metaW: [46, 30, 56], rows: ["36%", "28%"] },
+                  { titleW: "84%", metaW: [40, 30, 52], rows: ["30%", "24%"] },
+                  { titleW: "68%", metaW: [48, 34, 58], rows: ["44%", "34%"] },
+                ];
+            return (
+              <div
+                className="cal-scroll cal-predict-events-grid"
+                aria-busy={showEventSkeletons || undefined}
+                aria-label={showEventSkeletons ? "Loading prediction markets" : undefined}
+                style={{
+                  maxHeight:
+                    surface === "sidepanel"
+                      ? "calc(100vh - 148px)"
+                      : wide
+                        ? "calc(100vh - 142px)"
+                        : 344,
+                  overflowY: "auto",
+                  paddingRight: 2,
+                  paddingBottom: hasOverflowFade ? 14 : 4,
+                  WebkitMaskImage: hasOverflowFade
+                    ? "linear-gradient(to bottom, #000 0%, #000 calc(100% - 22px), transparent 100%)"
+                    : undefined,
+                  maskImage: hasOverflowFade
+                    ? "linear-gradient(to bottom, #000 0%, #000 calc(100% - 22px), transparent 100%)"
+                    : undefined,
+                }}
+              >
+                {showEventSkeletons ? (
+                  eventSkeletons.map((skel, idx) => (
+                    <div
+                      key={idx}
+                      className="cal-lg-card"
+                      aria-hidden="true"
+                      style={{
+                        padding: "10px 11px",
+                        borderRadius: 15,
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 8,
+                      }}
+                    >
+                      {/* Exact Event Header Shape: 28×28 rx-8 icon + title + compact metadata */}
+                      <div
+                        style={{ display: "flex", alignItems: "flex-start", gap: 9, width: "100%" }}
+                      >
+                        <span
+                          className="cal-shimmer"
+                          style={{
+                            width: 28,
+                            height: 28,
+                            borderRadius: 8,
+                            flexShrink: 0,
+                          }}
+                        />
+                        <div
+                          style={{
+                            flex: 1,
+                            minWidth: 0,
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: 5,
+                            paddingTop: 1,
+                          }}
+                        >
+                          <span
+                            className="cal-shimmer"
+                            style={{ width: skel.titleW, height: 13, borderRadius: 5 }}
+                          />
+                          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                            {skel.metaW.map((w, mIdx) => (
+                              <span
+                                key={mIdx}
+                                className="cal-shimmer cal-shimmer--soft"
+                                style={{ width: w, height: 9, borderRadius: 4 }}
+                              />
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Exact Outcome Rows Shape: 2 pill rows with left label + right [¢] [No] buttons */}
+                      <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                        {skel.rows.map((rowW, rIdx) => (
+                          <div
+                            key={rIdx}
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              gap: 8,
+                              padding: "4px 6px 4px 8px",
+                              borderRadius: 10,
+                              background: "rgba(255,255,255,0.035)",
+                              border: "1px solid rgba(255,255,255,0.06)",
+                            }}
+                          >
+                            <span
+                              className="cal-shimmer"
+                              style={{ width: rowW, height: 12, borderRadius: 5 }}
+                            />
+                            <div
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                gap: 4,
+                                flexShrink: 0,
+                              }}
+                            >
+                              <span
+                                className="cal-shimmer cal-shimmer--lime"
+                                style={{
+                                  width: 40,
+                                  height: 22,
+                                  borderRadius: 7,
+                                  border: "1px solid rgba(196,245,100,0.18)",
+                                }}
+                              />
+                              <span
+                                className="cal-shimmer cal-shimmer--coral"
+                                style={{
+                                  width: 32,
+                                  height: 22,
+                                  borderRadius: 7,
+                                  border: "1px solid rgba(255,118,107,0.16)",
+                                }}
+                              />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))
+                ) : eventsError && events.length === 0 ? (
+                  <div
+                    className="cal-lg-card"
+                    style={{
+                      gridColumn: "1 / -1",
+                      padding: "18px 14px",
+                      textAlign: "center",
+                      display: "flex",
+                      flexDirection: "column",
+                      alignItems: "center",
+                      gap: 8,
+                    }}
+                  >
+                    <div style={{ fontSize: 12, color: "#A5AEBB" }}>{eventsError}</div>
+                    <button
+                      type="button"
+                      className="cal-lg-chip cal-lg-chip--cyan"
+                      style={{ height: 28, padding: "0 12px", fontSize: 11 }}
+                      onClick={handleRefresh}
+                    >
+                      Retry
+                    </button>
+                  </div>
+                ) : events.length === 0 ? (
+                  <div
+                    className="cal-lg-card"
+                    style={{
+                      gridColumn: "1 / -1",
+                      padding: "20px 14px",
+                      textAlign: "center",
+                      fontSize: 12,
+                      color: "#8B93A1",
+                    }}
+                  >
+                    {searchOpen
+                      ? searchQuery.trim().length < 2
+                        ? "Type at least 2 characters to search Jupiter markets."
+                        : `No active markets found for “${searchQuery.trim()}”.`
+                      : `No active ${activeCategoryLabel.toLowerCase()} markets right now.`}
+                  </div>
+                ) : (
+                  <PredictEventCardList
+                    events={events}
+                    listKey={searchOpen ? `q:${searchQuery.trim().toLowerCase()}` : `c:${category}`}
+                    onOpenEvent={openEventTicket}
+                  />
                 )}
               </div>
-            </div>
-          );
-        })()}
+            );
+          })()}
+
+        {/* 2C. FOCUSED REAL-WORLD EVENT TRADE TICKET */}
+        {selectedEvent &&
+          activeEventMarket &&
+          (() => {
+            const hasMultiOutcomes = !selectedEvent.isBinary && selectedEvent.markets.length > 1;
+            const otherEvents = events
+              .filter((ev) => ev.eventId !== selectedEvent.eventId)
+              .slice(0, 6);
+            const ticketColumn = (
+              <div style={{ display: "flex", flexDirection: "column", gap: 10, minWidth: 0 }}>
+                {/* Compact Back Row */}
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 8,
+                  }}
+                >
+                  <button
+                    type="button"
+                    className="cal-lg-chip"
+                    style={{ height: 26, padding: "0 9px 0 7px", fontSize: 11, gap: 4 }}
+                    onClick={() => {
+                      setSelectedEvent(null);
+                      setQuote(null);
+                    }}
+                  >
+                    <ArrowLeft size={11} />
+                    <span>{searchOpen ? "Search" : activeCategoryLabel}</span>
+                  </button>
+
+                  <span className="cal-tabular" style={{ fontSize: 10.5, color: "#7C8594" }}>
+                    {selectedEvent.volumeUsd > 0
+                      ? `${formatCompactUsd(selectedEvent.volumeUsd)} vol`
+                      : ""}
+                    {formatShortDate(selectedEvent.closeTimeSec)
+                      ? ` · ${formatShortDate(selectedEvent.closeTimeSec)}`
+                      : ""}
+                  </span>
+                </div>
+
+                {/* Focused Event Liquid Glass Card */}
+                <div
+                  className="cal-lg-card"
+                  style={{
+                    padding: "13px 13px 12px",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 11,
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "flex-start", gap: 9 }}>
+                    <EventThumb
+                      imageUrl={selectedEvent.imageUrl}
+                      category={selectedEvent.category}
+                      size={28}
+                      eager
+                    />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div
+                        style={{
+                          fontSize: 13,
+                          fontWeight: 700,
+                          color: "#F5F7FA",
+                          lineHeight: 1.3,
+                          display: "-webkit-box",
+                          WebkitLineClamp: 2,
+                          WebkitBoxOrient: "vertical",
+                          overflow: "hidden",
+                        }}
+                      >
+                        {selectedEvent.title}
+                      </div>
+                      {wide && hasMultiOutcomes && (
+                        <div
+                          style={{ fontSize: 11, color: "#64D9E7", fontWeight: 600, marginTop: 2 }}
+                        >
+                          {activeEventMarket.title}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Multi-Outcome Switcher Pills (compact view only; wide view uses the dedicated right Outcomes rail) */}
+                  {!wide && hasMultiOutcomes && (
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 5,
+                        overflowX: "auto",
+                        scrollbarWidth: "none",
+                        paddingRight: selectedEvent.markets.length > 2 ? 14 : 0,
+                        WebkitMaskImage:
+                          selectedEvent.markets.length > 2
+                            ? "linear-gradient(to right, #000 0%, #000 calc(100% - 20px), transparent 100%)"
+                            : undefined,
+                        maskImage:
+                          selectedEvent.markets.length > 2
+                            ? "linear-gradient(to right, #000 0%, #000 calc(100% - 20px), transparent 100%)"
+                            : undefined,
+                      }}
+                    >
+                      {selectedEvent.markets.slice(0, 8).map((m) => {
+                        const active = m.marketId === activeEventMarket.marketId;
+                        return (
+                          <button
+                            key={m.marketId}
+                            type="button"
+                            className={`cal-lg-chip cal-tabular ${active ? "cal-lg-chip--cyan" : ""}`}
+                            style={{
+                              height: 26,
+                              padding: "0 9px",
+                              fontSize: 11,
+                              flexShrink: 0,
+                              gap: 5,
+                            }}
+                            onClick={() => {
+                              setSelectedMarketId(m.marketId);
+                              setQuote(null);
+                            }}
+                          >
+                            <span
+                              style={{
+                                maxWidth: 120,
+                                overflow: "hidden",
+                                textOverflow: "ellipsis",
+                              }}
+                            >
+                              {m.title}
+                            </span>
+                            <strong style={{ color: active ? "#64D9E7" : "#8B93A1" }}>
+                              {formatCents(m.yesPriceUsd)}
+                            </strong>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Tactile YES / NO Cards */}
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                    <button
+                      type="button"
+                      className={`cal-predict-side ${eventIsYes ? "cal-predict-side--up" : ""}`}
+                      onClick={() => setEventIsYes(true)}
+                      style={{
+                        padding: "11px 11px 10px",
+                        borderRadius: 14,
+                        border: eventIsYes
+                          ? "1px solid rgba(196,245,100,0.62)"
+                          : "1px solid rgba(255,255,255,0.09)",
+                        background: eventIsYes
+                          ? "radial-gradient(120% 100% at 15% 0%, rgba(196,245,100,0.22), rgba(18,24,18,0.55) 75%)"
+                          : "rgba(255,255,255,0.03)",
+                        boxShadow: eventIsYes
+                          ? "inset 0 1px 0 rgba(255,255,255,0.26), 0 8px 20px rgba(196,245,100,0.12)"
+                          : "inset 0 1px 0 rgba(255,255,255,0.08)",
+                        display: "flex",
+                        flexDirection: "column",
+                        alignItems: "flex-start",
+                        gap: 4,
+                        textAlign: "left",
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: "100%",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                        }}
+                      >
+                        <span
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 3,
+                            fontSize: 12,
+                            fontWeight: 700,
+                            color: eventIsYes ? "#C4F564" : "#B7C0CE",
+                          }}
+                        >
+                          <Check size={13} />
+                          YES
+                        </span>
+                        <span
+                          className="cal-tabular"
+                          style={{ fontSize: 11, color: "#8B93A1", fontWeight: 600 }}
+                        >
+                          {activeEventMarket.yesMultiplier
+                            ? `${activeEventMarket.yesMultiplier.toFixed(2)}×`
+                            : "—"}
+                        </span>
+                      </div>
+                      <div
+                        className="cal-tabular"
+                        style={{
+                          fontSize: 19,
+                          fontWeight: 700,
+                          letterSpacing: "-0.02em",
+                          color: eventIsYes ? "#C4F564" : "#F5F7FA",
+                        }}
+                      >
+                        {formatCents(evYesOdds)}
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      className={`cal-predict-side ${!eventIsYes ? "cal-predict-side--down" : ""}`}
+                      onClick={() => setEventIsYes(false)}
+                      style={{
+                        padding: "11px 11px 10px",
+                        borderRadius: 14,
+                        border: !eventIsYes
+                          ? "1px solid rgba(255,118,107,0.62)"
+                          : "1px solid rgba(255,255,255,0.09)",
+                        background: !eventIsYes
+                          ? "radial-gradient(120% 100% at 85% 0%, rgba(255,118,107,0.22), rgba(26,16,18,0.58) 75%)"
+                          : "rgba(255,255,255,0.03)",
+                        boxShadow: !eventIsYes
+                          ? "inset 0 1px 0 rgba(255,255,255,0.22), 0 8px 20px rgba(255,118,107,0.14)"
+                          : "inset 0 1px 0 rgba(255,255,255,0.08)",
+                        display: "flex",
+                        flexDirection: "column",
+                        alignItems: "flex-start",
+                        gap: 4,
+                        textAlign: "left",
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: "100%",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                        }}
+                      >
+                        <span
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 3,
+                            fontSize: 12,
+                            fontWeight: 700,
+                            color: !eventIsYes ? "#FF766B" : "#B7C0CE",
+                          }}
+                        >
+                          <X size={13} />
+                          NO
+                        </span>
+                        <span
+                          className="cal-tabular"
+                          style={{ fontSize: 11, color: "#8B93A1", fontWeight: 600 }}
+                        >
+                          {activeEventMarket.noMultiplier
+                            ? `${activeEventMarket.noMultiplier.toFixed(2)}×`
+                            : "—"}
+                        </span>
+                      </div>
+                      <div
+                        className="cal-tabular"
+                        style={{
+                          fontSize: 19,
+                          fontWeight: 700,
+                          letterSpacing: "-0.02em",
+                          color: !eventIsYes ? "#FF766B" : "#F5F7FA",
+                        }}
+                      >
+                        {formatCents(evNoOdds)}
+                      </div>
+                    </button>
+                  </div>
+
+                  {/* Dual-Tone Probability Split Bar */}
+                  <SpringOddsBar pct={evYesPct} />
+
+                  {renderStakeRow(estEventPayout)}
+                </div>
+
+                {(validationError ||
+                  gasBlocker ||
+                  (insufficientFunds && attemptedInsufficient)) && (
+                  <div
+                    style={{
+                      fontSize: 11,
+                      color: insufficientFunds && attemptedInsufficient ? "#FF766B" : "#F5B942",
+                      textAlign: "center",
+                      marginTop: -4,
+                      marginBottom: -4,
+                    }}
+                  >
+                    {validationError ??
+                      gasBlocker ??
+                      `Insufficient funds ($${Math.max(0, knownPredictBalance ?? 0).toFixed(2)} USDC available).`}
+                  </div>
+                )}
+
+                <SlideToConfirm
+                  label={
+                    hasWallet
+                      ? `Slide to Buy ${eventIsYes ? "YES" : "NO"} · $${
+                          Number.isFinite(parsedAmount) && parsedAmount > 0
+                            ? Math.round(parsedAmount)
+                            : "—"
+                        }`
+                      : "Connect wallet to predict"
+                  }
+                  tint={eventIsYes ? "#C4F564" : "#FF766B"}
+                  onTint={eventIsYes ? "#070A06" : "#FFFFFF"}
+                  enabled={
+                    hasWallet &&
+                    !validationError &&
+                    !gasBlocker &&
+                    !insufficientFunds &&
+                    !submitting
+                  }
+                  working={submitting}
+                  onConfirm={() => void executePrediction()}
+                  onDisabledAttempt={() => {
+                    if (insufficientFunds) setAttemptedInsufficient(true);
+                  }}
+                />
+              </div>
+            );
+
+            if (!wide) return ticketColumn;
+
+            return (
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "minmax(0, 1.22fr) minmax(195px, 0.78fr)",
+                  gap: 11,
+                  alignItems: "start",
+                }}
+              >
+                {ticketColumn}
+
+                {/* Right Rail (Wide): All Outcomes selector OR quick-switch Other Markets */}
+                <div
+                  className="cal-lg-card"
+                  style={{
+                    padding: "11px 11px 10px",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 7,
+                    minWidth: 0,
+                  }}
+                >
+                  {hasMultiOutcomes ? (
+                    <>
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                        }}
+                      >
+                        <span
+                          style={{
+                            fontSize: 10,
+                            fontWeight: 700,
+                            letterSpacing: "0.07em",
+                            color: "#8B93A1",
+                          }}
+                        >
+                          OUTCOMES
+                        </span>
+                        <span className="cal-tabular" style={{ fontSize: 10, color: "#6E7582" }}>
+                          {selectedEvent.markets.length}
+                        </span>
+                      </div>
+                      <div
+                        className="cal-scroll"
+                        style={{
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 4,
+                          maxHeight: 280,
+                          overflowY: "auto",
+                        }}
+                      >
+                        {selectedEvent.markets.slice(0, 16).map((m) => {
+                          const active = m.marketId === activeEventMarket.marketId;
+                          return (
+                            <button
+                              key={m.marketId}
+                              type="button"
+                              onClick={() => {
+                                setSelectedMarketId(m.marketId);
+                                setQuote(null);
+                              }}
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "space-between",
+                                gap: 8,
+                                width: "100%",
+                                padding: "6px 8px",
+                                borderRadius: 9,
+                                border: active
+                                  ? "1px solid rgba(100,217,231,0.42)"
+                                  : "1px solid rgba(255,255,255,0.06)",
+                                background: active
+                                  ? "rgba(100,217,231,0.09)"
+                                  : "rgba(255,255,255,0.03)",
+                                textAlign: "left",
+                                cursor: "pointer",
+                              }}
+                            >
+                              <span
+                                style={{
+                                  fontSize: 11.5,
+                                  fontWeight: 600,
+                                  color: active ? "#FFFFFF" : "#D6DCE6",
+                                  overflow: "hidden",
+                                  textOverflow: "ellipsis",
+                                  whiteSpace: "nowrap",
+                                  minWidth: 0,
+                                }}
+                              >
+                                {m.title}
+                              </span>
+                              <span
+                                className="cal-tabular"
+                                style={{
+                                  fontSize: 10.5,
+                                  fontWeight: 700,
+                                  color: active ? "#64D9E7" : "#C4F564",
+                                  flexShrink: 0,
+                                }}
+                              >
+                                {formatCents(m.yesPriceUsd)}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <span
+                        style={{
+                          fontSize: 10,
+                          fontWeight: 700,
+                          letterSpacing: "0.07em",
+                          color: "#8B93A1",
+                        }}
+                      >
+                        MORE {activeCategoryLabel.toUpperCase()}
+                      </span>
+                      <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                        {otherEvents.map((ev) => (
+                          <button
+                            key={ev.eventId}
+                            type="button"
+                            onClick={() => openEventTicket(ev)}
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              gap: 7,
+                              width: "100%",
+                              padding: "6px 7px",
+                              borderRadius: 9,
+                              border: "1px solid rgba(255,255,255,0.06)",
+                              background: "rgba(255,255,255,0.03)",
+                              textAlign: "left",
+                              cursor: "pointer",
+                            }}
+                          >
+                            <EventThumb imageUrl={ev.imageUrl} category={ev.category} size={22} />
+                            <span
+                              style={{
+                                flex: 1,
+                                minWidth: 0,
+                                fontSize: 11,
+                                fontWeight: 600,
+                                color: "#D6DCE6",
+                                overflow: "hidden",
+                                textOverflow: "ellipsis",
+                                whiteSpace: "nowrap",
+                              }}
+                            >
+                              {ev.title}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+      </animated.div>
 
       {/* 3. Compact Profile Summary + Active / Claimable Positions Strip */}
       {(() => {
@@ -2759,8 +2893,6 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
             profile.trades > 0 ||
             Math.abs(profile.realizedPnlUsd) >= 0.01),
         );
-        const claimableCount = positions.filter((p) => p.claimable).length;
-        const visiblePositions = positions.slice(0, Math.max(4, claimableCount));
 
         if (!hasProfileHistory && positions.length === 0) return null;
 
@@ -2851,18 +2983,19 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
               )}
             </div>
 
-            {visiblePositions.map((p) => {
+            {positionTransitions((anim, p) => {
               const positive = (p.pnlUsd ?? 0) >= 0;
               const isClaimingThis = claimingId === p.id;
               return (
-                <div
-                  key={p.id}
+                <animated.div
                   style={{
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "space-between",
                     gap: 8,
                     fontSize: 11,
+                    opacity: anim.opacity,
+                    transform: anim.y.to((y) => `translate3d(0, ${y}px, 0)`),
                   }}
                 >
                   <span
@@ -2910,7 +3043,7 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
                       ${(p.currentValueUsd > 0 ? p.currentValueUsd : p.costUsd).toFixed(2)}
                     </span>
                   )}
-                </div>
+                </animated.div>
               );
             })}
           </div>

@@ -32,7 +32,14 @@ import { PredictPanel, type PredictViewMode } from "./PredictPanel";
 import { RoomPanel, type RoomMirrorRequest } from "./RoomPanel";
 import { SettingsSheet } from "./SettingsSheet";
 import { GlassSegmented, GlassSurface } from "./liquidGlass/components";
-import { animated, MotionSurfaceProvider, SPRING_SHEET, SPRING_SNAPPY, useSpring } from "./motion";
+import {
+  animated,
+  MotionSurfaceProvider,
+  SPRING_SHEET,
+  SPRING_SNAPPY,
+  to,
+  useSpring,
+} from "./motion";
 
 const FALLBACK_MARKETS = ["SOL", "BTC", "ETH", "HYPE", "DOGE", "AVAX", "BNB", "MSTR", "LTC"];
 
@@ -287,27 +294,49 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
     void onSendMessage({ type: "OPEN_PHOENIX_MARKET", symbol: sym });
   };
 
+  const visibleTabForMotion: CalovanMainTab =
+    hideActiveRoomTab && activeTab === "room" ? "perps" : activeTab;
+  const viewKey = settingsOpen ? "settings" : visibleTabForMotion;
+  const viewMountedRef = useRef(false);
+  const [viewSpring] = useSpring(() => {
+    const animate = viewMountedRef.current;
+    viewMountedRef.current = true;
+    return {
+      from: !animate
+        ? { opacity: 1, x: 0, y: 0 }
+        : settingsOpen
+          ? { opacity: 0.4, x: 14, y: 0 }
+          : { opacity: 0.72, x: 0, y: 5 },
+      to: { opacity: 1, x: 0, y: 0 },
+      reset: animate,
+      config: settingsOpen ? SPRING_SHEET : SPRING_SNAPPY,
+      immediate: surface === "pip",
+    };
+  }, [viewKey]);
+
   // Compact Mini-Strip Mode for Live Room Auto-Follow PiP
   if (surface === "pip" && pipMode === "mini") {
     return (
-      <PipMiniStrip
-        snapshot={snapshot}
-        symbol={symbol}
-        markPrice={markPrice}
-        change24h={change24h}
-        connected={stream.connected}
-        onSendMessage={onSendMessage}
-        onExpandToTrade={() => {
-          onRequestPipModeResize?.("full");
-          setPipMode("full");
-          setSettingsOpen(false);
-          setActiveTab("perps");
-        }}
-        onExpandAndMirror={handleMirrorIntent}
-        onFocusPhoenixTab={handleOpenPhoenixPro}
-        onPinOnTop={onPinOnTop}
-        onClose={onClose}
-      />
+      <MotionSurfaceProvider immediate>
+        <PipMiniStrip
+          snapshot={snapshot}
+          symbol={symbol}
+          markPrice={markPrice}
+          change24h={change24h}
+          connected={stream.connected}
+          onSendMessage={onSendMessage}
+          onExpandToTrade={() => {
+            onRequestPipModeResize?.("full");
+            setPipMode("full");
+            setSettingsOpen(false);
+            setActiveTab("perps");
+          }}
+          onExpandAndMirror={handleMirrorIntent}
+          onFocusPhoenixTab={handleOpenPhoenixPro}
+          onPinOnTop={onPinOnTop}
+          onClose={onClose}
+        />
+      </MotionSurfaceProvider>
     );
   }
 
@@ -465,16 +494,6 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
     </div>
   );
 
-  const viewKey = settingsOpen ? "settings" : visibleTab;
-  const viewSpring = useSpring({
-    from: settingsOpen ? { opacity: 0.4, x: 14, y: 0 } : { opacity: 0.72, x: 0, y: 5 },
-    to: { opacity: 1, x: 0, y: 0 },
-    reset: true,
-    config: settingsOpen ? SPRING_SHEET : SPRING_SNAPPY,
-    immediate: surface === "pip",
-    key: viewKey,
-  });
-
   const body = (
     <MotionSurfaceProvider immediate={surface === "pip"}>
       <div
@@ -598,7 +617,7 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
         <animated.div
           style={{
             opacity: viewSpring.opacity,
-            transform: viewSpring.x.to((x) => `translate3d(${x}px, ${viewSpring.y.get()}px, 0)`),
+            transform: to([viewSpring.x, viewSpring.y], (x, y) => `translate3d(${x}px, ${y}px, 0)`),
           }}
         >
           {settingsOpen ? (
