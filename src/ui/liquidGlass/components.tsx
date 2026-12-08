@@ -304,12 +304,19 @@ export const GlassSwitch: React.FC<GlassSwitchProps> = ({
     const thumb = thumbRef.current;
     if (!thumb) return;
     const { x, v, p } = stateRef.current;
-    const stretch = Math.min(6, Math.abs(v) * 0.9);
-    const w = 18 + 6 * p + stretch;
-    const h = 18 + 3 * p - stretch * 0.12;
-    const center = 11 + 18 * x;
-    const left = Math.max(2, Math.min(40 - w - 2, center - w / 2));
-    const top = (22 - h) / 2;
+    // .cal-lg-switch is 40x22 border-box with 1px border -> 38x20 inner content box.
+    // 16px thumb with 2px inner inset is concentric with the 10px inner end-cap arcs (3px outer gap on all sides).
+    const innerW = 38;
+    const innerH = 20;
+    const inset = 2;
+    const baseSize = innerH - inset * 2;
+    const stretch = Math.min(5, Math.abs(v) * 0.9);
+    const w = baseSize + 5 * p + stretch;
+    const h = Math.max(12, Math.min(innerH - 2, baseSize + 2 * p - stretch * 0.12));
+    const travel = innerW - innerH;
+    const center = innerH / 2 + travel * x;
+    const left = Math.max(inset, Math.min(innerW - w - inset, center - w / 2));
+    const top = (innerH - h) / 2;
     thumb.style.width = `${w}px`;
     thumb.style.height = `${h}px`;
     thumb.style.transform = `translate3d(${left}px, ${top}px, 0)`;
