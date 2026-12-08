@@ -761,7 +761,6 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
                     <AssetIcon symbol={marketSymbol} size={15} />
                     <span>{marketSymbol}</span>
                   </span>
-                  <span style={{ color: "#8B8D89", fontWeight: 500, fontSize: 12 }}>Live Room</span>
                   {drawerOpen ? (
                     <ChevronUp size={14} color="#8B8D89" />
                   ) : (

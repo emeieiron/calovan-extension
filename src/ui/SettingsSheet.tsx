@@ -129,6 +129,12 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   }, [pipWallet.solBalance]);
 
   useEffect(() => {
+    if (!notice) return;
+    const t = window.setTimeout(() => setNotice(null), 3_500);
+    return () => window.clearTimeout(t);
+  }, [notice]);
+
+  useEffect(() => {
     if (pipWallet.configured || hasMainWallet) {
       setPreWalletImportOpen(false);
     }
@@ -565,7 +571,11 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                     gap: 4,
                   }}
                   onClick={() => {
-                    setPreWalletImportOpen((v) => !v);
+                    setPreWalletImportOpen((v) => {
+                      const next = !v;
+                      if (next) setManualWalletOpen(false);
+                      return next;
+                    });
                     setError(null);
                   }}
                 >
@@ -578,7 +588,13 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                 type="button"
                 className="cal-btn-ghost"
                 style={{ fontSize: 10, padding: "2px 4px", color: "#8B93A1" }}
-                onClick={() => setManualWalletOpen((v) => !v)}
+                onClick={() => {
+                  setManualWalletOpen((v) => {
+                    const next = !v;
+                    if (next) setPreWalletImportOpen(false);
+                    return next;
+                  });
+                }}
               >
                 {manualWalletOpen ? "Hide manual address" : "Paste read-only address"}
               </button>

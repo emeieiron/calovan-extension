@@ -9,7 +9,11 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { resolvePhoenixExecutionRoute } from "../background/hybridExecutionPolicy";
+import {
+  JUPITER_MIN_STAKE_USD,
+  resolveJupiterExecutionRoute,
+  resolvePhoenixExecutionRoute,
+} from "../background/hybridExecutionPolicy";
 import type { TvQuickToolAction } from "../content/tradingViewBridge";
 import type {
   BackgroundResponse,
@@ -255,7 +259,20 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
     () => resolvePhoenixExecutionRoute(pipWallet, preferences.walletAddress),
     [pipWallet, preferences.walletAddress],
   );
-  const oneClickReady = phoenixRoute.route === "option2_local";
+  const jupiterRoute = useMemo(
+    () => resolveJupiterExecutionRoute(pipWallet, JUPITER_MIN_STAKE_USD),
+    [pipWallet],
+  );
+  const phoenixOneClick = phoenixRoute.route === "option2_local";
+  const jupiterOneClick = jupiterRoute.route === "option2_local";
+  const visibleTab: CalovanMainTab =
+    hideActiveRoomTab && activeTab === "room" ? "perps" : activeTab;
+  const oneClickReady =
+    visibleTab === "predict"
+      ? jupiterOneClick
+      : visibleTab === "perps"
+        ? phoenixOneClick
+        : phoenixOneClick || jupiterOneClick;
   const roomCount = room ? Math.max(1, room.participants.length) : 0;
 
   const handleMirrorIntent = (req: RoomMirrorRequest) => {
@@ -310,8 +327,6 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
 
   const isFloatingSurface = surface === "overlay";
   const isFlatSurface = !isFloatingSurface;
-  const visibleTab: CalovanMainTab =
-    hideActiveRoomTab && activeTab === "room" ? "perps" : activeTab;
 
   const tabOptions = [
     { value: "perps" as const, label: "Perps", accent: "lime" as const },
