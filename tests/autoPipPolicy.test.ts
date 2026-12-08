@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   computePipWindowBounds,
-  PIP_MINI_HEIGHT,
-  PIP_MINI_WIDTH,
+  isInternalExtensionUrl,
+  PIP_FULL_HEIGHT,
+  PIP_FULL_WIDTH,
   shouldAutoSnapOnPhoenixClose,
   shouldAutoSnapOnTabSwitch,
 } from "../src/background/autoPipPolicy";
@@ -74,14 +75,14 @@ describe("autoPipPolicy (Live Room gated)", () => {
     ).toBe(false);
   });
 
-  it("auto-follows on tab switch away from Phoenix ONLY while in a Live Room and respects dismissal & Document PiP", () => {
+  it("auto-follows on tab switch away from Phoenix ONLY while in a Live Room and respects dismissal, internal extension pages & Document PiP", () => {
     expect(
       shouldAutoSnapOnTabSwitch({
         autoPipOnTabSwitch: true,
         inRoom: true,
         leftPhoenixTab: true,
         enteredPhoenixTab: false,
-        enteredExtensionPip: false,
+        enteredExtensionPage: false,
         documentPipOpen: false,
         standalonePipOpen: false,
         dismissedForCurrentVisit: false,
@@ -95,7 +96,21 @@ describe("autoPipPolicy (Live Room gated)", () => {
         inRoom: false,
         leftPhoenixTab: true,
         enteredPhoenixTab: false,
-        enteredExtensionPip: false,
+        enteredExtensionPage: false,
+        documentPipOpen: false,
+        standalonePipOpen: false,
+        dismissedForCurrentVisit: false,
+      }),
+    ).toBe(false);
+
+    // Never pops up over internal Calovan extension pages (mic-permission, passkey-auth, pip, etc.)
+    expect(
+      shouldAutoSnapOnTabSwitch({
+        autoPipOnTabSwitch: true,
+        inRoom: true,
+        leftPhoenixTab: true,
+        enteredPhoenixTab: false,
+        enteredExtensionPage: true,
         documentPipOpen: false,
         standalonePipOpen: false,
         dismissedForCurrentVisit: false,
@@ -109,7 +124,7 @@ describe("autoPipPolicy (Live Room gated)", () => {
         inRoom: true,
         leftPhoenixTab: true,
         enteredPhoenixTab: false,
-        enteredExtensionPip: false,
+        enteredExtensionPage: false,
         documentPipOpen: false,
         standalonePipOpen: false,
         dismissedForCurrentVisit: true,
@@ -123,7 +138,7 @@ describe("autoPipPolicy (Live Room gated)", () => {
         inRoom: true,
         leftPhoenixTab: true,
         enteredPhoenixTab: false,
-        enteredExtensionPip: false,
+        enteredExtensionPage: false,
         documentPipOpen: true,
         standalonePipOpen: false,
         dismissedForCurrentVisit: false,
@@ -137,7 +152,7 @@ describe("autoPipPolicy (Live Room gated)", () => {
         inRoom: true,
         leftPhoenixTab: false,
         enteredPhoenixTab: false,
-        enteredExtensionPip: false,
+        enteredExtensionPage: false,
         documentPipOpen: false,
         standalonePipOpen: false,
         dismissedForCurrentVisit: false,
@@ -145,21 +160,42 @@ describe("autoPipPolicy (Live Room gated)", () => {
     ).toBe(false);
   });
 
-  it("docks the Compact Mini-Strip PiP cleanly at top-right of the anchor Chrome window", () => {
+  it("identifies all internal Calovan extension pages strictly by extension origin", () => {
+    const extOrigin = "chrome-extension://amiplbnichijkfnfkgaanaligkmbhebo/";
+    expect(isInternalExtensionUrl(`${extOrigin}mic-permission.html`, extOrigin)).toBe(true);
+    expect(isInternalExtensionUrl(`${extOrigin}passkey-auth.html?req=abc`, extOrigin)).toBe(true);
+    expect(isInternalExtensionUrl(`${extOrigin}pip.html?mode=mini`, extOrigin)).toBe(true);
+    expect(isInternalExtensionUrl(`${extOrigin}sidepanel.html`, extOrigin)).toBe(true);
+
+    // External URLs and other extensions are never treated as internal Calovan pages
     expect(
-      computePipWindowBounds({ left: 100, top: 40, width: 1440, height: 900 }, PIP_MINI_WIDTH, PIP_MINI_HEIGHT),
+      isInternalExtensionUrl("chrome-extension://otherextensionid/popup.html", extOrigin),
+    ).toBe(false);
+    expect(isInternalExtensionUrl("https://phoenix.trade/market/SOL-PERP", extOrigin)).toBe(false);
+    expect(isInternalExtensionUrl("https://youtube.com", extOrigin)).toBe(false);
+    expect(isInternalExtensionUrl("", extOrigin)).toBe(false);
+    expect(isInternalExtensionUrl(undefined, extOrigin)).toBe(false);
+  });
+
+  it("docks the unified PiP window cleanly at top-right of the anchor Chrome window", () => {
+    expect(
+      computePipWindowBounds(
+        { left: 100, top: 40, width: 1440, height: 900 },
+        PIP_FULL_WIDTH,
+        PIP_FULL_HEIGHT,
+      ),
     ).toEqual({
-      left: 1132,
+      left: 1112,
       top: 112,
-      width: PIP_MINI_WIDTH,
-      height: PIP_MINI_HEIGHT,
+      width: PIP_FULL_WIDTH,
+      height: PIP_FULL_HEIGHT,
     });
 
-    expect(computePipWindowBounds(null, PIP_MINI_WIDTH, PIP_MINI_HEIGHT)).toEqual({
-      left: 872,
+    expect(computePipWindowBounds(null, PIP_FULL_WIDTH, PIP_FULL_HEIGHT)).toEqual({
+      left: 852,
       top: 72,
-      width: PIP_MINI_WIDTH,
-      height: PIP_MINI_HEIGHT,
+      width: PIP_FULL_WIDTH,
+      height: PIP_FULL_HEIGHT,
     });
   });
 });

@@ -74,10 +74,9 @@ import {
 } from "../venues/solanaTokenTxBuilder";
 import {
   computePipWindowBounds,
+  isInternalExtensionUrl,
   PIP_FULL_HEIGHT,
   PIP_FULL_WIDTH,
-  PIP_MINI_HEIGHT,
-  PIP_MINI_WIDTH,
   shouldAutoSnapOnPhoenixClose,
   shouldAutoSnapOnTabSwitch,
 } from "./autoPipPolicy";
@@ -221,7 +220,10 @@ async function clearPasskeyChallenges(): Promise<void> {
 
 interface PipTrackerState {
   phoenixTabs: Record<string, { symbol: string; windowId: number }>;
-  activeTabByWindow: Record<string, { tabId: number; isPhoenix: boolean; symbol?: string }>;
+  activeTabByWindow: Record<
+    string,
+    { tabId: number; isPhoenix: boolean; isExtensionPage?: boolean; symbol?: string }
+  >;
   standalonePipWindowId: number | null;
   standalonePipAutoOpened: boolean;
   documentPipOpen: boolean;
@@ -926,11 +928,12 @@ async function openStandalonePipWindow(
     if (!anchorWin) {
       anchorWin = await chrome.windows.getLastFocused().catch(() => null);
     }
-    const targetWidth = autoOpened ? PIP_MINI_WIDTH : PIP_FULL_WIDTH;
-    const targetHeight = (autoOpened ? PIP_MINI_HEIGHT : PIP_FULL_HEIGHT) + 28;
+    const targetWidth = PIP_FULL_WIDTH;
+    const targetHeight = PIP_FULL_HEIGHT + 28;
     const bounds = computePipWindowBounds(anchorWin, targetWidth, targetHeight);
+    const defaultTabParam = session.room ? "&tab=room" : "&tab=perps";
     const pipUrl = chrome.runtime.getURL(
-      `${PIP_PAGE_PATH}?symbol=${encodeURIComponent(resolvedSym)}${autoOpened ? "&mode=mini&auto=1" : ""}`,
+      `${PIP_PAGE_PATH}?symbol=${encodeURIComponent(resolvedSym)}${defaultTabParam}${autoOpened ? "&auto=1" : ""}`,
     );
 
     const created = await chrome.windows.create({
@@ -957,13 +960,10 @@ async function openStandalonePipWindow(
   await pipOpenPromise;
 }
 
-async function closeAutoStandalonePipIfOpen(): Promise<void> {
+async function closeStandalonePipWindow(onlyIfAutoOpened: boolean): Promise<void> {
   const tracker = await pipTrackerStore.read();
-  if (
-    tracker.standalonePipWindowId === null ||
-    !tracker.standalonePipAutoOpened ||
-    tracker.documentPipOpen
-  ) {
+  if (tracker.standalonePipWindowId === null) return;
+  if (onlyIfAutoOpened && (!tracker.standalonePipAutoOpened || tracker.documentPipOpen)) {
     return;
   }
   const winId = tracker.standalonePipWindowId;
@@ -973,6 +973,10 @@ async function closeAutoStandalonePipIfOpen(): Promise<void> {
       : prev,
   );
   await chrome.windows.remove(winId).catch(() => {});
+}
+
+async function closeAutoStandalonePipIfOpen(): Promise<void> {
+  await closeStandalonePipWindow(true);
 }
 
 // --- Hybrid Option 1 + Option 2 Wallet Vault & Companion Signer Helpers ---
@@ -1700,6 +1704,13 @@ chrome.tabs.onRemoved.addListener(async (tabId, removeInfo) => {
   }
 });
 
+function isCalovanExtensionTab(tab: Pick<chrome.tabs.Tab, "url" | "pendingUrl">): boolean {
+  const extOrigin = chrome.runtime.getURL("");
+  return (
+    isInternalExtensionUrl(tab.url, extOrigin) || isInternalExtensionUrl(tab.pendingUrl, extOrigin)
+  );
+}
+
 chrome.tabs.onActivated.addListener(async (activeInfo) => {
   if (
     ephemeralSignerTabIds.has(activeInfo.tabId) ||
@@ -1713,9 +1724,9 @@ chrome.tabs.onActivated.addListener(async (activeInfo) => {
   } catch {
     return;
   }
-  const url = tab.url ?? "";
-  const pipUrlPrefix = chrome.runtime.getURL(PIP_PAGE_PATH);
-  const isExtPip = url.startsWith(pipUrlPrefix);
+  const url = tab.url || tab.pendingUrl || "";
+  const isExtPage = isCalovanExtensionTab(tab);
+  const isExtPip = url.startsWith(chrome.runtime.getURL(PIP_PAGE_PATH));
   const isPhoenix = Boolean(url && phoenixSiteAdapter.matchesUrl(url));
   const marketCtx = isPhoenix ? phoenixSiteAdapter.parseMarketFromUrl(url) : null;
 
@@ -1740,6 +1751,7 @@ chrome.tabs.onActivated.addListener(async (activeInfo) => {
         [winKey]: {
           tabId: activeInfo.tabId,
           isPhoenix,
+          ...(isExtPage ? { isExtensionPage: true } : {}),
           ...(isPhoenix ? { symbol: sym } : {}),
         },
       },
@@ -1750,6 +1762,14 @@ chrome.tabs.onActivated.addListener(async (activeInfo) => {
   if (isPhoenix) {
     // Returning to Phoenix: tuck away any auto-opened standalone PiP popup cleanly
     await closeAutoStandalonePipIfOpen();
+    return;
+  }
+
+  if (isExtPage) {
+    // Internal Calovan tabs (mic-permission, passkey-auth, etc.) must never spawn Auto-PiP
+    if (!isExtPip) {
+      await closeAutoStandalonePipIfOpen();
+    }
     return;
   }
 
@@ -1765,7 +1785,7 @@ chrome.tabs.onActivated.addListener(async (activeInfo) => {
       inRoom: Boolean(session.room),
       leftPhoenixTab: Boolean(prevActive?.isPhoenix),
       enteredPhoenixTab: isPhoenix,
-      enteredExtensionPip: isExtPip,
+      enteredExtensionPage: isExtPage,
       documentPipOpen: updatedTracker.documentPipOpen,
       standalonePipOpen: standaloneAlive,
       dismissedForCurrentVisit: updatedTracker.dismissedForVisit,
@@ -1778,10 +1798,18 @@ chrome.tabs.onActivated.addListener(async (activeInfo) => {
       getSessionState(),
     ]);
     const latestActive = latestTracker.activeTabByWindow[winKey];
+    const latestTab =
+      latestActive?.tabId !== undefined
+        ? await chrome.tabs.get(latestActive.tabId).catch(() => null)
+        : null;
+    if (latestTab && isCalovanExtensionTab(latestTab)) {
+      return;
+    }
     const latestStandaloneAlive = await isStandalonePipAlive(latestTracker.standalonePipWindowId);
     if (
       latestSession.room &&
       !latestActive?.isPhoenix &&
+      !latestActive?.isExtensionPage &&
       !latestTracker.documentPipOpen &&
       !latestStandaloneAlive &&
       !latestTracker.dismissedForVisit
@@ -1801,6 +1829,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
     return;
   }
   const key = String(tabId);
+  const isNowExtPage = isInternalExtensionUrl(changeInfo.url, chrome.runtime.getURL(""));
   const isNowPhoenix = phoenixSiteAdapter.matchesUrl(changeInfo.url);
   const marketCtx = isNowPhoenix ? phoenixSiteAdapter.parseMarketFromUrl(changeInfo.url) : null;
 
@@ -1814,7 +1843,11 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
       delete nextPhoenixTabs[key];
       const nextActive = { ...prev.activeTabByWindow };
       if (tab.active) {
-        nextActive[String(tab.windowId)] = { tabId, isPhoenix: false };
+        nextActive[String(tab.windowId)] = {
+          tabId,
+          isPhoenix: false,
+          ...(isNowExtPage ? { isExtensionPage: true } : {}),
+        };
       }
       return {
         ...prev,
@@ -1823,6 +1856,10 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
         documentPipOpen: false,
       };
     });
+
+    if (isNowExtPage) {
+      return;
+    }
 
     const [prefs, session, remainingTabs, latestTracker] = await Promise.all([
       getPreferences(),
@@ -2386,6 +2423,10 @@ chrome.runtime.onMessage.addListener(
               ...prev,
               documentPipOpen: msg.open,
             }));
+            // Enforce strictly one PiP window at a time when Document PiP opens
+            if (msg.open) {
+              await closeStandalonePipWindow(false);
+            }
             sendResponse({ ok: true });
             return;
           }

@@ -11,10 +11,25 @@ export interface AutoPipTabSwitchDecisionInput {
   inRoom: boolean;
   leftPhoenixTab: boolean;
   enteredPhoenixTab: boolean;
-  enteredExtensionPip: boolean;
+  /** True when the newly activated tab belongs to this extension (e.g. mic-permission, passkey-auth, pip). */
+  enteredExtensionPage: boolean;
   documentPipOpen: boolean;
   standalonePipOpen: boolean;
   dismissedForCurrentVisit: boolean;
+}
+
+/**
+ * Returns true if `url` belongs to this extension's `chrome-extension://<id>/` origin.
+ * Internal Calovan pages (`mic-permission.html`, `passkey-auth.html`, `pip.html`, etc.)
+ * must never trigger Auto-PiP when activated.
+ */
+export function isInternalExtensionUrl(
+  url: string | null | undefined,
+  extensionOrigin: string,
+): boolean {
+  if (!url || !extensionOrigin) return false;
+  const normalizedOrigin = extensionOrigin.endsWith("/") ? extensionOrigin : `${extensionOrigin}/`;
+  return url.startsWith(normalizedOrigin);
 }
 
 export interface AnchorWindowRect {
@@ -24,14 +39,12 @@ export interface AnchorWindowRect {
   height?: number;
 }
 
-export const PIP_MINI_WIDTH = 392;
-export const PIP_MINI_HEIGHT = 138;
 export const PIP_FULL_WIDTH = 412;
 export const PIP_FULL_HEIGHT = 532;
 
 /**
- * Determines whether closing the last phoenix.trade tab should automatically snap into
- * Calovan's Compact Mini-Strip PiP. Strictly gated to active Live Rooms so solo browsing
+ * Determines whether closing the last phoenix.trade tab should automatically open
+ * Calovan's unified PiP window. Strictly gated to active Live Rooms so solo browsing
  * is never interrupted.
  */
 export function shouldAutoSnapOnPhoenixClose(input: AutoPipCloseDecisionInput): boolean {
@@ -45,7 +58,7 @@ export function shouldAutoSnapOnPhoenixClose(input: AutoPipCloseDecisionInput): 
 
 /**
  * Determines whether switching away from an active phoenix.trade tab to another tab
- * should automatically follow the user with Calovan's Compact Room Mini-Strip PiP.
+ * should automatically follow the user with Calovan's unified PiP window.
  * Strictly gated to active Live Rooms (`inRoom === true`).
  */
 export function shouldAutoSnapOnTabSwitch(input: AutoPipTabSwitchDecisionInput): boolean {
@@ -53,7 +66,7 @@ export function shouldAutoSnapOnTabSwitch(input: AutoPipTabSwitchDecisionInput):
   if (!input.inRoom) return false;
   if (!input.leftPhoenixTab) return false;
   if (input.enteredPhoenixTab) return false;
-  if (input.enteredExtensionPip) return false;
+  if (input.enteredExtensionPage) return false;
   if (input.documentPipOpen || input.standalonePipOpen) return false;
   if (input.dismissedForCurrentVisit) return false;
   return true;
@@ -65,8 +78,8 @@ export function shouldAutoSnapOnTabSwitch(input: AutoPipTabSwitchDecisionInput):
  */
 export function computePipWindowBounds(
   anchor: AnchorWindowRect | null | undefined,
-  width = PIP_MINI_WIDTH,
-  height = PIP_MINI_HEIGHT,
+  width = PIP_FULL_WIDTH,
+  height = PIP_FULL_HEIGHT,
 ): { left: number; top: number; width: number; height: number } {
   const winLeft = Number.isFinite(anchor?.left) ? Number(anchor!.left) : 0;
   const winTop = Number.isFinite(anchor?.top) ? Number(anchor!.top) : 0;

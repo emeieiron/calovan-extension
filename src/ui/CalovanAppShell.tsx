@@ -1,15 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  Check,
-  Minimize2,
-  PanelRightOpen,
-  PictureInPicture2,
-  Pin,
-  Settings,
-  Wallet,
-  X,
-  Zap,
-} from "lucide-react";
+import { Check, PanelRightOpen, PictureInPicture2, Settings, Wallet, X, Zap } from "lucide-react";
 import {
   JUPITER_MIN_STAKE_USD,
   resolveJupiterExecutionRoute,
@@ -30,7 +20,6 @@ import { IntentTradePanel, type IntentMirrorSeed } from "./IntentTradePanel";
 import { GoLiveIcon } from "./GoLiveIcon";
 import { MarketSparklineCard } from "./MarketSparklineCard";
 import { PerpsChartCard, PerpsOrderBookCard } from "./PerpsWideModules";
-import { PipMiniStrip } from "./PipMiniStrip";
 import { PredictPanel, type PredictViewMode } from "./PredictPanel";
 import { RoomPanel, type RoomMirrorRequest } from "./RoomPanel";
 import { SettingsSheet } from "./SettingsSheet";
@@ -54,15 +43,11 @@ export interface CalovanAppShellProps {
   surface: "popup" | "sidepanel" | "pip" | "overlay";
   defaultTab?: CalovanMainTab;
   defaultPredictCategory?: PredictViewMode;
-  initialPipMode?: "mini" | "full";
-  onRequestPipModeResize?: (mode: "mini" | "full") => void;
   onSendMessage: (
     msg: UiToBackgroundMessage,
   ) => Promise<BackgroundResponse | undefined> | Promise<unknown> | void;
   onPopOutPip?: () => void;
-  onPinRoomFollow?: () => void;
   pipOpen?: boolean;
-  onPinOnTop?: () => void;
   onOpenSidePanel?: () => void;
   onFocusPhoenixTab?: (symbol: string) => void;
   onClose?: () => void;
@@ -70,7 +55,7 @@ export interface CalovanAppShellProps {
 
 /**
  * Calovan Mobile 1:1 Unified Dark Liquid Glass Shell (`Perps` | `Predict` | `Room` | `⚙`).
- * Shared across Popup, Side Panel, PiP (Full + Compact Mini-Strip), and Phoenix overlay.
+ * Shared across Popup, Side Panel, unified PiP, and Phoenix overlay.
  */
 export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
   snapshot,
@@ -78,20 +63,15 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
   surface,
   defaultTab = "perps",
   defaultPredictCategory,
-  initialPipMode = "full",
-  onRequestPipModeResize,
   onSendMessage,
   onPopOutPip,
-  onPinRoomFollow,
   pipOpen = false,
-  onPinOnTop,
   onOpenSidePanel,
   onFocusPhoenixTab,
   onClose,
 }) => {
   const { room, pipWallet, preferences } = snapshot;
   const [activeTab, setActiveTab] = useState<CalovanMainTab>(defaultTab);
-  const [pipMode, setPipMode] = useState<"mini" | "full">(initialPipMode);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const shellRef = useRef<HTMLDivElement | null>(null);
@@ -130,10 +110,6 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
   const [jupiterRounds, setJupiterRounds] = useState<Jupiter5mRound[]>([]);
   const [loadingRounds, setLoadingRounds] = useState(defaultTab === "predict");
   const [roundsError, setRoundsError] = useState<string | null>(null);
-
-  useEffect(() => {
-    setPipMode(initialPipMode);
-  }, [initialPipMode]);
 
   const [symbol, setSymbol] = useState(
     () => normalizeBaseSymbol(room?.marketSymbol || currentMarketSymbol) || "SOL",
@@ -272,10 +248,6 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
     });
     setSettingsOpen(false);
     setActiveTab("perps");
-    if (surface === "pip" && pipMode === "mini") {
-      onRequestPipModeResize?.("full");
-      setPipMode("full");
-    }
   };
 
   const handleOpenPhoenixPro = (sym: string) => {
@@ -354,32 +326,6 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
       immediate: surface === "pip",
     };
   }, [viewKey]);
-
-  // Compact Mini-Strip Mode for Live Room Auto-Follow PiP
-  if (surface === "pip" && pipMode === "mini") {
-    return (
-      <MotionSurfaceProvider immediate>
-        <PipMiniStrip
-          snapshot={snapshot}
-          symbol={symbol}
-          markPrice={markPrice}
-          change24h={change24h}
-          connected={stream.connected}
-          onSendMessage={onSendMessage}
-          onExpandToTrade={() => {
-            onRequestPipModeResize?.("full");
-            setPipMode("full");
-            setSettingsOpen(false);
-            setActiveTab("perps");
-          }}
-          onExpandAndMirror={handleMirrorIntent}
-          onFocusPhoenixTab={handleOpenPhoenixPro}
-          onPinOnTop={onPinOnTop}
-          onClose={onClose}
-        />
-      </MotionSurfaceProvider>
-    );
-  }
 
   const isFloatingSurface = surface === "overlay";
   const isFlatSurface = !isFloatingSurface;
@@ -462,32 +408,6 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
         >
           {oneClickReady ? <Zap size={11} /> : <Wallet size={11} />}
           <span>{walletPillLabel}</span>
-        </button>
-      )}
-
-      {surface === "pip" && (
-        <button
-          type="button"
-          className="cal-lg-icon-btn"
-          title="Collapse to compact mini-strip"
-          onClick={() => {
-            onRequestPipModeResize?.("mini");
-            setPipMode("mini");
-          }}
-        >
-          <Minimize2 size={12} />
-        </button>
-      )}
-
-      {onPinOnTop && (
-        <button
-          type="button"
-          className="cal-lg-icon-btn"
-          title="Pin Always-On-Top PiP"
-          style={{ color: "#64D9E7" }}
-          onClick={onPinOnTop}
-        >
-          <Pin size={13} />
         </button>
       )}
 
@@ -916,8 +836,6 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
                 await onSendMessage(m);
               }}
               onMirrorIntent={handleMirrorIntent}
-              onPinRoomFollow={onPinRoomFollow}
-              pipOpen={pipOpen}
               managementOnly={surface === "overlay"}
             />
           )}

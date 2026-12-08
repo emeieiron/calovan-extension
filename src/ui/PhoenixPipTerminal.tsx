@@ -1,8 +1,5 @@
 import React from "react";
-import type {
-  BackgroundResponse,
-  UiToBackgroundMessage,
-} from "../shared/extensionMessages";
+import type { BackgroundResponse, UiToBackgroundMessage } from "../shared/extensionMessages";
 import type { ExtensionStateSnapshot } from "../shared/roomTypes";
 import { CalovanAppShell, type CalovanMainTab } from "./CalovanAppShell";
 import type { PredictViewMode } from "./PredictPanel";
@@ -10,31 +7,25 @@ import type { PredictViewMode } from "./PredictPanel";
 interface PhoenixPipTerminalProps {
   snapshot: ExtensionStateSnapshot;
   initialMarketSymbol: string;
-  initialMode?: "mini" | "full";
   defaultTab?: CalovanMainTab;
   defaultPredictCategory?: PredictViewMode;
-  onRequestModeResize?: (mode: "mini" | "full") => void;
   onSendMessage: (
     msg: UiToBackgroundMessage,
   ) => Promise<BackgroundResponse | undefined> | Promise<unknown> | void;
   onFocusPhoenixTab: (symbol: string) => void;
-  onPinOnTop?: () => void;
   onClose: () => void;
 }
 
 /**
- * Unified Liquid Glass PiP container supporting seamless Compact Room Mini-Strip <-> Full Trade resizing.
+ * Unified PiP window shell (`412 × 532`) shared across Document PiP and standalone popup PiP.
  */
 export const PhoenixPipTerminal: React.FC<PhoenixPipTerminalProps> = ({
   snapshot,
   initialMarketSymbol,
-  initialMode = "full",
   defaultTab = "perps",
   defaultPredictCategory,
-  onRequestModeResize,
   onSendMessage,
   onFocusPhoenixTab,
-  onPinOnTop,
   onClose,
 }) => {
   return (
@@ -44,11 +35,8 @@ export const PhoenixPipTerminal: React.FC<PhoenixPipTerminalProps> = ({
       surface="pip"
       defaultTab={defaultTab}
       defaultPredictCategory={defaultPredictCategory}
-      initialPipMode={initialMode}
-      onRequestPipModeResize={onRequestModeResize}
       onSendMessage={onSendMessage}
       onFocusPhoenixTab={onFocusPhoenixTab}
-      onPinOnTop={onPinOnTop}
       onClose={onClose}
     />
   );

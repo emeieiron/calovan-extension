@@ -6,7 +6,6 @@ import {
   Lock,
   Mic,
   MicOff,
-  Pin,
   Trash2,
   UserMinus,
   VolumeX,
@@ -63,8 +62,6 @@ interface RoomPanelProps {
   onChangeTimeframe?: (tf: ChartTimeframe) => void;
   onSendMessage: (msg: UiToBackgroundMessage) => Promise<void> | void;
   onMirrorIntent?: (req: RoomMirrorRequest) => void;
-  onPinRoomFollow?: () => void;
-  pipOpen?: boolean;
   /** Compact room management view used inside the phoenix.trade overlay drawer (omits chart & top-pill duplicates). */
   managementOnly?: boolean;
 }
@@ -89,8 +86,6 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
   onChangeTimeframe,
   onSendMessage,
   onMirrorIntent,
-  onPinRoomFollow,
-  pipOpen = false,
   managementOnly = false,
 }) => {
   const { room, busy, error, voice, markPrices } = snapshot;
@@ -526,34 +521,6 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
           </button>
         </div>
       </div>
-
-      {/* Path B: 1-Click True OS-Level Always-On-Top Follow Strip */}
-      {onPinRoomFollow && (
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 8,
-            paddingTop: 8,
-            borderTop: "1px solid rgba(255, 255, 255, 0.08)",
-            fontSize: 11,
-          }}
-        >
-          <span style={{ color: "#8B93A1" }}>
-            {pipOpen ? "Floating mini-bar pinned on top" : "Float mini-bar across tabs & apps"}
-          </span>
-          <button
-            type="button"
-            className={`cal-lg-chip ${pipOpen ? "cal-lg-chip--lime" : "cal-lg-chip--cyan"}`}
-            style={{ height: 24, padding: "0 9px", fontSize: 10 }}
-            onClick={onPinRoomFollow}
-          >
-            <Pin size={10} />
-            <span>{pipOpen ? "Pinned" : "Pin Follow"}</span>
-          </button>
-        </div>
-      )}
     </div>
   );
 

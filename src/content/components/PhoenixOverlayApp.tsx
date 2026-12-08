@@ -13,12 +13,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import {
-  PIP_FULL_HEIGHT,
-  PIP_FULL_WIDTH,
-  PIP_MINI_HEIGHT,
-  PIP_MINI_WIDTH,
-} from "../../background/autoPipPolicy";
+import { PIP_FULL_HEIGHT, PIP_FULL_WIDTH } from "../../background/autoPipPolicy";
 import { CALOVAN_ROOM_BASE_URL } from "../../shared/endpoints";
 import type { OrderPrefillRequest, OrderPrefillResult } from "../../shared/extensionMessages";
 import {
@@ -240,12 +235,11 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
     };
   }, [snapshot.preferences.walletAddress, detectWalletFromPage, sendMessage]);
 
-  const [pipMode, setPipMode] = useState<"mini" | "full">("mini");
   const autoOpenedDocPipRef = useRef(false);
 
   const pip = useDocumentPip({
-    width: PIP_MINI_WIDTH,
-    height: PIP_MINI_HEIGHT,
+    width: PIP_FULL_WIDTH,
+    height: PIP_FULL_HEIGHT,
     title: `${snapshot.room?.marketSymbol || marketSymbol} · Calovan`,
     cssText,
   });
@@ -257,21 +251,6 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
       autoOpenedDocPipRef.current = false;
     }
   }, [pip.isOpen, sendMessage]);
-
-  const handleRequestPipModeResize = useCallback(
-    (nextMode: "mini" | "full") => {
-      setPipMode(nextMode);
-      // User actively interacted with PiP -> treat as pinned so returning to Phoenix won't discard an in-progress trade
-      if (nextMode === "full") {
-        autoOpenedDocPipRef.current = false;
-      }
-      pip.resizePip(
-        nextMode === "mini" ? PIP_MINI_WIDTH : PIP_FULL_WIDTH,
-        nextMode === "mini" ? PIP_MINI_HEIGHT : PIP_FULL_HEIGHT,
-      );
-    },
-    [pip],
-  );
 
   const prevRoomIdRef = useRef<string | null>(snapshot.room?.roomId ?? null);
   useEffect(() => {
@@ -350,13 +329,11 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
       return;
     }
     autoOpenedDocPipRef.current = false;
-    const nextMode: "mini" | "full" = snapshot.room ? "mini" : "full";
-    setPipMode(nextMode);
     void pip.openPip({
-      width: nextMode === "mini" ? PIP_MINI_WIDTH : PIP_FULL_WIDTH,
-      height: nextMode === "mini" ? PIP_MINI_HEIGHT : PIP_FULL_HEIGHT,
+      width: PIP_FULL_WIDTH,
+      height: PIP_FULL_HEIGHT,
     });
-  }, [pip, snapshot.room]);
+  }, [pip]);
 
   // Path A: Register Chrome's MediaSession enterpictureinpicture strictly while in a Live Room
   useEffect(() => {
@@ -384,10 +361,9 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
         }
       ).setActionHandler?.("enterpictureinpicture", () => {
         autoOpenedDocPipRef.current = true;
-        setPipMode("mini");
         void pip.openPip({
-          width: PIP_MINI_WIDTH,
-          height: PIP_MINI_HEIGHT,
+          width: PIP_FULL_WIDTH,
+          height: PIP_FULL_HEIGHT,
           title: `${snapshot.room?.marketSymbol || marketSymbol} · Calovan Live`,
         });
       });
@@ -1440,8 +1416,7 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
           <PhoenixPipTerminal
             snapshot={snapshot}
             initialMarketSymbol={room?.marketSymbol || marketSymbol}
-            initialMode={pipMode}
-            onRequestModeResize={handleRequestPipModeResize}
+            defaultTab={room ? "room" : "perps"}
             onSendMessage={sendMessage}
             onFocusPhoenixTab={(sym) => {
               void sendMessage({ type: "FOCUS_PHOENIX_TAB", symbol: sym });

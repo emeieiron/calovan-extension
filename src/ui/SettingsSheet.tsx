@@ -1602,7 +1602,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
           />
           <GlassSwitch
             label="Follow me in Live Rooms"
-            description="Float a compact mini-bar when switching away from Phoenix"
+            description="Open floating PiP window when switching away from Phoenix"
             checked={preferences.autoPipOnTabSwitch}
             onChange={(v) =>
               void onSendMessage({ type: "UPDATE_PREFERENCES", patch: { autoPipOnTabSwitch: v } })
@@ -1610,7 +1610,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
           />
           <GlassSwitch
             label="Keep room open if Phoenix closes"
-            description="Pop out the mini-bar if you close the last Phoenix tab"
+            description="Open floating PiP window if you close the last Phoenix tab"
             checked={preferences.autoPipOnClose}
             onChange={(v) =>
               void onSendMessage({ type: "UPDATE_PREFERENCES", patch: { autoPipOnClose: v } })
