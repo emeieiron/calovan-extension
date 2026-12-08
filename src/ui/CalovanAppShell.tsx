@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Check,
   Minimize2,
   PanelRightOpen,
   PictureInPicture2,
   Pin,
+  Radio,
   Settings,
   Wallet,
   X,
@@ -14,8 +16,10 @@ import {
   resolveJupiterExecutionRoute,
   resolvePhoenixExecutionRoute,
 } from "../background/hybridExecutionPolicy";
+import { CALOVAN_ROOM_BASE_URL } from "../shared/endpoints";
 import type { BackgroundResponse, UiToBackgroundMessage } from "../shared/extensionMessages";
 import { resolveHeaderWalletUsdBalance } from "../shared/intentTradeMath";
+import { formatRoomInviteUrl } from "../shared/roomInvite";
 import { normalizeBaseSymbol } from "../shared/roomReducer";
 import type { ChartTimeframe, ExtensionStateSnapshot } from "../shared/roomTypes";
 import { fetchJupiter5mRounds, type Jupiter5mRound } from "../venues/jupiter/jupiterPredictionApi";
@@ -24,7 +28,6 @@ import {
   type PhoenixStreamSnapshot,
 } from "../venues/phoenix/phoenixMarketStream";
 import { IntentTradePanel, type IntentMirrorSeed } from "./IntentTradePanel";
-import { CalovanLogo } from "./CalovanLogo";
 import { MarketSparklineCard } from "./MarketSparklineCard";
 import { PerpsChartCard, PerpsOrderBookCard } from "./PerpsWideModules";
 import { PipMiniStrip } from "./PipMiniStrip";
@@ -294,6 +297,57 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
     void onSendMessage({ type: "OPEN_PHOENIX_MARKET", symbol: sym });
   };
 
+  const [startingLive, setStartingLive] = useState(false);
+  const [copiedHeaderInvite, setCopiedHeaderInvite] = useState(false);
+  const copiedHeaderTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setStartingLive(false);
+    setCopiedHeaderInvite(false);
+  }, [room?.roomId]);
+
+  useEffect(() => {
+    return () => {
+      if (copiedHeaderTimerRef.current !== null) {
+        window.clearTimeout(copiedHeaderTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleGoLive = useCallback(async () => {
+    if (room || snapshot.busy || startingLive) return;
+    setStartingLive(true);
+    try {
+      await onSendMessage({
+        type: "START_ROOM",
+        marketId: symbol,
+        marketSymbol: symbol,
+        venueId: "phoenix",
+        timeframe: chartTimeframe,
+      });
+      setSettingsOpen(false);
+      setActiveTab("room");
+    } finally {
+      setStartingLive(false);
+    }
+  }, [room, snapshot.busy, startingLive, onSendMessage, symbol, chartTimeframe]);
+
+  const handleCopyHeaderInvite = useCallback(async () => {
+    if (!room) return;
+    const inviteUrl = formatRoomInviteUrl(room.roomId, CALOVAN_ROOM_BASE_URL, "phoenix");
+    try {
+      await navigator.clipboard.writeText(inviteUrl);
+      setCopiedHeaderInvite(true);
+      if (copiedHeaderTimerRef.current !== null) {
+        window.clearTimeout(copiedHeaderTimerRef.current);
+      }
+      copiedHeaderTimerRef.current = window.setTimeout(() => {
+        setCopiedHeaderInvite(false);
+        copiedHeaderTimerRef.current = null;
+      }, 1_600);
+    } catch {}
+  }, [room]);
+
   const visibleTabForMotion: CalovanMainTab =
     hideActiveRoomTab && activeTab === "room" ? "perps" : activeTab;
   const viewKey = settingsOpen ? "settings" : visibleTabForMotion;
@@ -494,6 +548,51 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
     </div>
   );
 
+  const headerLiveAction = room ? (
+    <button
+      type="button"
+      className="cal-lg-chip cal-lg-chip--lime cal-tabular"
+      title={
+        copiedHeaderInvite
+          ? "Invite link copied"
+          : `Live ${room.marketSymbol} room (${room.roomId}) — click to copy invite link`
+      }
+      onClick={() => void handleCopyHeaderInvite()}
+      style={{
+        height: 28,
+        padding: "0 10px 0 8px",
+        fontSize: 11.5,
+        gap: 6,
+        flexShrink: 0,
+      }}
+    >
+      <span
+        className={room.connected ? "cal-dot-live" : "cal-dot-offline"}
+        style={{ width: 6, height: 6 }}
+      />
+      <span>{copiedHeaderInvite ? "Copied" : `${room.marketSymbol} · ${room.roomId}`}</span>
+      {copiedHeaderInvite && <Check size={11} />}
+    </button>
+  ) : (
+    <button
+      type="button"
+      className="cal-pill-btn cal-btn-primary"
+      disabled={snapshot.busy || startingLive}
+      title={`Go live on ${symbol}`}
+      onClick={() => void handleGoLive()}
+      style={{
+        height: 28,
+        padding: "0 11px 0 9px",
+        fontSize: 12,
+        gap: 5,
+        flexShrink: 0,
+      }}
+    >
+      <Radio size={13} />
+      <span>{snapshot.busy || startingLive ? "Starting…" : "Go live"}</span>
+    </button>
+  );
+
   const body = (
     <MotionSurfaceProvider immediate={surface === "pip"}>
       <div
@@ -501,8 +600,8 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
         style={{ display: "flex", flexDirection: "column", gap: isFlatSurface ? 12 : 13 }}
       >
         {/* Top Header Bar:
-          - Wide Side Panel / Resized PiP (>= 500px): Single balanced row (Brand | compact tabs | utility controls)
-          - Compact Popup / Narrow Side Panel / PiP (< 500px): Stacked brand + full-width flat Calovan tabs
+          - Wide Side Panel / Resized PiP (>= 500px): Single balanced row (Go live | compact tabs | utility controls)
+          - Compact Popup / Narrow Side Panel / PiP (< 500px): Go live + utility controls over full-width flat tabs
           - phoenix.trade Floating Overlay: Compact Liquid Glass header */}
         {isFlatSurface ? (
           isSingleRowHeader ? (
@@ -515,19 +614,7 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
                 gap: 12,
               }}
             >
-              <div style={{ display: "inline-flex", alignItems: "center", gap: 7, minWidth: 0 }}>
-                <CalovanLogo size={18} framed={false} />
-                <span
-                  style={{
-                    fontSize: 15,
-                    fontWeight: 700,
-                    letterSpacing: "-0.02em",
-                    color: "#FFFFFF",
-                  }}
-                >
-                  Calovan
-                </span>
-              </div>
+              {headerLiveAction}
 
               <GlassSegmented
                 ariaLabel="Calovan view"
@@ -556,19 +643,7 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
                   gap: 8,
                 }}
               >
-                <div style={{ display: "inline-flex", alignItems: "center", gap: 7, minWidth: 0 }}>
-                  <CalovanLogo size={18} framed={false} />
-                  <span
-                    style={{
-                      fontSize: 15,
-                      fontWeight: 700,
-                      letterSpacing: "-0.02em",
-                      color: "#FFFFFF",
-                    }}
-                  >
-                    Calovan
-                  </span>
-                </div>
+                {headerLiveAction}
                 {utilityControls}
               </div>
 

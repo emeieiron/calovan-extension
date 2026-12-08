@@ -3,7 +3,6 @@ import { createPortal } from "react-dom";
 import {
   Check,
   ChevronDown,
-  ChevronUp,
   Copy,
   Crosshair,
   GripVertical,
@@ -11,6 +10,7 @@ import {
   Mic,
   MicOff,
   PictureInPicture2,
+  Radio,
   Sparkles,
   X,
 } from "lucide-react";
@@ -37,7 +37,6 @@ import {
 } from "../../shared/roomTypes";
 import { AssetIcon } from "../../ui/AssetIcon";
 import { CalovanAppShell } from "../../ui/CalovanAppShell";
-import { CalovanLogo } from "../../ui/CalovanLogo";
 import { GlassSurface } from "../../ui/liquidGlass/components";
 import {
   animated,
@@ -75,6 +74,7 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
   const [reactionsOpen, setReactionsOpen] = useState(false);
   const [laserEnabled, setLaserEnabled] = useState(false);
   const [copiedInvite, setCopiedInvite] = useState(false);
+  const [startingRoom, setStartingRoom] = useState(false);
   const [leavingRoom, setLeavingRoom] = useState(false);
   const copiedInviteTimerRef = useRef<number | null>(null);
   const [prefillToast, setPrefillToast] = useState<OrderPrefillResult | null>(null);
@@ -273,6 +273,7 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
   );
 
   useEffect(() => {
+    setStartingRoom(false);
     setLeavingRoom(false);
     setCopiedInvite(false);
   }, [snapshot.room?.roomId]);
@@ -302,6 +303,22 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
       }, 1_600);
     } catch {}
   }, [snapshot.room]);
+
+  const handleGoLive = useCallback(async () => {
+    if (snapshot.room || snapshot.busy || startingRoom) return;
+    setStartingRoom(true);
+    try {
+      await sendMessage({
+        type: "START_ROOM",
+        marketId: marketSymbol,
+        marketSymbol,
+        venueId: "phoenix",
+        timeframe: "FIVE_MINUTES",
+      });
+    } finally {
+      setStartingRoom(false);
+    }
+  }, [snapshot.room, snapshot.busy, startingRoom, marketSymbol, sendMessage]);
 
   const handleLeaveOrCloseRoom = useCallback(async () => {
     const activeRoom = snapshot.room;
@@ -773,29 +790,48 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
               <>
                 <button
                   type="button"
+                  className="cal-pill-btn cal-btn-primary"
+                  disabled={snapshot.busy || startingRoom}
+                  title={`Go live on ${marketSymbol}`}
+                  onClick={() => void handleGoLive()}
+                  style={{
+                    height: 30,
+                    padding: "0 11px 0 9px",
+                    fontSize: 12.5,
+                    gap: 5,
+                    flexShrink: 0,
+                  }}
+                >
+                  <Radio size={13} />
+                  <span>{snapshot.busy || startingRoom ? "Starting…" : "Go live"}</span>
+                </button>
+                <button
+                  type="button"
+                  title={drawerOpen ? "Hide drawer" : `Open ${marketSymbol} trade & predict drawer`}
                   onClick={() => setDrawerOpen((v) => !v)}
                   style={{
                     display: "inline-flex",
                     alignItems: "center",
-                    gap: 8,
+                    gap: 5,
                     background: "transparent",
                     border: "none",
-                    padding: "0 4px 0 0",
+                    padding: "0 4px 0 2px",
                     fontSize: 13,
                     fontWeight: 600,
+                    color: "#F5F7FA",
+                    cursor: "pointer",
                   }}
                 >
-                  <CalovanLogo size={20} framed />
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-                    <span>Calovan ·</span>
-                    <AssetIcon symbol={marketSymbol} size={15} />
-                    <span>{marketSymbol}</span>
-                  </span>
-                  {drawerOpen ? (
-                    <ChevronUp size={14} color="#8B8D89" />
-                  ) : (
-                    <ChevronDown size={14} color="#8B8D89" />
-                  )}
+                  <AssetIcon symbol={marketSymbol} size={15} />
+                  <span>{marketSymbol}</span>
+                  <ChevronDown
+                    size={14}
+                    color="#8B8D89"
+                    style={{
+                      transform: drawerOpen ? "rotate(180deg)" : "rotate(0deg)",
+                      transition: "transform 180ms cubic-bezier(0.22, 1, 0.36, 1)",
+                    }}
+                  />
                 </button>
                 {pip.supported && (
                   <button
@@ -998,7 +1034,13 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
                     justifyContent: "center",
                   }}
                 >
-                  {drawerOpen ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+                  <ChevronDown
+                    size={15}
+                    style={{
+                      transform: drawerOpen ? "rotate(180deg)" : "rotate(0deg)",
+                      transition: "transform 180ms cubic-bezier(0.22, 1, 0.36, 1)",
+                    }}
+                  />
                 </button>
               </>
             )}
