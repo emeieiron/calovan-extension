@@ -1,6 +1,7 @@
 import type {
   ActiveRoomState,
   RoomJoinResponseDto,
+  RoomParticipant,
   RoomSocketEvent,
   SyncedChartDrawing,
   SyncedRoomPosition,
@@ -37,18 +38,43 @@ export function computePositionRoePercent(
   return move * Math.max(1, position.leverage) * 100;
 }
 
+function resolveHostVenue(
+  explicitVenue: string | null | undefined,
+  participants: ReadonlyArray<RoomParticipant> | null | undefined,
+  ownerId: string,
+  fallbackVenue: string | null = null,
+): string | null {
+  const direct = explicitVenue?.trim().toLowerCase();
+  if (direct) return direct;
+  const owner = (participants ?? []).find(
+    (p) => (ownerId && p.id === ownerId) || p.role === "owner",
+  );
+  const ownerVenue = owner?.venue?.trim().toLowerCase();
+  if (ownerVenue) return ownerVenue;
+  const fallback = fallbackVenue?.trim().toLowerCase();
+  return fallback || null;
+}
+
 export function createInitialRoomState(joined: RoomJoinResponseDto): ActiveRoomState {
   const snap = joined.snapshot;
   const isHost = joined.role === "owner" || snap.ownerId === joined.participantId;
+  const ownerId = snap.ownerId || (isHost ? joined.participantId : "");
   const marketSymbol = normalizeBaseSymbol(joined.marketSymbol || joined.marketId) || joined.marketId;
+  const hostVenue = resolveHostVenue(
+    joined.venue ?? snap.venue,
+    snap.participants,
+    ownerId,
+    isHost ? "phoenix" : null,
+  );
 
   return {
     roomId: joined.roomId,
     marketId: joined.marketId,
     marketSymbol,
+    hostVenue,
     participantId: joined.participantId,
     participantToken: joined.participantToken,
-    ownerId: snap.ownerId || (isHost ? joined.participantId : ""),
+    ownerId,
     presenterId: snap.presenterId || snap.ownerId || joined.participantId,
     isHost,
     connected: false,
@@ -116,6 +142,12 @@ export function applyRoomSocketEvent(
         marketSymbol:
           normalizeBaseSymbol(event.marketSymbol || event.marketId || state.marketSymbol) ||
           state.marketSymbol,
+        hostVenue: resolveHostVenue(
+          event.venue,
+          event.participants,
+          event.ownerId,
+          state.hostVenue ?? null,
+        ),
         ownerId: event.ownerId,
         presenterId: event.presenterId || event.ownerId,
         isHost,
@@ -186,17 +218,24 @@ export function applyRoomSocketEvent(
     case "room_meta_updated": {
       const nextIsHost = event.ownerId === state.participantId;
       const promoted = !state.isHost && nextIsHost;
+      const updatedParticipants = state.participants.map((p) => ({
+        ...p,
+        role: p.id === event.ownerId ? ("owner" as const) : ("editor" as const),
+      }));
       return {
         ...state,
         ownerId: event.ownerId,
         presenterId: event.presenterId || event.ownerId,
         isHost: nextIsHost,
+        hostVenue: resolveHostVenue(
+          null,
+          updatedParticipants,
+          event.ownerId,
+          state.hostVenue ?? null,
+        ),
         hostOnlyDraw: event.settings.hostOnlyDraw,
         locked: event.settings.locked,
-        participants: state.participants.map((p) => ({
-          ...p,
-          role: p.id === event.ownerId ? "owner" : "editor",
-        })),
+        participants: updatedParticipants,
         notice: promoted ? "You are now the host." : state.notice,
       };
     }

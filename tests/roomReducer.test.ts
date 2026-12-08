@@ -161,4 +161,38 @@ describe("roomReducer", () => {
     expect(shouldCloseRoomOnLeave(multi)).toBe(false);
     expect(shouldCloseRoomOnLeave(null)).toBe(false);
   });
+
+  it("extracts and updates hostVenue from snapshot venue or owner participant venue", () => {
+    const joinedFromDecibel = createInitialRoomState({
+      ...baseJoin,
+      participantId: "bob:2",
+      role: "editor",
+      snapshot: {
+        ...baseJoin.snapshot,
+        ownerId: "alice:1",
+        participants: [
+          { id: "alice:1", avatarSeed: 1, venue: "Decibel", role: "owner" },
+          { id: "bob:2", avatarSeed: 2, venue: "phoenix", role: "editor" },
+        ],
+      },
+    });
+    expect(joinedFromDecibel.hostVenue).toBe("decibel");
+
+    // Host transfer updates hostVenue to the new owner's venue
+    const transferred = applyRoomSocketEvent(joinedFromDecibel, {
+      type: "room_meta_updated",
+      ownerId: "bob:2",
+      presenterId: "bob:2",
+      settings: { hostOnlyDraw: false, locked: false },
+    });
+    expect(transferred.hostVenue).toBe("phoenix");
+
+    // Explicit snapshot.venue takes precedence when present
+    const fromSnapshotVenue = applyRoomSocketEvent(transferred, {
+      type: "snapshot",
+      ...baseJoin.snapshot,
+      venue: "hyperliquid",
+    });
+    expect(fromSnapshotVenue.hostVenue).toBe("hyperliquid");
+  });
 });

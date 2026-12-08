@@ -213,6 +213,7 @@ export interface RoomSnapshotDto {
   roomId: string;
   marketId: string;
   marketSymbol?: string;
+  venue?: string;
   ownerId: string;
   presenterId: string;
   settings: RoomSettings;
@@ -226,6 +227,7 @@ export interface RoomJoinResponseDto {
   roomId: string;
   marketId: string;
   marketSymbol?: string;
+  venue?: string;
   participantId: string;
   participantToken: string;
   role: "owner" | "editor";
@@ -370,6 +372,7 @@ export interface ActiveRoomState {
   roomId: string;
   marketId: string;
   marketSymbol: string;
+  hostVenue?: string | null;
   participantId: string;
   participantToken: string;
   ownerId: string;

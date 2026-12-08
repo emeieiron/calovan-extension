@@ -413,7 +413,11 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
   }
 
   // --- CONNECTED ROOM VIEW (ACTIONABLE MULTIPLAYER ONLY) ---
-  const inviteUrl = formatRoomInviteUrl(room.roomId, CALOVAN_ROOM_BASE_URL, "phoenix");
+  const inviteUrl = formatRoomInviteUrl(
+    room.roomId,
+    CALOVAN_ROOM_BASE_URL,
+    room.hostVenue || "phoenix",
+  );
   const count = Math.max(1, room.participants.length);
   const soloTrader = shouldCloseRoomOnLeave(room);
   const isPresenter = room.presenterId === room.participantId;
@@ -491,6 +495,11 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
               }}
             >
               <span>{room.marketSymbol} ROOM</span>
+              {room.hostVenue && room.hostVenue.toLowerCase() !== "phoenix" && (
+                <span style={{ color: "#6F7785", fontWeight: 600 }}>
+                  · {formatVenueLabel(room.hostVenue).toUpperCase()} HOST
+                </span>
+              )}
               {room.locked && <Lock size={9} color="#F5B942" />}
             </div>
             <button
