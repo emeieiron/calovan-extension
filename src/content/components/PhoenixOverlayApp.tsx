@@ -1245,9 +1245,7 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
               surface="overlay"
               defaultTab="perps"
               onSendMessage={sendMessage}
-              onPopOutPip={pip.supported ? handleToggleHeaderPip : undefined}
               onPinRoomFollow={pip.supported ? handlePinRoomFollow : undefined}
-              pipOpen={pip.isOpen}
               onOpenSidePanel={() => void sendMessage({ type: "OPEN_SIDE_PANEL" })}
               onApplySetup={(prefill) => void runPrefill(prefill)}
               tvConnected={tvStatus.connected}

@@ -310,7 +310,6 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
 
   const isFloatingSurface = surface === "overlay";
   const isFlatSurface = !isFloatingSurface;
-  const compactStatusPill = !isFlatSurface && Boolean(onOpenSidePanel && onPopOutPip);
   const visibleTab: CalovanMainTab =
     hideActiveRoomTab && activeTab === "room" ? "perps" : activeTab;
 
@@ -370,30 +369,34 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
         ? "1-Click"
         : "Wallet";
 
+  const showWalletPill = isFlatSurface || headerUsdBalance !== null || oneClickReady;
+
   const utilityControls = (
     <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
-      {/* Compact 1-Click / Wallet Balance Pill */}
-      <button
-        type="button"
-        className={`cal-lg-chip cal-tabular ${oneClickReady ? "cal-lg-chip--lime" : ""}`}
-        style={{
-          height: 28,
-          padding: compactStatusPill ? "0 7px" : "0 8px",
-          fontSize: 10.5,
-          gap: 4,
-        }}
-        title={
-          oneClickReady
-            ? `1-Click trading active (${walletPillLabel}) — click to manage wallet`
-            : headerUsdBalance !== null
-              ? `Wallet balance ${walletPillLabel} USDC — click to manage wallet & 1-Click`
-              : "Connect wallet or enable 1-Click trading"
-        }
-        onClick={() => setSettingsOpen((v) => !v)}
-      >
-        {oneClickReady ? <Zap size={11} /> : <Wallet size={11} />}
-        {!compactStatusPill && <span>{walletPillLabel}</span>}
-      </button>
+      {/* Compact 1-Click / Wallet Balance Pill (hidden as a bare duplicate on disconnected overlay) */}
+      {showWalletPill && (
+        <button
+          type="button"
+          className={`cal-lg-chip cal-tabular ${oneClickReady ? "cal-lg-chip--lime" : ""}`}
+          style={{
+            height: 28,
+            padding: "0 8px",
+            fontSize: 10.5,
+            gap: 4,
+          }}
+          title={
+            oneClickReady
+              ? `1-Click trading active (${walletPillLabel}) — click to manage wallet`
+              : headerUsdBalance !== null
+                ? `Wallet balance ${walletPillLabel} USDC — click to manage wallet & 1-Click`
+                : "Connect wallet or enable 1-Click trading"
+          }
+          onClick={() => setSettingsOpen((v) => !v)}
+        >
+          {oneClickReady ? <Zap size={11} /> : <Wallet size={11} />}
+          <span>{walletPillLabel}</span>
+        </button>
+      )}
 
       {surface === "pip" && (
         <button

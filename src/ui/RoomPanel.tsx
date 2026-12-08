@@ -5,7 +5,6 @@ import {
   ChevronUp,
   Copy,
   Crosshair,
-  Link2,
   Lock,
   Mic,
   MicOff,
@@ -28,10 +27,7 @@ import {
   roomParticipantDisplayLabel,
 } from "../shared/identicon";
 import { formatRoomInviteUrl, parseRoomInvite } from "../shared/roomInvite";
-import {
-  computePositionRoePercent,
-  shouldCloseRoomOnLeave,
-} from "../shared/roomReducer";
+import { computePositionRoePercent, shouldCloseRoomOnLeave } from "../shared/roomReducer";
 import {
   ROOM_REACTIONS,
   type ChartTimeframe,
@@ -104,23 +100,24 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
 }) => {
   const { room, busy, error, voice, markPrices } = snapshot;
   const [inviteInput, setInviteInput] = useState("");
-  const [copiedMode, setCopiedMode] = useState<"url" | "code" | null>(null);
+  const [copiedInvite, setCopiedInvite] = useState(false);
   const [closingMode, setClosingMode] = useState<"leave" | "end" | null>(null);
   const [rosterOpen, setRosterOpen] = useState(false);
 
   useEffect(() => {
     setClosingMode(null);
     setRosterOpen(false);
+    setCopiedInvite(false);
   }, [room?.roomId]);
 
   const parsedInvite = useMemo(() => parseRoomInvite(inviteInput), [inviteInput]);
   const marketLabel = currentMarketSymbol || room?.marketSymbol || "SOL";
 
-  const copyText = async (text: string, mode: "url" | "code") => {
+  const copyInviteLink = async (text: string) => {
     try {
       await navigator.clipboard.writeText(text);
-      setCopiedMode(mode);
-      setTimeout(() => setCopiedMode(null), 1_600);
+      setCopiedInvite(true);
+      setTimeout(() => setCopiedInvite(false), 1_600);
     } catch {}
   };
 
@@ -194,7 +191,8 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
                     Start a {marketLabel} room
                   </div>
                   <div style={{ fontSize: 12, color: "#8B93A1", marginTop: 3, lineHeight: 1.45 }}>
-                    Synced chart drawings, live positions &amp; voice with mobile and desktop traders.
+                    Synced chart drawings, live positions &amp; voice with mobile and desktop
+                    traders.
                   </div>
                 </div>
 
@@ -263,7 +261,8 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
                   Join a room
                 </div>
                 <div style={{ fontSize: 12, color: "#8B93A1", marginTop: 3, lineHeight: 1.45 }}>
-                  Paste a 6-character code or invite link from Calovan Mobile or another desktop trader.
+                  Paste a 6-character code or invite link from Calovan Mobile or another desktop
+                  trader.
                 </div>
               </div>
 
@@ -308,91 +307,91 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
             </div>
           </div>
         ) : (
-        <div
-          className="cal-lg-card"
-          style={{ padding: 14, display: "flex", flexDirection: "column", gap: 12 }}
-        >
-          <div>
-            <div style={{ fontSize: 15, fontWeight: 700, letterSpacing: "-0.02em" }}>
-              Trade {marketLabel} live
-            </div>
-            <div style={{ fontSize: 12, color: "#8B93A1", marginTop: 2 }}>
-              Synced chart setups, live positions &amp; voice with mobile and desktop traders.
-            </div>
-          </div>
-
-          <button
-            type="button"
-            className="cal-pill-btn cal-btn-primary"
-            style={{ width: "100%", height: 42 }}
-            disabled={busy}
-            onClick={() =>
-              void onSendMessage({
-                type: "START_ROOM",
-                marketId: marketLabel,
-                marketSymbol: marketLabel,
-                venueId: "phoenix",
-                timeframe: "FIVE_MINUTES",
-              })
-            }
+          <div
+            className="cal-lg-card"
+            style={{ padding: 14, display: "flex", flexDirection: "column", gap: 12 }}
           >
-            <Radio size={15} />
-            {busy ? (
-              "Starting room…"
-            ) : (
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                <span>Start</span>
-                <AssetIcon symbol={marketLabel} size={18} framed />
-                <span>{marketLabel} room</span>
-              </span>
-            )}
-          </button>
+            <div>
+              <div style={{ fontSize: 15, fontWeight: 700, letterSpacing: "-0.02em" }}>
+                Trade {marketLabel} live
+              </div>
+              <div style={{ fontSize: 12, color: "#8B93A1", marginTop: 2 }}>
+                Synced chart setups, live positions &amp; voice with mobile and desktop traders.
+              </div>
+            </div>
 
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <div style={{ flex: 1, height: 1, background: "rgba(255,255,255,0.08)" }} />
-            <span style={{ fontSize: 11, color: "#7C8594" }}>or join</span>
-            <div style={{ flex: 1, height: 1, background: "rgba(255,255,255,0.08)" }} />
-          </div>
-
-          <div style={{ display: "flex", gap: 6 }}>
-            <input
-              type="text"
-              className="cal-input"
-              style={{ flex: 1, height: 38 }}
-              value={inviteInput}
-              placeholder="Room code or invite link"
+            <button
+              type="button"
+              className="cal-pill-btn cal-btn-primary"
+              style={{ width: "100%", height: 42 }}
               disabled={busy}
-              onChange={(e) => {
-                setInviteInput(e.target.value);
-                if (error) void onSendMessage({ type: "CLEAR_ERROR" });
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && parsedInvite && !busy) {
+              onClick={() =>
+                void onSendMessage({
+                  type: "START_ROOM",
+                  marketId: marketLabel,
+                  marketSymbol: marketLabel,
+                  venueId: "phoenix",
+                  timeframe: "FIVE_MINUTES",
+                })
+              }
+            >
+              <Radio size={15} />
+              {busy ? (
+                "Starting room…"
+              ) : (
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                  <span>Start</span>
+                  <AssetIcon symbol={marketLabel} size={18} framed />
+                  <span>{marketLabel} room</span>
+                </span>
+              )}
+            </button>
+
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <div style={{ flex: 1, height: 1, background: "rgba(255,255,255,0.08)" }} />
+              <span style={{ fontSize: 11, color: "#7C8594" }}>or join</span>
+              <div style={{ flex: 1, height: 1, background: "rgba(255,255,255,0.08)" }} />
+            </div>
+
+            <div style={{ display: "flex", gap: 6 }}>
+              <input
+                type="text"
+                className="cal-input"
+                style={{ flex: 1, height: 38 }}
+                value={inviteInput}
+                placeholder="Room code or invite link"
+                disabled={busy}
+                onChange={(e) => {
+                  setInviteInput(e.target.value);
+                  if (error) void onSendMessage({ type: "CLEAR_ERROR" });
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && parsedInvite && !busy) {
+                    void onSendMessage({
+                      type: "JOIN_ROOM",
+                      rawInvite: inviteInput,
+                      venueId: "phoenix",
+                    });
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="cal-pill-btn cal-btn-outline"
+                style={{ height: 38, padding: "0 16px", flexShrink: 0 }}
+                disabled={!parsedInvite || busy}
+                onClick={() =>
                   void onSendMessage({
                     type: "JOIN_ROOM",
                     rawInvite: inviteInput,
                     venueId: "phoenix",
-                  });
+                  })
                 }
-              }}
-            />
-            <button
-              type="button"
-              className="cal-pill-btn cal-btn-outline"
-              style={{ height: 38, padding: "0 16px", flexShrink: 0 }}
-              disabled={!parsedInvite || busy}
-              onClick={() =>
-                void onSendMessage({
-                  type: "JOIN_ROOM",
-                  rawInvite: inviteInput,
-                  venueId: "phoenix",
-                })
-              }
-            >
-              {busy ? "…" : "Join"}
-            </button>
+              >
+                {busy ? "…" : "Join"}
+              </button>
+            </div>
           </div>
-        </div>
         )}
       </div>
     );
@@ -436,105 +435,102 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
         gap: 9,
       }}
     >
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 10,
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+          <AssetIcon symbol={room.marketSymbol} size={20} />
+          <div style={{ minWidth: 0 }}>
+            <div
+              style={{
+                fontSize: 10,
+                fontWeight: 700,
+                letterSpacing: "0.06em",
+                color: "#8B93A1",
+                display: "flex",
+                alignItems: "center",
+                gap: 5,
+              }}
+            >
+              <span>{room.marketSymbol} ROOM</span>
+              {room.locked && <Lock size={9} color="#F5B942" />}
+            </div>
+            <button
+              type="button"
+              className="cal-btn-ghost cal-tabular"
+              title={copiedInvite ? "Invite link copied" : "Click to copy invite link"}
+              onClick={() => void copyInviteLink(inviteUrl)}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6,
+                padding: 0,
+                fontSize: 18,
+                fontWeight: 800,
+                letterSpacing: "0.08em",
+                lineHeight: 1.15,
+                color: copiedInvite ? "#C4F564" : "#F5F7FA",
+              }}
+            >
+              <span>{copiedInvite ? "Copied" : room.roomId}</span>
+              {copiedInvite ? (
+                <Check size={13} color="#C4F564" />
+              ) : (
+                <Copy size={12} color="#7C8594" />
+              )}
+            </button>
+          </div>
+        </div>
+
+        <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+          <button
+            type="button"
+            title={voice.micMuted ? "Unmute room voice" : "Mute room voice"}
+            onClick={() => void onSendMessage({ type: "TOGGLE_MIC" })}
+            className={
+              voice.micMuted ? "cal-pill-btn cal-btn-outline" : "cal-pill-btn cal-btn-primary"
+            }
+            style={{ height: 30, padding: "0 11px", fontSize: 12 }}
+          >
+            {voice.micMuted ? <MicOff size={13} /> : <Mic size={13} />}
+            <span>{voice.micMuted ? "Muted" : "Live"}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Path B: 1-Click True OS-Level Always-On-Top Follow Strip */}
+      {onPinRoomFollow && (
         <div
           style={{
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
-            gap: 10,
+            gap: 8,
+            paddingTop: 8,
+            borderTop: "1px solid rgba(255, 255, 255, 0.08)",
+            fontSize: 11,
           }}
         >
-          <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
-            <AssetIcon symbol={room.marketSymbol} size={20} />
-            <div style={{ minWidth: 0 }}>
-              <div
-                style={{
-                  fontSize: 10,
-                  fontWeight: 700,
-                  letterSpacing: "0.06em",
-                  color: "#8B93A1",
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 5,
-                }}
-              >
-                <span>{room.marketSymbol} ROOM</span>
-                {room.locked && <Lock size={9} color="#F5B942" />}
-              </div>
-              <div
-                className="cal-tabular"
-                style={{
-                  fontSize: 18,
-                  fontWeight: 800,
-                  letterSpacing: "0.08em",
-                  lineHeight: 1.15,
-                }}
-              >
-                {room.roomId}
-              </div>
-            </div>
-          </div>
-
-          <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
-            <button
-              type="button"
-              className="cal-lg-icon-btn"
-              title={copiedMode === "code" ? "Code copied" : "Copy room code"}
-              onClick={() => void copyText(room.roomId, "code")}
-              style={{ color: copiedMode === "code" ? "#C4F564" : undefined }}
-            >
-              {copiedMode === "code" ? <Check size={13} /> : <Copy size={13} />}
-            </button>
-            <button
-              type="button"
-              className="cal-lg-icon-btn"
-              title={copiedMode === "url" ? "Link copied" : "Copy invite link"}
-              onClick={() => void copyText(inviteUrl, "url")}
-              style={{ color: copiedMode === "url" ? "#C4F564" : undefined }}
-            >
-              {copiedMode === "url" ? <Check size={13} /> : <Link2 size={13} />}
-            </button>
-            <button
-              type="button"
-              title={voice.micMuted ? "Unmute room voice" : "Mute room voice"}
-              onClick={() => void onSendMessage({ type: "TOGGLE_MIC" })}
-              className={voice.micMuted ? "cal-pill-btn cal-btn-outline" : "cal-pill-btn cal-btn-primary"}
-              style={{ height: 30, padding: "0 11px", fontSize: 12 }}
-            >
-              {voice.micMuted ? <MicOff size={13} /> : <Mic size={13} />}
-              <span>{voice.micMuted ? "Muted" : "Live"}</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Path B: 1-Click True OS-Level Always-On-Top Follow Strip */}
-        {onPinRoomFollow && (
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 8,
-              paddingTop: 8,
-              borderTop: "1px solid rgba(255, 255, 255, 0.08)",
-              fontSize: 11,
-            }}
+          <span style={{ color: "#8B93A1" }}>
+            {pipOpen ? "Floating mini-bar pinned on top" : "Float mini-bar across tabs & apps"}
+          </span>
+          <button
+            type="button"
+            className={`cal-lg-chip ${pipOpen ? "cal-lg-chip--lime" : "cal-lg-chip--cyan"}`}
+            style={{ height: 24, padding: "0 9px", fontSize: 10 }}
+            onClick={onPinRoomFollow}
           >
-            <span style={{ color: "#8B93A1" }}>
-              {pipOpen ? "Floating mini-bar pinned on top" : "Float mini-bar across tabs & apps"}
-            </span>
-            <button
-              type="button"
-              className={`cal-lg-chip ${pipOpen ? "cal-lg-chip--lime" : "cal-lg-chip--cyan"}`}
-              style={{ height: 24, padding: "0 9px", fontSize: 10 }}
-              onClick={onPinRoomFollow}
-            >
-              <Pin size={10} />
-              <span>{pipOpen ? "Pinned" : "Pin Follow"}</span>
-            </button>
-          </div>
-        )}
-      </div>
+            <Pin size={10} />
+            <span>{pipOpen ? "Pinned" : "Pin Follow"}</span>
+          </button>
+        </div>
+      )}
+    </div>
   );
 
   /* Market mismatch jump CTA */
@@ -580,186 +576,219 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
   /* Secondary Multiplayer Panels (2-column grid when wide, stacked inside desktop-wide right rail) */
   const secondaryPanelsNode =
     setups.length > 0 || room.positions.length > 0 ? (
-      <div className={desktopWide ? undefined : "cal-room-secondary-grid"} style={desktopWide ? { display: "flex", flexDirection: "column", gap: 11 } : undefined}>
+      <div
+        className={desktopWide ? undefined : "cal-room-secondary-grid"}
+        style={desktopWide ? { display: "flex", flexDirection: "column", gap: 11 } : undefined}
+      >
         {/* 2. Shared Setups -> 1-Tap Mirror via Intent */}
         {setups.length > 0 && (
-        <div className="cal-lg-card" style={{ padding: "11px 13px", display: "flex", flexDirection: "column", gap: 9 }}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-            <span style={{ fontSize: 10, fontWeight: 700, letterSpacing: "0.07em", color: "#8B93A1" }}>
-              SHARED SETUPS ({setups.length})
-            </span>
-          </div>
-          {setups.map((setup) => {
-            const isLong = setup.targetPrice >= setup.entryPrice;
-            const risk = Math.abs(setup.entryPrice - setup.stopPrice);
-            const reward = Math.abs(setup.targetPrice - setup.entryPrice);
-            const rr = risk > 1e-9 ? (reward / risk).toFixed(1) : "—";
-            const prefill: OrderPrefillRequest = {
-              marketId: room.marketSymbol,
-              isLong,
-              entryPrice: setup.entryPrice,
-              targetPrice: setup.targetPrice,
-              stopPrice: setup.stopPrice,
-            };
-            return (
-              <div
-                key={setup.id}
-                style={{
-                  padding: "9px 10px",
-                  borderRadius: 13,
-                  background: "rgba(0, 0, 0, 0.3)",
-                  border: "1px solid rgba(255, 255, 255, 0.08)",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 7,
-                }}
+          <div
+            className="cal-lg-card"
+            style={{ padding: "11px 13px", display: "flex", flexDirection: "column", gap: 9 }}
+          >
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+              <span
+                style={{ fontSize: 10, fontWeight: 700, letterSpacing: "0.07em", color: "#8B93A1" }}
               >
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                  <span
-                    style={{
-                      fontSize: 13,
-                      fontWeight: 700,
-                      color: isLong ? "#C4F564" : "#FF766B",
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: 5,
-                    }}
-                  >
-                    <AssetIcon symbol={room.marketSymbol} size={14} />
-                    <span>
-                      {isLong ? "LONG" : "SHORT"} {room.marketSymbol}
-                    </span>
-                  </span>
-                  <span className="cal-lg-chip cal-lg-chip--lime cal-tabular" style={{ padding: "2px 8px", fontSize: 10 }}>
-                    {rr}R
-                  </span>
-                </div>
+                SHARED SETUPS ({setups.length})
+              </span>
+            </div>
+            {setups.map((setup) => {
+              const isLong = setup.targetPrice >= setup.entryPrice;
+              const risk = Math.abs(setup.entryPrice - setup.stopPrice);
+              const reward = Math.abs(setup.targetPrice - setup.entryPrice);
+              const rr = risk > 1e-9 ? (reward / risk).toFixed(1) : "—";
+              const prefill: OrderPrefillRequest = {
+                marketId: room.marketSymbol,
+                isLong,
+                entryPrice: setup.entryPrice,
+                targetPrice: setup.targetPrice,
+                stopPrice: setup.stopPrice,
+              };
+              return (
                 <div
-                  className="cal-tabular"
-                  style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: "#A5AEBB" }}
-                >
-                  <span>Entry {formatPrice(setup.entryPrice)}</span>
-                  <span style={{ color: "#C4F564" }}>TP {formatPrice(setup.targetPrice)}</span>
-                  <span style={{ color: "#FF766B" }}>SL {formatPrice(setup.stopPrice)}</span>
-                </div>
-                <div style={{ display: "flex", gap: 6 }}>
-                  <button
-                    type="button"
-                    className="cal-pill-btn cal-btn-primary"
-                    style={{ flex: 1, height: 32, fontSize: 12 }}
-                    onClick={() =>
-                      handleMirrorOrApply(
-                        { symbol: room.marketSymbol, isLong },
-                        prefill,
-                      )
-                    }
-                  >
-                    {onMirrorIntent ? "Mirror via Intent" : "Use setup on Phoenix"}
-                  </button>
-                  {onMirrorIntent && onApplySetup && (
-                    <button
-                      type="button"
-                      className="cal-lg-chip"
-                      title="Prefill into phoenix.trade order form"
-                      onClick={() => onApplySetup(prefill)}
-                    >
-                      Apply
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {/* 3. Live Positions */}
-      {room.positions.length > 0 && (
-        <div className="cal-lg-card" style={{ padding: "11px 13px", display: "flex", flexDirection: "column", gap: 9 }}>
-          <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: "0.07em", color: "#8B93A1" }}>
-            LIVE POSITIONS ({room.positions.length})
-          </div>
-          {room.positions.map((pos, idx) => {
-            const owner = room.participants.find((p) => p.id === pos.participantId);
-            const liveRoe =
-              currentMark > 0
-                ? computePositionRoePercent(pos, currentMark)
-                : pos.roePercent ?? null;
-            return (
-              <React.Fragment key={pos.id}>
-                {idx > 0 && (
-                  <div style={{ height: 1, background: "rgba(255, 255, 255, 0.07)" }} />
-                )}
-                <div
+                  key={setup.id}
                   style={{
+                    padding: "9px 10px",
+                    borderRadius: 13,
+                    background: "rgba(0, 0, 0, 0.3)",
+                    border: "1px solid rgba(255, 255, 255, 0.08)",
                     display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 8,
-                    fontSize: 12,
+                    flexDirection: "column",
+                    gap: 7,
                   }}
                 >
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-                    <RoomAvatar
-                      seed={pos.avatarSeed}
-                      size={24}
-                      speaking={voice.activeSpeakerId === pos.participantId}
-                    />
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                        {roomParticipantDisplayLabel(owner, pos.participantId)}
-                      </div>
-                      <div className="cal-tabular" style={{ fontSize: 11, color: "#8B93A1" }}>
-                        <span style={{ color: pos.isLong ? "#C4F564" : "#FF766B", fontWeight: 700 }}>
-                          {pos.isLong ? "LONG" : "SHORT"} {pos.leverage}×
-                        </span>{" "}
-                        @ {formatPrice(pos.entryPrice)}
-                      </div>
-                    </div>
-                  </div>
-                  <div style={{ display: "flex", alignItems: "center", gap: 7, flexShrink: 0 }}>
-                    {liveRoe !== null && (
-                      <span
-                        className="cal-tabular"
-                        style={{
-                          fontWeight: 700,
-                          color: liveRoe >= 0 ? "#C4F564" : "#FF766B",
-                        }}
-                      >
-                        {formatSignedPercent(liveRoe)}
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontSize: 13,
+                        fontWeight: 700,
+                        color: isLong ? "#C4F564" : "#FF766B",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 5,
+                      }}
+                    >
+                      <AssetIcon symbol={room.marketSymbol} size={14} />
+                      <span>
+                        {isLong ? "LONG" : "SHORT"} {room.marketSymbol}
                       </span>
-                    )}
-                    {!pos.isSelf && (
+                    </span>
+                    <span
+                      className="cal-lg-chip cal-lg-chip--lime cal-tabular"
+                      style={{ padding: "2px 8px", fontSize: 10 }}
+                    >
+                      {rr}R
+                    </span>
+                  </div>
+                  <div
+                    className="cal-tabular"
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      fontSize: 11,
+                      color: "#A5AEBB",
+                    }}
+                  >
+                    <span>Entry {formatPrice(setup.entryPrice)}</span>
+                    <span style={{ color: "#C4F564" }}>TP {formatPrice(setup.targetPrice)}</span>
+                    <span style={{ color: "#FF766B" }}>SL {formatPrice(setup.stopPrice)}</span>
+                  </div>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <button
+                      type="button"
+                      className="cal-pill-btn cal-btn-primary"
+                      style={{ flex: 1, height: 32, fontSize: 12 }}
+                      onClick={() =>
+                        handleMirrorOrApply({ symbol: room.marketSymbol, isLong }, prefill)
+                      }
+                    >
+                      {onMirrorIntent ? "Mirror via Intent" : "Use setup on Phoenix"}
+                    </button>
+                    {onMirrorIntent && onApplySetup && (
                       <button
                         type="button"
                         className="cal-lg-chip"
-                        style={{ padding: "3px 9px", fontSize: 11 }}
-                        onClick={() =>
-                          handleMirrorOrApply(
-                            {
-                              symbol: room.marketSymbol,
-                              isLong: pos.isLong,
-                              leverage: pos.leverage,
-                            },
-                            {
-                              marketId: room.marketSymbol,
-                              isLong: pos.isLong,
-                              entryPrice: pos.entryPrice,
-                              leverage: pos.leverage,
-                            },
-                          )
-                        }
+                        title="Prefill into phoenix.trade order form"
+                        onClick={() => onApplySetup(prefill)}
                       >
-                        Mirror
+                        Apply
                       </button>
                     )}
                   </div>
                 </div>
-              </React.Fragment>
-            );
-          })}
-        </div>
-      )}
+              );
+            })}
+          </div>
+        )}
+
+        {/* 3. Live Positions */}
+        {room.positions.length > 0 && (
+          <div
+            className="cal-lg-card"
+            style={{ padding: "11px 13px", display: "flex", flexDirection: "column", gap: 9 }}
+          >
+            <div
+              style={{ fontSize: 10, fontWeight: 700, letterSpacing: "0.07em", color: "#8B93A1" }}
+            >
+              LIVE POSITIONS ({room.positions.length})
+            </div>
+            {room.positions.map((pos, idx) => {
+              const owner = room.participants.find((p) => p.id === pos.participantId);
+              const liveRoe =
+                currentMark > 0
+                  ? computePositionRoePercent(pos, currentMark)
+                  : (pos.roePercent ?? null);
+              return (
+                <React.Fragment key={pos.id}>
+                  {idx > 0 && (
+                    <div style={{ height: 1, background: "rgba(255, 255, 255, 0.07)" }} />
+                  )}
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 8,
+                      fontSize: 12,
+                    }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                      <RoomAvatar
+                        seed={pos.avatarSeed}
+                        size={24}
+                        speaking={voice.activeSpeakerId === pos.participantId}
+                      />
+                      <div style={{ minWidth: 0 }}>
+                        <div
+                          style={{
+                            fontWeight: 600,
+                            whiteSpace: "nowrap",
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                          }}
+                        >
+                          {roomParticipantDisplayLabel(owner, pos.participantId)}
+                        </div>
+                        <div className="cal-tabular" style={{ fontSize: 11, color: "#8B93A1" }}>
+                          <span
+                            style={{ color: pos.isLong ? "#C4F564" : "#FF766B", fontWeight: 700 }}
+                          >
+                            {pos.isLong ? "LONG" : "SHORT"} {pos.leverage}×
+                          </span>{" "}
+                          @ {formatPrice(pos.entryPrice)}
+                        </div>
+                      </div>
+                    </div>
+                    <div style={{ display: "flex", alignItems: "center", gap: 7, flexShrink: 0 }}>
+                      {liveRoe !== null && (
+                        <span
+                          className="cal-tabular"
+                          style={{
+                            fontWeight: 700,
+                            color: liveRoe >= 0 ? "#C4F564" : "#FF766B",
+                          }}
+                        >
+                          {formatSignedPercent(liveRoe)}
+                        </span>
+                      )}
+                      {!pos.isSelf && (
+                        <button
+                          type="button"
+                          className="cal-lg-chip"
+                          style={{ padding: "3px 9px", fontSize: 11 }}
+                          onClick={() =>
+                            handleMirrorOrApply(
+                              {
+                                symbol: room.marketSymbol,
+                                isLong: pos.isLong,
+                                leverage: pos.leverage,
+                              },
+                              {
+                                marketId: room.marketSymbol,
+                                isLong: pos.isLong,
+                                entryPrice: pos.entryPrice,
+                                leverage: pos.leverage,
+                              },
+                            )
+                          }
+                        >
+                          Mirror
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </React.Fragment>
+              );
+            })}
+          </div>
+        )}
       </div>
     ) : null;
 
@@ -768,112 +797,119 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
     onQuickTool && (!room.hostOnlyDraw || room.isHost) && !onDifferentMarket ? (
       <div
         className="cal-lg-card"
-          style={{
-            padding: "8px 10px",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 6,
-            flexWrap: "wrap",
-          }}
-        >
-          <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
+        style={{
+          padding: "8px 10px",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 6,
+          flexWrap: "wrap",
+        }}
+      >
+        <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
+          <button
+            type="button"
+            className="cal-lg-chip cal-lg-chip--lime"
+            disabled={!tvConnected}
+            onClick={() => onQuickTool({ action: "drop_long" })}
+          >
+            <TrendingUp size={11} />
+            +Long
+          </button>
+          <button
+            type="button"
+            className="cal-lg-chip"
+            style={{ color: "#FF766B", borderColor: "rgba(255,118,107,0.34)" }}
+            disabled={!tvConnected}
+            onClick={() => onQuickTool({ action: "drop_short" })}
+          >
+            <TrendingDown size={11} />
+            +Short
+          </button>
+          <button
+            type="button"
+            className="cal-lg-chip cal-lg-chip--cyan"
+            disabled={!tvConnected}
+            onClick={() => onQuickTool({ action: "drop_level" })}
+          >
+            <Minus size={11} />
+            +Level
+          </button>
+          {onToggleLaser && (
             <button
               type="button"
-              className="cal-lg-chip cal-lg-chip--lime"
+              className={`cal-lg-chip ${laserEnabled ? "cal-lg-chip--lime" : ""}`}
               disabled={!tvConnected}
-              onClick={() => onQuickTool({ action: "drop_long" })}
+              onClick={onToggleLaser}
             >
-              <TrendingUp size={11} />
-              +Long
+              <Crosshair size={11} />
+              Laser
             </button>
-            <button
-              type="button"
-              className="cal-lg-chip"
-              style={{ color: "#FF766B", borderColor: "rgba(255,118,107,0.34)" }}
-              disabled={!tvConnected}
-              onClick={() => onQuickTool({ action: "drop_short" })}
-            >
-              <TrendingDown size={11} />
-              +Short
-            </button>
-            <button
-              type="button"
-              className="cal-lg-chip cal-lg-chip--cyan"
-              disabled={!tvConnected}
-              onClick={() => onQuickTool({ action: "drop_level" })}
-            >
-              <Minus size={11} />
-              +Level
-            </button>
-            {onToggleLaser && (
-              <button
-                type="button"
-                className={`cal-lg-chip ${laserEnabled ? "cal-lg-chip--lime" : ""}`}
-                disabled={!tvConnected}
-                onClick={onToggleLaser}
-              >
-                <Crosshair size={11} />
-                Laser
-              </button>
-            )}
-          </div>
-          <span className="cal-tabular" style={{ fontSize: 10, color: "#7C8594" }}>
-            {room.drawings.length} synced
-          </span>
+          )}
         </div>
+        <span className="cal-tabular" style={{ fontSize: 10, color: "#7C8594" }}>
+          {room.drawings.length} synced
+        </span>
+      </div>
     ) : null;
 
   /* 5. Compact Presenter Strip (only when multi-user or someone else presents) */
   const presenterStripNode = !isPresenter ? (
     <div
       className="cal-lg-card"
-          style={{
-            padding: "8px 11px",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 8,
-            fontSize: 11,
-          }}
+      style={{
+        padding: "8px 11px",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: 8,
+        fontSize: 11,
+      }}
+    >
+      <span
+        style={{
+          color: "#A5AEBB",
+          overflow: "hidden",
+          textOverflow: "ellipsis",
+          whiteSpace: "nowrap",
+        }}
+      >
+        <strong style={{ color: "#F5F7FA" }}>
+          {roomParticipantDisplayLabel(presenter, room.presenterId)}
+        </strong>{" "}
+        presenting
+      </span>
+      <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+        <button
+          type="button"
+          className={`cal-lg-chip ${room.followingPresenter ? "cal-lg-chip--cyan" : ""}`}
+          style={{ padding: "2px 8px", fontSize: 10 }}
+          onClick={() =>
+            void onSendMessage({
+              type: "SET_FOLLOW_PRESENTER",
+              following: !room.followingPresenter,
+            })
+          }
         >
-          <span style={{ color: "#A5AEBB", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-            <strong style={{ color: "#F5F7FA" }}>
-              {roomParticipantDisplayLabel(presenter, room.presenterId)}
-            </strong>{" "}
-            presenting
-          </span>
-          <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
-            <button
-              type="button"
-              className={`cal-lg-chip ${room.followingPresenter ? "cal-lg-chip--cyan" : ""}`}
-              style={{ padding: "2px 8px", fontSize: 10 }}
-              onClick={() =>
-                void onSendMessage({
-                  type: "SET_FOLLOW_PRESENTER",
-                  following: !room.followingPresenter,
-                })
-              }
-            >
-              {room.followingPresenter ? "Syncing" : "Follow"}
-            </button>
-            {(!room.hostOnlyDraw || room.isHost) && (
-              <button
-                type="button"
-                className="cal-lg-chip cal-lg-chip--lime"
-                style={{ padding: "2px 8px", fontSize: 10 }}
-                onClick={() =>
-                  void onSendMessage({
-                    type: "SEND_ROOM_COMMAND",
-                    command: { type: "set_presenter", participantId: room.participantId },
-                  })
-                }
-              >
-                Present
-              </button>
-            )}
-          </div>
-        </div>
+          {room.followingPresenter ? "Syncing" : "Follow"}
+        </button>
+        {(!room.hostOnlyDraw || room.isHost) && (
+          <button
+            type="button"
+            className="cal-lg-chip cal-lg-chip--lime"
+            style={{ padding: "2px 8px", fontSize: 10 }}
+            onClick={() =>
+              void onSendMessage({
+                type: "SEND_ROOM_COMMAND",
+                command: { type: "set_presenter", participantId: room.participantId },
+              })
+            }
+          >
+            Present
+          </button>
+        )}
+      </div>
+    </div>
   ) : null;
 
   /* 6. Compact Reactions Strip */
@@ -896,224 +932,236 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
   /* 7. Compact Participants + Leave Footer (Expandable Roster & Host Controls) */
   const rosterFooterNode = (
     <div style={{ display: "flex", flexDirection: "column", gap: 8, paddingTop: 2 }}>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-          <button
-            type="button"
-            className="cal-btn-ghost"
-            onClick={() => setRosterOpen((v) => !v)}
+      <div
+        style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}
+      >
+        <button
+          type="button"
+          className="cal-btn-ghost"
+          onClick={() => setRosterOpen((v) => !v)}
+          style={{
+            padding: "3px 6px 3px 0",
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 8,
+            minWidth: 0,
+          }}
+        >
+          <RoomAvatarStack
+            participants={room.participants}
+            activeSpeakerId={voice.activeSpeakerId}
+            size={24}
+          />
+          <span
             style={{
-              padding: "3px 6px 3px 0",
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 8,
-              minWidth: 0,
+              fontSize: 12,
+              color: "#A5AEBB",
+              whiteSpace: "nowrap",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
             }}
           >
-            <RoomAvatarStack
-              participants={room.participants}
-              activeSpeakerId={voice.activeSpeakerId}
-              size={24}
-            />
-            <span
-              style={{
-                fontSize: 12,
-                color: "#A5AEBB",
-                whiteSpace: "nowrap",
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-              }}
-            >
-              {count} {count === 1 ? "trader" : "traders"}
-              {activeSpeaker
-                ? ` · ${roomParticipantDisplayLabel(activeSpeaker, activeSpeaker.id)} speaking`
-                : ""}
-            </span>
-            {rosterOpen ? <ChevronUp size={13} color="#7C8594" /> : <ChevronDown size={13} color="#7C8594" />}
-          </button>
+            {count} {count === 1 ? "trader" : "traders"}
+            {activeSpeaker
+              ? ` · ${roomParticipantDisplayLabel(activeSpeaker, activeSpeaker.id)} speaking`
+              : ""}
+          </span>
+          {rosterOpen ? (
+            <ChevronUp size={13} color="#7C8594" />
+          ) : (
+            <ChevronDown size={13} color="#7C8594" />
+          )}
+        </button>
 
-          <button
-            type="button"
-            className="cal-lg-chip"
-            disabled={closingMode !== null}
-            title={
-              soloTrader
-                ? "You're the only trader here — closes the room"
-                : "Leave this room"
+        <button
+          type="button"
+          className="cal-lg-chip"
+          disabled={closingMode !== null}
+          title={soloTrader ? "You're the only trader here — closes the room" : "Leave this room"}
+          style={{ color: "#FF766B", borderColor: "rgba(255,118,107,0.34)", padding: "5px 12px" }}
+          onClick={() => {
+            if (closingMode !== null) return;
+            if (soloTrader) {
+              setClosingMode("end");
+              void Promise.resolve(onSendMessage({ type: "END_ROOM" })).finally(() => {
+                setClosingMode(null);
+              });
+            } else {
+              setClosingMode("leave");
+              void Promise.resolve(onSendMessage({ type: "LEAVE_ROOM" })).finally(() => {
+                setClosingMode(null);
+              });
             }
-            style={{ color: "#FF766B", borderColor: "rgba(255,118,107,0.34)", padding: "5px 12px" }}
-            onClick={() => {
-              if (closingMode !== null) return;
-              if (soloTrader) {
-                setClosingMode("end");
-                void Promise.resolve(onSendMessage({ type: "END_ROOM" })).finally(() => {
-                  setClosingMode(null);
-                });
-              } else {
-                setClosingMode("leave");
-                void Promise.resolve(onSendMessage({ type: "LEAVE_ROOM" })).finally(() => {
-                  setClosingMode(null);
-                });
-              }
-            }}
-          >
-            {closingMode === "end"
-              ? "Closing…"
-              : closingMode === "leave"
-                ? "…"
-                : soloTrader
-                  ? "Close room"
-                  : "Leave"}
-          </button>
-        </div>
+          }}
+        >
+          {closingMode === "end"
+            ? "Closing…"
+            : closingMode === "leave"
+              ? "…"
+              : soloTrader
+                ? "Close room"
+                : "Leave"}
+        </button>
+      </div>
 
-        {rosterOpen && (
-          <div className="cal-lg-card" style={{ padding: 11, display: "flex", flexDirection: "column", gap: 9 }}>
-            {room.participants.map((p) => {
-              const isSelf = p.id === room.participantId;
-              const isMemberHost = p.id === room.ownerId || p.role === "owner";
-              const speaking = voice.activeSpeakerId === p.id;
-              const unmuted = voice.unmutedParticipantIds.includes(p.id);
-              const tags = [
-                isSelf ? "You" : null,
-                isMemberHost ? "Host" : null,
-                p.venue ? formatVenueLabel(p.venue) : null,
-              ]
-                .filter(Boolean)
-                .join(" · ");
+      {rosterOpen && (
+        <div
+          className="cal-lg-card"
+          style={{ padding: 11, display: "flex", flexDirection: "column", gap: 9 }}
+        >
+          {room.participants.map((p) => {
+            const isSelf = p.id === room.participantId;
+            const isMemberHost = p.id === room.ownerId || p.role === "owner";
+            const speaking = voice.activeSpeakerId === p.id;
+            const unmuted = voice.unmutedParticipantIds.includes(p.id);
+            const tags = [
+              isSelf ? "You" : null,
+              isMemberHost ? "Host" : null,
+              p.venue ? formatVenueLabel(p.venue) : null,
+            ]
+              .filter(Boolean)
+              .join(" · ");
 
-              return (
-                <div
-                  key={p.id}
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 8,
-                    fontSize: 12,
-                  }}
-                >
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-                    <RoomAvatar seed={p.avatarSeed} size={22} speaking={speaking} />
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                        {roomParticipantDisplayLabel(p, p.id)}
-                      </div>
-                      {tags && <div style={{ fontSize: 10, color: "#7C8594" }}>{tags}</div>}
-                    </div>
-                  </div>
-                  <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
-                    <span style={{ color: unmuted ? "#C4F564" : "#7C8594", display: "inline-flex" }}>
-                      {unmuted ? <Mic size={13} /> : <MicOff size={13} />}
-                    </span>
-                    {room.isHost && !isSelf && (
-                      <>
-                        <button
-                          type="button"
-                          className="cal-btn-ghost"
-                          title="Mute participant"
-                          onClick={() =>
-                            void onSendMessage({
-                              type: "SEND_ROOM_COMMAND",
-                              command: { type: "mute_participant", participantId: p.id },
-                            })
-                          }
-                        >
-                          <VolumeX size={13} />
-                        </button>
-                        <button
-                          type="button"
-                          className="cal-btn-ghost"
-                          title="Remove from room"
-                          style={{ color: "#FF766B" }}
-                          onClick={() =>
-                            void onSendMessage({
-                              type: "SEND_ROOM_COMMAND",
-                              command: { type: "kick_participant", participantId: p.id },
-                            })
-                          }
-                        >
-                          <UserMinus size={13} />
-                        </button>
-                      </>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-
-            {room.isHost && (
+            return (
               <div
+                key={p.id}
                 style={{
                   display: "flex",
-                  flexDirection: "column",
+                  alignItems: "center",
+                  justifyContent: "space-between",
                   gap: 8,
-                  paddingTop: 8,
-                  borderTop: "1px solid rgba(255,255,255,0.08)",
+                  fontSize: 12,
                 }}
               >
-                <GlassSwitch
-                  label="Host-only drawing"
-                  checked={room.hostOnlyDraw}
-                  onChange={(v) =>
-                    void onSendMessage({
-                      type: "SEND_ROOM_COMMAND",
-                      command: { type: "set_settings", hostOnlyDraw: v },
-                    })
-                  }
-                />
-                <GlassSwitch
-                  label="Lock room"
-                  checked={room.locked}
-                  onChange={(v) =>
-                    void onSendMessage({
-                      type: "SEND_ROOM_COMMAND",
-                      command: { type: "set_settings", locked: v },
-                    })
-                  }
-                />
-                {(room.drawings.length > 0 || !soloTrader) && (
-                  <div style={{ display: "flex", gap: 6 }}>
-                    {room.drawings.length > 0 && (
+                <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                  <RoomAvatar seed={p.avatarSeed} size={22} speaking={speaking} />
+                  <div style={{ minWidth: 0 }}>
+                    <div
+                      style={{
+                        fontWeight: 600,
+                        whiteSpace: "nowrap",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                      }}
+                    >
+                      {roomParticipantDisplayLabel(p, p.id)}
+                    </div>
+                    {tags && <div style={{ fontSize: 10, color: "#7C8594" }}>{tags}</div>}
+                  </div>
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
+                  <span style={{ color: unmuted ? "#C4F564" : "#7C8594", display: "inline-flex" }}>
+                    {unmuted ? <Mic size={13} /> : <MicOff size={13} />}
+                  </span>
+                  {room.isHost && !isSelf && (
+                    <>
                       <button
                         type="button"
-                        className="cal-pill-btn cal-btn-outline"
-                        style={{ flex: 1, height: 32, fontSize: 11 }}
+                        className="cal-btn-ghost"
+                        title="Mute participant"
                         onClick={() =>
                           void onSendMessage({
                             type: "SEND_ROOM_COMMAND",
-                            command: { type: "clear_drawings" },
+                            command: { type: "mute_participant", participantId: p.id },
                           })
                         }
                       >
-                        <Trash2 size={12} />
-                        Clear chart
+                        <VolumeX size={13} />
                       </button>
-                    )}
-                    {!soloTrader && (
                       <button
                         type="button"
-                        className="cal-pill-btn cal-btn-danger"
-                        style={{ flex: 1, height: 32, fontSize: 11 }}
-                        disabled={closingMode !== null}
-                        onClick={() => {
-                          if (closingMode !== null) return;
-                          setClosingMode("end");
-                          void Promise.resolve(onSendMessage({ type: "END_ROOM" })).finally(() => {
-                            setClosingMode(null);
-                          });
-                        }}
+                        className="cal-btn-ghost"
+                        title="Remove from room"
+                        style={{ color: "#FF766B" }}
+                        onClick={() =>
+                          void onSendMessage({
+                            type: "SEND_ROOM_COMMAND",
+                            command: { type: "kick_participant", participantId: p.id },
+                          })
+                        }
                       >
-                        <Lock size={12} />
-                        {closingMode === "end" ? "Ending…" : "End room"}
+                        <UserMinus size={13} />
                       </button>
-                    )}
-                  </div>
-                )}
+                    </>
+                  )}
+                </div>
               </div>
-            )}
-          </div>
-        )}
-      </div>
+            );
+          })}
+
+          {room.isHost && (
+            <div
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: 8,
+                paddingTop: 8,
+                borderTop: "1px solid rgba(255,255,255,0.08)",
+              }}
+            >
+              <GlassSwitch
+                label="Host-only drawing"
+                checked={room.hostOnlyDraw}
+                onChange={(v) =>
+                  void onSendMessage({
+                    type: "SEND_ROOM_COMMAND",
+                    command: { type: "set_settings", hostOnlyDraw: v },
+                  })
+                }
+              />
+              <GlassSwitch
+                label="Lock room"
+                checked={room.locked}
+                onChange={(v) =>
+                  void onSendMessage({
+                    type: "SEND_ROOM_COMMAND",
+                    command: { type: "set_settings", locked: v },
+                  })
+                }
+              />
+              {(room.drawings.length > 0 || !soloTrader) && (
+                <div style={{ display: "flex", gap: 6 }}>
+                  {room.drawings.length > 0 && (
+                    <button
+                      type="button"
+                      className="cal-pill-btn cal-btn-outline"
+                      style={{ flex: 1, height: 32, fontSize: 11 }}
+                      onClick={() =>
+                        void onSendMessage({
+                          type: "SEND_ROOM_COMMAND",
+                          command: { type: "clear_drawings" },
+                        })
+                      }
+                    >
+                      <Trash2 size={12} />
+                      Clear chart
+                    </button>
+                  )}
+                  {!soloTrader && (
+                    <button
+                      type="button"
+                      className="cal-pill-btn cal-btn-danger"
+                      style={{ flex: 1, height: 32, fontSize: 11 }}
+                      disabled={closingMode !== null}
+                      onClick={() => {
+                        if (closingMode !== null) return;
+                        setClosingMode("end");
+                        void Promise.resolve(onSendMessage({ type: "END_ROOM" })).finally(() => {
+                          setClosingMode(null);
+                        });
+                      }}
+                    >
+                      <Lock size={12} />
+                      {closingMode === "end" ? "Ending…" : "End room"}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
   );
 
   if (desktopWide) {
