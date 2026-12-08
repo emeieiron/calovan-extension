@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { animated, SPRING_SNAPPY, useMotionImmediate, useSpring } from "./motion";
 
 const POPOVER_MARGIN = 10;
 
@@ -22,6 +23,14 @@ export const ClampedPopover: React.FC<ClampedPopoverProps> = ({
 }) => {
   const ref = useRef<HTMLDivElement | null>(null);
   const [shiftX, setShiftX] = useState(0);
+  const immediate = useMotionImmediate();
+
+  const enterSpring = useSpring({
+    from: { opacity: 0, y: -5, scale: 0.96 },
+    to: { opacity: 1, y: 0, scale: 1 },
+    config: SPRING_SNAPPY,
+    immediate,
+  });
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -70,7 +79,7 @@ export const ClampedPopover: React.FC<ClampedPopoverProps> = ({
   }, []);
 
   return (
-    <div
+    <animated.div
       ref={ref}
       role={role}
       className={className}
@@ -78,11 +87,15 @@ export const ClampedPopover: React.FC<ClampedPopoverProps> = ({
       style={{
         ...style,
         maxWidth: `calc(100vw - ${POPOVER_MARGIN * 2}px)`,
-        transform: shiftX !== 0 ? `translateX(${shiftX}px)` : undefined,
+        transformOrigin: "top left",
+        opacity: enterSpring.opacity,
+        transform: enterSpring.y.to(
+          (y) => `translate3d(${shiftX}px, ${y}px, 0) scale(${enterSpring.scale.get()})`,
+        ),
       }}
     >
       {children}
-    </div>
+    </animated.div>
   );
 };
 

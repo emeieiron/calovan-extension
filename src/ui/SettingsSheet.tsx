@@ -30,6 +30,13 @@ import type { ExtensionStateSnapshot } from "../shared/roomTypes";
 import { isValidSolanaAddress } from "../venues/phoenix/phoenixApi";
 import { PerpVenueIcon } from "./PerpVenueIcon";
 import { GlassSwitch } from "./liquidGlass/components";
+import {
+  animated,
+  SpringCollapse,
+  SPRING_SNAPPY,
+  useMotionImmediate,
+  useTransition,
+} from "./motion";
 
 interface SettingsSheetProps {
   snapshot: ExtensionStateSnapshot;
@@ -399,6 +406,25 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
       ? "#64D9E7"
       : "#F5B942";
 
+  const immediateMotion = useMotionImmediate();
+  const activeError = error || (!busyAction ? pipWallet.checkError : null);
+
+  const errorBannerTransition = useTransition(activeError, {
+    from: { opacity: 0, y: -6 },
+    enter: { opacity: 1, y: 0 },
+    leave: { opacity: 0, y: -4 },
+    config: SPRING_SNAPPY,
+    immediate: immediateMotion,
+  });
+
+  const noticeBannerTransition = useTransition(notice, {
+    from: { opacity: 0, y: -6 },
+    enter: { opacity: 1, y: 0 },
+    leave: { opacity: 0, y: -4 },
+    config: SPRING_SNAPPY,
+    immediate: immediateMotion,
+  });
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       {/* Header */}
@@ -423,33 +449,41 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
       </div>
 
       {/* Feedback Banner */}
-      {(error || (!busyAction && pipWallet.checkError)) && (
-        <div
-          style={{
-            padding: "8px 10px",
-            borderRadius: 12,
-            background: "rgba(255, 118, 107, 0.1)",
-            border: "1px solid rgba(255, 118, 107, 0.45)",
-            color: "#FF766B",
-            fontSize: 11,
-          }}
-        >
-          {error || pipWallet.checkError}
-        </div>
+      {errorBannerTransition((anim, errText) =>
+        errText ? (
+          <animated.div
+            style={{
+              padding: "8px 10px",
+              borderRadius: 12,
+              background: "rgba(255, 118, 107, 0.1)",
+              border: "1px solid rgba(255, 118, 107, 0.45)",
+              color: "#FF766B",
+              fontSize: 11,
+              opacity: anim.opacity,
+              transform: anim.y.to((y) => `translate3d(0, ${y}px, 0)`),
+            }}
+          >
+            {errText}
+          </animated.div>
+        ) : null,
       )}
-      {notice && (
-        <div
-          style={{
-            padding: "8px 10px",
-            borderRadius: 12,
-            background: "rgba(196, 245, 100, 0.1)",
-            border: "1px solid rgba(196, 245, 100, 0.36)",
-            color: "#C4F564",
-            fontSize: 11,
-          }}
-        >
-          {notice}
-        </div>
+      {noticeBannerTransition((anim, noticeText) =>
+        noticeText ? (
+          <animated.div
+            style={{
+              padding: "8px 10px",
+              borderRadius: 12,
+              background: "rgba(196, 245, 100, 0.1)",
+              border: "1px solid rgba(196, 245, 100, 0.36)",
+              color: "#C4F564",
+              fontSize: 11,
+              opacity: anim.opacity,
+              transform: anim.y.to((y) => `translate3d(0, ${y}px, 0)`),
+            }}
+          >
+            {noticeText}
+          </animated.div>
+        ) : null,
       )}
 
       <div className="cal-settings-grid">
@@ -600,7 +634,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
               </button>
             </div>
 
-            {manualWalletOpen && (
+            <SpringCollapse open={manualWalletOpen}>
               <div style={{ display: "flex", gap: 6 }}>
                 <input
                   type="text"
@@ -625,10 +659,10 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                   Save
                 </button>
               </div>
-            )}
+            </SpringCollapse>
 
             {/* Pre-wallet Import Key Drawer (e.g. Phoenix trader/delegated key or funded Jupiter key) */}
-            {!hasAnySigner && preWalletImportOpen && (
+            <SpringCollapse open={!hasAnySigner && preWalletImportOpen}>
               <div
                 style={{
                   padding: "10px",
@@ -666,7 +700,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                   {busyAction === "create" ? "Waiting for Passkey…" : "Import with Passkey"}
                 </button>
               </div>
-            )}
+            </SpringCollapse>
 
             {/* Shared 1-Click Key Section (only shown once Main Wallet is connected or a key is imported) */}
             {hasAnySigner && (
@@ -975,7 +1009,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                       )}
                     </div>
 
-                    {showExportBox && (
+                    <SpringCollapse open={showExportBox}>
                       <div
                         style={{
                           padding: 8,
@@ -1072,7 +1106,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                           </div>
                         )}
                       </div>
-                    )}
+                    </SpringCollapse>
                   </>
                 )}
               </div>
@@ -1313,7 +1347,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                   </div>
                 )}
 
-                {jupiterDrawer === "topup" && jupiterStatus.canTopUp && (
+                <SpringCollapse open={jupiterDrawer === "topup" && jupiterStatus.canTopUp}>
                   <div
                     style={{
                       marginTop: 2,
@@ -1415,9 +1449,9 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                       </div>
                     )}
                   </div>
-                )}
+                </SpringCollapse>
 
-                {jupiterDrawer === "withdraw" && jupiterStatus.canWithdraw && (
+                <SpringCollapse open={jupiterDrawer === "withdraw" && jupiterStatus.canWithdraw}>
                   <div
                     style={{
                       marginTop: 2,
@@ -1510,7 +1544,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                       </div>
                     )}
                   </div>
-                )}
+                </SpringCollapse>
               </div>
             </div>
           )}

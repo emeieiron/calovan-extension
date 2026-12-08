@@ -32,6 +32,7 @@ import { PredictPanel, type PredictViewMode } from "./PredictPanel";
 import { RoomPanel, type RoomMirrorRequest } from "./RoomPanel";
 import { SettingsSheet } from "./SettingsSheet";
 import { GlassSegmented, GlassSurface } from "./liquidGlass/components";
+import { animated, MotionSurfaceProvider, SPRING_SHEET, SPRING_SNAPPY, useSpring } from "./motion";
 
 const FALLBACK_MARKETS = ["SOL", "BTC", "ETH", "HYPE", "DOGE", "AVAX", "BNB", "MSTR", "LTC"];
 
@@ -464,65 +465,35 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
     </div>
   );
 
+  const viewKey = settingsOpen ? "settings" : visibleTab;
+  const viewSpring = useSpring({
+    from: settingsOpen ? { opacity: 0.4, x: 14, y: 0 } : { opacity: 0.72, x: 0, y: 5 },
+    to: { opacity: 1, x: 0, y: 0 },
+    reset: true,
+    config: settingsOpen ? SPRING_SHEET : SPRING_SNAPPY,
+    immediate: surface === "pip",
+    key: viewKey,
+  });
+
   const body = (
-    <div
-      className="cal-shell-inner"
-      style={{ display: "flex", flexDirection: "column", gap: isFlatSurface ? 12 : 13 }}
-    >
-      {/* Top Header Bar:
+    <MotionSurfaceProvider immediate={surface === "pip"}>
+      <div
+        className="cal-shell-inner"
+        style={{ display: "flex", flexDirection: "column", gap: isFlatSurface ? 12 : 13 }}
+      >
+        {/* Top Header Bar:
           - Wide Side Panel / Resized PiP (>= 500px): Single balanced row (Brand | compact tabs | utility controls)
           - Compact Popup / Narrow Side Panel / PiP (< 500px): Stacked brand + full-width flat Calovan tabs
           - phoenix.trade Floating Overlay: Compact Liquid Glass header */}
-      {isFlatSurface ? (
-        isSingleRowHeader ? (
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "auto minmax(196px, 276px) auto",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 12,
-            }}
-          >
-            <div style={{ display: "inline-flex", alignItems: "center", gap: 7, minWidth: 0 }}>
-              <CalovanLogo size={18} framed={false} />
-              <span
-                style={{
-                  fontSize: 15,
-                  fontWeight: 700,
-                  letterSpacing: "-0.02em",
-                  color: "#FFFFFF",
-                }}
-              >
-                Calovan
-              </span>
-            </div>
-
-            <GlassSegmented
-              ariaLabel="Calovan view"
-              variant="flat"
-              fullWidth
-              value={activeTab}
-              onChange={(next) => {
-                setSettingsOpen(false);
-                if (next === "predict" && jupiterRounds.length === 0) {
-                  setLoadingRounds(true);
-                }
-                setActiveTab(next);
-              }}
-              options={tabOptions}
-            />
-
-            {utilityControls}
-          </div>
-        ) : (
-          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        {isFlatSurface ? (
+          isSingleRowHeader ? (
             <div
               style={{
-                display: "flex",
+                display: "grid",
+                gridTemplateColumns: "auto minmax(196px, 276px) auto",
                 alignItems: "center",
                 justifyContent: "space-between",
-                gap: 8,
+                gap: 12,
               }}
             >
               <div style={{ display: "inline-flex", alignItems: "center", gap: 7, minWidth: 0 }}>
@@ -538,14 +509,78 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
                   Calovan
                 </span>
               </div>
+
+              <GlassSegmented
+                ariaLabel="Calovan view"
+                variant="flat"
+                fullWidth
+                value={activeTab}
+                onChange={(next) => {
+                  setSettingsOpen(false);
+                  if (next === "predict" && jupiterRounds.length === 0) {
+                    setLoadingRounds(true);
+                  }
+                  setActiveTab(next);
+                }}
+                options={tabOptions}
+              />
+
               {utilityControls}
             </div>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                }}
+              >
+                <div style={{ display: "inline-flex", alignItems: "center", gap: 7, minWidth: 0 }}>
+                  <CalovanLogo size={18} framed={false} />
+                  <span
+                    style={{
+                      fontSize: 15,
+                      fontWeight: 700,
+                      letterSpacing: "-0.02em",
+                      color: "#FFFFFF",
+                    }}
+                  >
+                    Calovan
+                  </span>
+                </div>
+                {utilityControls}
+              </div>
 
+              <GlassSegmented
+                ariaLabel="Calovan view"
+                variant="flat"
+                fullWidth
+                value={activeTab}
+                onChange={(next) => {
+                  setSettingsOpen(false);
+                  if (next === "predict" && jupiterRounds.length === 0) {
+                    setLoadingRounds(true);
+                  }
+                  setActiveTab(next);
+                }}
+                options={tabOptions}
+              />
+            </div>
+          )
+        ) : (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 6,
+            }}
+          >
             <GlassSegmented
               ariaLabel="Calovan view"
-              variant="flat"
-              fullWidth
-              value={activeTab}
+              value={visibleTab}
               onChange={(next) => {
                 setSettingsOpen(false);
                 if (next === "predict" && jupiterRounds.length === 0) {
@@ -555,71 +590,116 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
               }}
               options={tabOptions}
             />
+            {utilityControls}
           </div>
-        )
-      ) : (
-        <div
+        )}
+
+        {/* Main Content Body (subtle directional spring on view / Settings transitions) */}
+        <animated.div
           style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 6,
+            opacity: viewSpring.opacity,
+            transform: viewSpring.x.to((x) => `translate3d(${x}px, ${viewSpring.y.get()}px, 0)`),
           }}
         >
-          <GlassSegmented
-            ariaLabel="Calovan view"
-            value={visibleTab}
-            onChange={(next) => {
-              setSettingsOpen(false);
-              if (next === "predict" && jupiterRounds.length === 0) {
-                setLoadingRounds(true);
-              }
-              setActiveTab(next);
-            }}
-            options={tabOptions}
-          />
-          {utilityControls}
-        </div>
-      )}
-
-      {/* Main Content Body */}
-      {settingsOpen ? (
-        <SettingsSheet
-          snapshot={snapshot}
-          surface={surface}
-          onSendMessage={onSendMessage}
-          onClose={() => setSettingsOpen(false)}
-        />
-      ) : visibleTab === "perps" ? (
-        isDesktopWide ? (
-          /* Desktop-Wide (>= 740px): Full-Width Market Telemetry Header + 2-Column Pro Desk (Chart + Book | Intent Ticket) */
-          <div style={{ display: "flex", flexDirection: "column", gap: 11 }}>
-            <MarketSparklineCard
-              symbol={symbol}
-              markPrice={markPrice}
-              change24h={change24h}
-              candles={stream.candles}
-              connected={stream.connected}
-              loading={stream.loadingCandles}
-              stats={stream.stats}
-              book={stream.book}
-              markets={stream.markets}
-              marketOptions={marketOptions}
-              onSelectSymbol={(nextSym) => {
-                const clean = normalizeBaseSymbol(nextSym);
-                if (clean) setSymbol(clean);
-              }}
-              wide
+          {settingsOpen ? (
+            <SettingsSheet
+              snapshot={snapshot}
+              surface={surface}
+              onSendMessage={onSendMessage}
+              onClose={() => setSettingsOpen(false)}
             />
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "minmax(0, 1.45fr) minmax(320px, 376px)",
-                gap: 12,
-                alignItems: "start",
-              }}
-            >
-              <div style={{ display: "flex", flexDirection: "column", gap: 11, minWidth: 0 }}>
+          ) : visibleTab === "perps" ? (
+            isDesktopWide ? (
+              /* Desktop-Wide (>= 740px): Full-Width Market Telemetry Header + 2-Column Pro Desk (Chart + Book | Intent Ticket) */
+              <div style={{ display: "flex", flexDirection: "column", gap: 11 }}>
+                <MarketSparklineCard
+                  symbol={symbol}
+                  markPrice={markPrice}
+                  change24h={change24h}
+                  candles={stream.candles}
+                  connected={stream.connected}
+                  loading={stream.loadingCandles}
+                  stats={stream.stats}
+                  book={stream.book}
+                  markets={stream.markets}
+                  marketOptions={marketOptions}
+                  onSelectSymbol={(nextSym) => {
+                    const clean = normalizeBaseSymbol(nextSym);
+                    if (clean) setSymbol(clean);
+                  }}
+                  wide
+                />
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "minmax(0, 1.45fr) minmax(320px, 376px)",
+                    gap: 12,
+                    alignItems: "start",
+                  }}
+                >
+                  <div style={{ display: "flex", flexDirection: "column", gap: 11, minWidth: 0 }}>
+                    <PerpsChartCard
+                      symbol={symbol}
+                      marketOptions={marketOptions}
+                      candles={stream.candles}
+                      loadingCandles={stream.loadingCandles}
+                      markPrice={markPrice}
+                      timeframe={chartTimeframe}
+                      height={244}
+                      onSelectSymbol={(nextSym) => {
+                        const clean = normalizeBaseSymbol(nextSym);
+                        if (clean) setSymbol(clean);
+                      }}
+                      onChangeTimeframe={setChartTimeframe}
+                    />
+                    <PerpsOrderBookCard
+                      symbol={symbol}
+                      book={stream.book}
+                      markPrice={markPrice}
+                      connected={stream.connected}
+                      layout="split"
+                    />
+                  </div>
+
+                  <div style={{ position: "sticky", top: 0, minWidth: 0 }}>
+                    <IntentTradePanel
+                      symbol={symbol}
+                      markPrice={markPrice}
+                      markets={stream.markets}
+                      marketOptions={marketOptions}
+                      walletAddress={preferences.walletAddress}
+                      pipWallet={pipWallet}
+                      mirrorSeed={mirrorSeed}
+                      onSelectSymbol={(nextSym) => {
+                        const clean = normalizeBaseSymbol(nextSym);
+                        if (clean) setSymbol(clean);
+                      }}
+                      onOpenPhoenixPro={handleOpenPhoenixPro}
+                      onSendMessage={onSendMessage}
+                    />
+                  </div>
+                </div>
+              </div>
+            ) : isWide ? (
+              /* Medium-Wide (500px–739px Side Panel / Resized PiP): Telemetry + Live OHLC Chart + 2-Col (Intent | Order Book) */
+              <div style={{ display: "flex", flexDirection: "column", gap: 11 }}>
+                <MarketSparklineCard
+                  symbol={symbol}
+                  markPrice={markPrice}
+                  change24h={change24h}
+                  candles={stream.candles}
+                  connected={stream.connected}
+                  loading={stream.loadingCandles}
+                  stats={stream.stats}
+                  book={stream.book}
+                  markets={stream.markets}
+                  marketOptions={marketOptions}
+                  onSelectSymbol={(nextSym) => {
+                    const clean = normalizeBaseSymbol(nextSym);
+                    if (clean) setSymbol(clean);
+                  }}
+                  wide
+                />
                 <PerpsChartCard
                   symbol={symbol}
                   marketOptions={marketOptions}
@@ -627,23 +707,82 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
                   loadingCandles={stream.loadingCandles}
                   markPrice={markPrice}
                   timeframe={chartTimeframe}
-                  height={244}
+                  height={190}
                   onSelectSymbol={(nextSym) => {
                     const clean = normalizeBaseSymbol(nextSym);
                     if (clean) setSymbol(clean);
                   }}
                   onChangeTimeframe={setChartTimeframe}
                 />
-                <PerpsOrderBookCard
-                  symbol={symbol}
-                  book={stream.book}
-                  markPrice={markPrice}
-                  connected={stream.connected}
-                  layout="split"
-                />
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "minmax(300px, 1.4fr) minmax(170px, 0.8fr)",
+                    gap: 10,
+                    alignItems: "start",
+                  }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <IntentTradePanel
+                      symbol={symbol}
+                      markPrice={markPrice}
+                      markets={stream.markets}
+                      marketOptions={marketOptions}
+                      walletAddress={preferences.walletAddress}
+                      pipWallet={pipWallet}
+                      mirrorSeed={mirrorSeed}
+                      onSelectSymbol={(nextSym) => {
+                        const clean = normalizeBaseSymbol(nextSym);
+                        if (clean) setSymbol(clean);
+                      }}
+                      onOpenPhoenixPro={handleOpenPhoenixPro}
+                      onSendMessage={onSendMessage}
+                    />
+                  </div>
+                  <div style={{ minWidth: 0 }}>
+                    <PerpsOrderBookCard
+                      symbol={symbol}
+                      book={stream.book}
+                      markPrice={markPrice}
+                      connected={stream.connected}
+                      layout="vertical"
+                    />
+                  </div>
+                </div>
               </div>
-
-              <div style={{ position: "sticky", top: 0, minWidth: 0 }}>
+            ) : isFloatingSurface ? (
+              /* On-site Overlay Drawer: strictly compact intent-based Perps composer (native Phoenix chart is already behind it) */
+              <IntentTradePanel
+                symbol={symbol}
+                markPrice={markPrice}
+                markets={stream.markets}
+                marketOptions={marketOptions}
+                walletAddress={preferences.walletAddress}
+                pipWallet={pipWallet}
+                mirrorSeed={mirrorSeed}
+                onSelectSymbol={(nextSym) => {
+                  const clean = normalizeBaseSymbol(nextSym);
+                  if (clean) setSymbol(clean);
+                }}
+                onSendMessage={onSendMessage}
+              />
+            ) : (
+              /* Compact (< 500px): Calovan Mobile 1:1 stack */
+              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                <MarketSparklineCard
+                  symbol={symbol}
+                  markPrice={markPrice}
+                  change24h={change24h}
+                  candles={stream.candles}
+                  connected={stream.connected}
+                  loading={stream.loadingCandles}
+                  markets={stream.markets}
+                  marketOptions={marketOptions}
+                  onSelectSymbol={(nextSym) => {
+                    const clean = normalizeBaseSymbol(nextSym);
+                    if (clean) setSymbol(clean);
+                  }}
+                />
                 <IntentTradePanel
                   symbol={symbol}
                   markPrice={markPrice}
@@ -660,172 +799,53 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
                   onSendMessage={onSendMessage}
                 />
               </div>
-            </div>
-          </div>
-        ) : isWide ? (
-          /* Medium-Wide (500px–739px Side Panel / Resized PiP): Telemetry + Live OHLC Chart + 2-Col (Intent | Order Book) */
-          <div style={{ display: "flex", flexDirection: "column", gap: 11 }}>
-            <MarketSparklineCard
+            )
+          ) : visibleTab === "predict" ? (
+            <PredictPanel
               symbol={symbol}
-              markPrice={markPrice}
-              change24h={change24h}
-              candles={stream.candles}
-              connected={stream.connected}
-              loading={stream.loadingCandles}
-              stats={stream.stats}
-              book={stream.book}
-              markets={stream.markets}
-              marketOptions={marketOptions}
+              rounds={jupiterRounds}
+              loadingRounds={loadingRounds}
+              roundsError={roundsError}
+              walletAddress={preferences.walletAddress}
+              pipWallet={pipWallet}
+              surface={surface}
+              wide={isPredictSplitWide}
+              defaultCategory={defaultPredictCategory}
               onSelectSymbol={(nextSym) => {
                 const clean = normalizeBaseSymbol(nextSym);
                 if (clean) setSymbol(clean);
               }}
-              wide
+              onRefreshRounds={() => void loadJupiterRounds()}
+              onSendMessage={onSendMessage}
             />
-            <PerpsChartCard
-              symbol={symbol}
+          ) : (
+            <RoomPanel
+              snapshot={snapshot}
+              currentMarketSymbol={symbol}
               marketOptions={marketOptions}
+              onSelectMarket={(nextSym) => {
+                const clean = normalizeBaseSymbol(nextSym);
+                if (clean) setSymbol(clean);
+              }}
+              wide={isWide}
+              desktopWide={isDesktopWide}
               candles={stream.candles}
               loadingCandles={stream.loadingCandles}
               markPrice={markPrice}
-              timeframe={chartTimeframe}
-              height={190}
-              onSelectSymbol={(nextSym) => {
-                const clean = normalizeBaseSymbol(nextSym);
-                if (clean) setSymbol(clean);
-              }}
-              onChangeTimeframe={setChartTimeframe}
-            />
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "minmax(300px, 1.4fr) minmax(170px, 0.8fr)",
-                gap: 10,
-                alignItems: "start",
-              }}
-            >
-              <div style={{ minWidth: 0 }}>
-                <IntentTradePanel
-                  symbol={symbol}
-                  markPrice={markPrice}
-                  markets={stream.markets}
-                  marketOptions={marketOptions}
-                  walletAddress={preferences.walletAddress}
-                  pipWallet={pipWallet}
-                  mirrorSeed={mirrorSeed}
-                  onSelectSymbol={(nextSym) => {
-                    const clean = normalizeBaseSymbol(nextSym);
-                    if (clean) setSymbol(clean);
-                  }}
-                  onOpenPhoenixPro={handleOpenPhoenixPro}
-                  onSendMessage={onSendMessage}
-                />
-              </div>
-              <div style={{ minWidth: 0 }}>
-                <PerpsOrderBookCard
-                  symbol={symbol}
-                  book={stream.book}
-                  markPrice={markPrice}
-                  connected={stream.connected}
-                  layout="vertical"
-                />
-              </div>
-            </div>
-          </div>
-        ) : isFloatingSurface ? (
-          /* On-site Overlay Drawer: strictly compact intent-based Perps composer (native Phoenix chart is already behind it) */
-          <IntentTradePanel
-            symbol={symbol}
-            markPrice={markPrice}
-            markets={stream.markets}
-            marketOptions={marketOptions}
-            walletAddress={preferences.walletAddress}
-            pipWallet={pipWallet}
-            mirrorSeed={mirrorSeed}
-            onSelectSymbol={(nextSym) => {
-              const clean = normalizeBaseSymbol(nextSym);
-              if (clean) setSymbol(clean);
-            }}
-            onSendMessage={onSendMessage}
-          />
-        ) : (
-          /* Compact (< 500px): Calovan Mobile 1:1 stack */
-          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-            <MarketSparklineCard
-              symbol={symbol}
-              markPrice={markPrice}
               change24h={change24h}
-              candles={stream.candles}
-              connected={stream.connected}
-              loading={stream.loadingCandles}
-              markets={stream.markets}
-              marketOptions={marketOptions}
-              onSelectSymbol={(nextSym) => {
-                const clean = normalizeBaseSymbol(nextSym);
-                if (clean) setSymbol(clean);
+              chartTimeframe={chartTimeframe}
+              onChangeTimeframe={setChartTimeframe}
+              onSendMessage={async (m) => {
+                await onSendMessage(m);
               }}
+              onMirrorIntent={handleMirrorIntent}
+              onPinRoomFollow={onPinRoomFollow}
+              pipOpen={pipOpen}
             />
-            <IntentTradePanel
-              symbol={symbol}
-              markPrice={markPrice}
-              markets={stream.markets}
-              marketOptions={marketOptions}
-              walletAddress={preferences.walletAddress}
-              pipWallet={pipWallet}
-              mirrorSeed={mirrorSeed}
-              onSelectSymbol={(nextSym) => {
-                const clean = normalizeBaseSymbol(nextSym);
-                if (clean) setSymbol(clean);
-              }}
-              onOpenPhoenixPro={handleOpenPhoenixPro}
-              onSendMessage={onSendMessage}
-            />
-          </div>
-        )
-      ) : visibleTab === "predict" ? (
-        <PredictPanel
-          symbol={symbol}
-          rounds={jupiterRounds}
-          loadingRounds={loadingRounds}
-          roundsError={roundsError}
-          walletAddress={preferences.walletAddress}
-          pipWallet={pipWallet}
-          surface={surface}
-          wide={isPredictSplitWide}
-          defaultCategory={defaultPredictCategory}
-          onSelectSymbol={(nextSym) => {
-            const clean = normalizeBaseSymbol(nextSym);
-            if (clean) setSymbol(clean);
-          }}
-          onRefreshRounds={() => void loadJupiterRounds()}
-          onSendMessage={onSendMessage}
-        />
-      ) : (
-        <RoomPanel
-          snapshot={snapshot}
-          currentMarketSymbol={symbol}
-          marketOptions={marketOptions}
-          onSelectMarket={(nextSym) => {
-            const clean = normalizeBaseSymbol(nextSym);
-            if (clean) setSymbol(clean);
-          }}
-          wide={isWide}
-          desktopWide={isDesktopWide}
-          candles={stream.candles}
-          loadingCandles={stream.loadingCandles}
-          markPrice={markPrice}
-          change24h={change24h}
-          chartTimeframe={chartTimeframe}
-          onChangeTimeframe={setChartTimeframe}
-          onSendMessage={async (m) => {
-            await onSendMessage(m);
-          }}
-          onMirrorIntent={handleMirrorIntent}
-          onPinRoomFollow={onPinRoomFollow}
-          pipOpen={pipOpen}
-        />
-      )}
-    </div>
+          )}
+        </animated.div>
+      </div>
+    </MotionSurfaceProvider>
   );
 
   const surfaceTone = visibleTab === "predict" || visibleTab === "room" ? "cyan" : "obsidian";
