@@ -4,6 +4,7 @@ export interface MinimalMessageSender {
   id?: string;
   url?: string;
   origin?: string;
+  frameId?: number;
   tab?: { id?: number; url?: string; windowId?: number };
 }
 
@@ -68,6 +69,21 @@ export function isTrustedCalovanUiSender(
   if (!runtimeId || sender.id !== runtimeId) return false;
   const url = resolveSenderUrl(sender);
   return url.startsWith("https://www.phoenix.trade/") || url.startsWith("https://phoenix.trade/");
+}
+
+/**
+ * True only for top-level content scripts injected by our extension into tabs explicitly
+ * tracked as hosting the auto-injected floating overlay or an active Document PiP opener.
+ */
+export function isTrackedFloatingOverlaySender(
+  sender: MinimalMessageSender,
+  runtimeId: string,
+  allowedTabIds: ReadonlySet<number>,
+): boolean {
+  if (!runtimeId || sender.id !== runtimeId) return false;
+  if (sender.frameId !== undefined && sender.frameId !== 0) return false;
+  const tabId = sender.tab?.id;
+  return typeof tabId === "number" && allowedTabIds.has(tabId);
 }
 
 /**

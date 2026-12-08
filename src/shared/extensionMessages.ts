@@ -138,7 +138,8 @@ export type UiToBackgroundMessage =
   | { type: "OPEN_PHOENIX_MARKET"; symbol: string }
   | { type: "FOCUS_PHOENIX_TAB"; symbol?: string }
   | { type: "OPEN_STANDALONE_PIP"; symbol?: string }
-  | { type: "SET_DOCUMENT_PIP_OPEN"; open: boolean }
+  | { type: "SET_DOCUMENT_PIP_OPEN"; open: boolean; dismissed?: boolean }
+  | { type: "DISMISS_FLOATING_OVERLAY" }
   | { type: "APPLY_SETUP_TO_TAB"; prefill: OrderPrefillRequest }
   | { type: "PHOENIX_FETCH_COLLATERAL" }
   | { type: "FETCH_WALLET_BALANCES"; walletAddress?: string }
@@ -279,7 +280,15 @@ export type BackgroundToUiMessage =
       transactionBase64: string;
       sendDirectly: boolean;
     }
-  | { type: "READ_WALLET_FROM_TAB" };
+  | { type: "READ_WALLET_FROM_TAB" }
+  | {
+      type: "SHOW_FLOATING_OVERLAY";
+      symbol: string;
+      roomId: string;
+      defaultTab?: "perps" | "predict" | "room";
+    }
+  | { type: "HIDE_FLOATING_OVERLAY" }
+  | { type: "CLOSE_DOCUMENT_PIP" };
 
 export interface JupiterBetSubmissionResult {
   signature?: string | null;

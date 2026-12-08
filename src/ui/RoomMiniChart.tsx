@@ -300,8 +300,9 @@ export const RoomMiniChart: React.FC<RoomMiniChartProps> = ({
     });
   }, [draft, geom, tool, room.participantId]);
 
-  // Allow Escape to cancel an active drawing tool or clear selection
+  // Allow Escape to cancel an active drawing tool or clear selection (works in Document PiP portals too)
   useEffect(() => {
+    const targetWin = svgRef.current?.ownerDocument?.defaultView ?? window;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       if (draft) setDraft(null);
@@ -309,8 +310,8 @@ export const RoomMiniChart: React.FC<RoomMiniChartProps> = ({
       if (tool !== "POINTER") setTool("POINTER");
       else if (selectedDrawingId) setSelectedDrawingId(null);
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    targetWin.addEventListener("keydown", onKeyDown);
+    return () => targetWin.removeEventListener("keydown", onKeyDown);
   }, [draft, dragEdit, tool, selectedDrawingId]);
 
   const pointFromCoords = useCallback(
@@ -366,13 +367,14 @@ export const RoomMiniChart: React.FC<RoomMiniChartProps> = ({
       setDragEdit(null);
     };
 
-    window.addEventListener("pointermove", onWindowMove);
-    window.addEventListener("pointerup", onWindowUp);
-    window.addEventListener("pointercancel", onWindowUp);
+    const targetWin = svgRef.current?.ownerDocument?.defaultView ?? window;
+    targetWin.addEventListener("pointermove", onWindowMove);
+    targetWin.addEventListener("pointerup", onWindowUp);
+    targetWin.addEventListener("pointercancel", onWindowUp);
     return () => {
-      window.removeEventListener("pointermove", onWindowMove);
-      window.removeEventListener("pointerup", onWindowUp);
-      window.removeEventListener("pointercancel", onWindowUp);
+      targetWin.removeEventListener("pointermove", onWindowMove);
+      targetWin.removeEventListener("pointerup", onWindowUp);
+      targetWin.removeEventListener("pointercancel", onWindowUp);
     };
   }, [isDraggingDrawing, pointFromCoords, onSendMessage]);
 

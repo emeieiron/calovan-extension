@@ -26,16 +26,16 @@
     "service_worker": "background.js",
     "type": "module"
   },
-  "permissions": ["storage", "tabs", "offscreen", "sidePanel", "alarms"],
+  "permissions": ["storage", "tabs", "offscreen", "sidePanel", "alarms", "scripting"],
   "host_permissions": [
-    "https://www.phoenix.trade/*",
-    "https://phoenix.trade/*",
-    "https://live.calovan.xyz/*",
-    "https://markets.calovan.xyz/*",
-    "https://flare.mcxross.xyz/*",
-    "https://jupiter.calovan.xyz/*",
-    "https://perp-api.phoenix.trade/*",
-    "https://solana-rpc.publicnode.com/*"
+    "https://*/*",
+    "http://*/*"
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["pip.html"],
+      "matches": ["https://*/*", "http://*/*"]
+    }
   ],
   "content_scripts": [
     {

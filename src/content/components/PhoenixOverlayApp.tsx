@@ -236,8 +236,6 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
     };
   }, [snapshot.preferences.walletAddress, detectWalletFromPage, sendMessage]);
 
-  const autoOpenedDocPipRef = useRef(false);
-
   const pip = useDocumentPip({
     width: PIP_FULL_WIDTH,
     height: PIP_FULL_HEIGHT,
@@ -245,11 +243,20 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
     cssText,
   });
 
-  // Notify service worker when Document PiP opens/closes to prevent duplicate auto-PiP windows
+  // Notify service worker ONLY on actual Document PiP transitions so mounting Phoenix
+  // never clears an active Document PiP owned by another tab or Side Panel.
+  const wasPipOpenRef = useRef(false);
   useEffect(() => {
-    void sendMessage({ type: "SET_DOCUMENT_PIP_OPEN", open: pip.isOpen });
-    if (!pip.isOpen) {
-      autoOpenedDocPipRef.current = false;
+    if (pip.isOpen && !wasPipOpenRef.current) {
+      wasPipOpenRef.current = true;
+      void sendMessage({ type: "SET_DOCUMENT_PIP_OPEN", open: true });
+    } else if (!pip.isOpen && wasPipOpenRef.current) {
+      wasPipOpenRef.current = false;
+      void sendMessage({
+        type: "SET_DOCUMENT_PIP_OPEN",
+        open: false,
+        dismissed: document.visibilityState !== "visible",
+      });
     }
   }, [pip.isOpen, sendMessage]);
 
@@ -325,88 +332,15 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
 
   const handleToggleHeaderPip = useCallback(() => {
     if (pip.isOpen) {
-      autoOpenedDocPipRef.current = false;
       pip.closePip();
       return;
     }
-    autoOpenedDocPipRef.current = false;
     void pip.openPip({
       width: PIP_FULL_WIDTH,
       height: PIP_FULL_HEIGHT,
+      title: `${snapshot.room?.marketSymbol || marketSymbol} · Calovan Live`,
     });
-  }, [pip]);
-
-  // Path A: Register Chrome's MediaSession enterpictureinpicture strictly while in a Live Room
-  useEffect(() => {
-    const inRoom = Boolean(snapshot.room);
-    const followEnabled = snapshot.preferences.autoPipOnTabSwitch;
-    if (
-      !pip.supported ||
-      !inRoom ||
-      !followEnabled ||
-      typeof navigator === "undefined" ||
-      !("mediaSession" in navigator)
-    ) {
-      return;
-    }
-    try {
-      if (typeof MediaMetadata !== "undefined" && snapshot.room) {
-        navigator.mediaSession.metadata = new MediaMetadata({
-          title: `${snapshot.room.marketSymbol} Live Room · ${snapshot.room.roomId}`,
-          artist: "Calovan",
-        });
-      }
-      (
-        navigator.mediaSession as unknown as {
-          setActionHandler?: (action: string, handler: (() => void) | null) => void;
-        }
-      ).setActionHandler?.("enterpictureinpicture", () => {
-        autoOpenedDocPipRef.current = true;
-        void pip.openPip({
-          width: PIP_FULL_WIDTH,
-          height: PIP_FULL_HEIGHT,
-          title: `${snapshot.room?.marketSymbol || marketSymbol} · Calovan Live`,
-        });
-      });
-    } catch {
-      // Browser build does not support enterpictureinpicture action
-    }
-    return () => {
-      try {
-        (
-          navigator.mediaSession as unknown as {
-            setActionHandler?: (action: string, handler: (() => void) | null) => void;
-          }
-        ).setActionHandler?.("enterpictureinpicture", null);
-      } catch {}
-    };
-  }, [
-    pip.supported,
-    pip.openPip,
-    snapshot.room?.roomId,
-    snapshot.room?.marketSymbol,
-    snapshot.preferences.autoPipOnTabSwitch,
-    marketSymbol,
-  ]);
-
-  // Auto-tuck away auto-opened Document PiP when returning to Phoenix or leaving the room
-  useEffect(() => {
-    const onVisibility = () => {
-      if (document.visibilityState === "visible" && autoOpenedDocPipRef.current && pip.isOpen) {
-        autoOpenedDocPipRef.current = false;
-        pip.closePip();
-      }
-    };
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => document.removeEventListener("visibilitychange", onVisibility);
-  }, [pip.isOpen, pip.closePip]);
-
-  useEffect(() => {
-    if (!snapshot.room && autoOpenedDocPipRef.current && pip.isOpen) {
-      autoOpenedDocPipRef.current = false;
-      pip.closePip();
-    }
-  }, [snapshot.room, pip.isOpen, pip.closePip]);
+  }, [pip, snapshot.room?.marketSymbol, marketSymbol]);
 
   // Listen to MAIN-world page bridge (URL transitions + native TradingView chart events)
   useEffect(() => {
@@ -1482,6 +1416,8 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
                   surface="overlay"
                   defaultTab="perps"
                   onSendMessage={sendMessage}
+                  onPopOutPip={pip.supported ? handleToggleHeaderPip : undefined}
+                  pipOpen={pip.isOpen}
                   onOpenSidePanel={() => void sendMessage({ type: "OPEN_SIDE_PANEL" })}
                 />
               </animated.div>

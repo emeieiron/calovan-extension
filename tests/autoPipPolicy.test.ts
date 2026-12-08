@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   computePipWindowBounds,
+  isCalovanSignerUrl,
+  isInjectableWebUrl,
   isInternalExtensionUrl,
+  isPhoenixTradeUrl,
   PIP_FULL_HEIGHT,
   PIP_FULL_WIDTH,
+  shouldAutoInjectFloatingOverlay,
   shouldAutoSnapOnPhoenixClose,
   shouldAutoSnapOnTabSwitch,
 } from "../src/background/autoPipPolicy";
@@ -71,6 +75,18 @@ describe("autoPipPolicy (Live Room gated)", () => {
         isWindowClosing: false,
         remainingPhoenixTabs: 0,
         standalonePipOpen: false,
+      }),
+    ).toBe(false);
+
+    // Do not duplicate when manual OS-level Document PiP is already open
+    expect(
+      shouldAutoSnapOnPhoenixClose({
+        autoPipOnClose: true,
+        inRoom: true,
+        isWindowClosing: false,
+        remainingPhoenixTabs: 0,
+        standalonePipOpen: false,
+        documentPipOpen: true,
       }),
     ).toBe(false);
   });
@@ -175,6 +191,59 @@ describe("autoPipPolicy (Live Room gated)", () => {
     expect(isInternalExtensionUrl("https://youtube.com", extOrigin)).toBe(false);
     expect(isInternalExtensionUrl("", extOrigin)).toBe(false);
     expect(isInternalExtensionUrl(undefined, extOrigin)).toBe(false);
+  });
+
+  it("gates intelligent auto-inject strictly to live rooms without manual OS PiP or mic permission", () => {
+    const base = {
+      autoPipOnTabSwitch: true,
+      inRoom: true,
+      isInjectableTab: true,
+      enteredPhoenixTab: false,
+      enteredExtensionPage: false,
+      micPermissionActive: false,
+      documentPipOpen: false,
+      standalonePipOpen: false,
+      dismissedForCurrentVisit: false,
+    };
+
+    expect(shouldAutoInjectFloatingOverlay(base)).toBe(true);
+    expect(shouldAutoInjectFloatingOverlay({ ...base, inRoom: false })).toBe(false);
+    expect(shouldAutoInjectFloatingOverlay({ ...base, autoPipOnTabSwitch: false })).toBe(false);
+    expect(shouldAutoInjectFloatingOverlay({ ...base, isInjectableTab: false })).toBe(false);
+    expect(shouldAutoInjectFloatingOverlay({ ...base, enteredPhoenixTab: true })).toBe(false);
+    expect(shouldAutoInjectFloatingOverlay({ ...base, enteredExtensionPage: true })).toBe(false);
+    // Never auto-inject during microphone permission requests
+    expect(shouldAutoInjectFloatingOverlay({ ...base, micPermissionActive: true })).toBe(false);
+    // Strict mutual exclusion with manual OS-level Document PiP & standalone PiP
+    expect(shouldAutoInjectFloatingOverlay({ ...base, documentPipOpen: true })).toBe(false);
+    expect(shouldAutoInjectFloatingOverlay({ ...base, standalonePipOpen: true })).toBe(false);
+    // Respect user dismissal until returning to Phoenix
+    expect(shouldAutoInjectFloatingOverlay({ ...base, dismissedForCurrentVisit: true })).toBe(false);
+  });
+
+  it("identifies injectable web tabs while excluding Phoenix, mic-permission, signer, and restricted browser pages", () => {
+    const extOrigin = "chrome-extension://amiplbnichijkfnfkgaanaligkmbhebo/";
+
+    expect(isInjectableWebUrl("https://x.com/home", extOrigin)).toBe(true);
+    expect(isInjectableWebUrl("https://twitter.com/calovan", extOrigin)).toBe(true);
+    expect(isInjectableWebUrl("https://discord.com/channels/@me", extOrigin)).toBe(true);
+    expect(isInjectableWebUrl("http://localhost:3000/dashboard", extOrigin)).toBe(true);
+
+    // Excluded destinations
+    expect(isPhoenixTradeUrl("https://www.phoenix.trade/SOL")).toBe(true);
+    expect(isCalovanSignerUrl("https://live.calovan.xyz/sign?req=123")).toBe(true);
+    expect(isInjectableWebUrl("https://www.phoenix.trade/SOL", extOrigin)).toBe(false);
+    expect(isInjectableWebUrl("https://phoenix.trade/BTC", extOrigin)).toBe(false);
+    expect(isInjectableWebUrl(`${extOrigin}mic-permission.html`, extOrigin)).toBe(false);
+    expect(isInjectableWebUrl(`${extOrigin}passkey-auth.html?req=abc`, extOrigin)).toBe(false);
+    expect(isInjectableWebUrl(`${extOrigin}pip.html?embedded=1`, extOrigin)).toBe(false);
+    expect(isInjectableWebUrl("https://live.calovan.xyz/sign?req=abc", extOrigin)).toBe(false);
+    expect(isInjectableWebUrl("chrome://extensions", extOrigin)).toBe(false);
+    expect(isInjectableWebUrl("chrome://newtab/", extOrigin)).toBe(false);
+    expect(isInjectableWebUrl("https://chromewebstore.google.com/detail/xyz", extOrigin)).toBe(false);
+    expect(isInjectableWebUrl("https://chrome.google.com/webstore/detail/xyz", extOrigin)).toBe(false);
+    expect(isInjectableWebUrl("about:blank", extOrigin)).toBe(false);
+    expect(isInjectableWebUrl("", extOrigin)).toBe(false);
   });
 
   it("docks the unified PiP window cleanly at top-right of the anchor Chrome window", () => {

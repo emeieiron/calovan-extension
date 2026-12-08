@@ -1,0 +1,138 @@
+name: Release Extension
+
+# Calovan Live Chrome extension release: push a vX.Y.Z tag from main matching
+# package.json and public/manifest.json to publish downloadable zip archives.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-extension-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Validate release tag and extension version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(node --input-type=module -e '
+            import fs from "node:fs";
+            import { validateExtensionVersion } from "./scripts/package.mjs";
+
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const manifest = JSON.parse(fs.readFileSync("public/manifest.json", "utf8"));
+            const pkgVersion = validateExtensionVersion(pkg.version, "package.json version");
+            const manifestVersion = validateExtensionVersion(manifest.version, "public/manifest.json version");
+            if (pkgVersion !== manifestVersion) {
+              throw new Error(`Version mismatch: package.json=${pkgVersion} vs public/manifest.json=${manifestVersion}`);
+            }
+            process.stdout.write(pkgVersion);
+          ')
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match extension version v$version"
+            exit 1
+          fi
+          git fetch origin main --quiet
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
+            || { echo "::error::Release source must already be on main"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: release-extension-publish
+      cancel-in-progress: false
+    env:
+      EXTENSION_VERSION: ${{ needs.prepare.outputs.version }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run typecheck, unit tests, and production build
+        run: npm run check
+
+      - name: Package and verify extension zip
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/package.mjs --expected-version "$EXTENSION_VERSION" --out release
+          (cd release && sha256sum --check SHA256SUMS)
+          cat release/SHA256SUMS
+
+      - name: Save verified release artifacts
+        uses: actions/upload-artifact@v6
+        with:
+          name: calovan-extension-${{ needs.prepare.outputs.version }}
+          path: release/*
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          notes="$RUNNER_TEMP/notes.md"
+          cat > "$notes" <<EOF
+          ## Install in Chrome
+
+          1. Download \`calovan-extension.zip\` (or \`calovan-extension-${EXTENSION_VERSION}.zip\`) below.
+          2. Unzip it into a dedicated folder (for example \`calovan-extension/\`) so \`manifest.json\` is directly inside that folder, and keep that folder on disk while using the extension.
+          3. Open \`chrome://extensions\` in Google Chrome (\`>= 120\`) and enable **Developer mode** (top-right).
+          4. Click **Load unpacked** and select the extracted folder.
+          5. Click the Calovan toolbar icon (Popup) or open the Chrome Side Panel; visit \`https://www.phoenix.trade/\` for the floating HUD and native TradingView sync bridge.
+
+          > To update an existing unpacked install, replace the contents of that folder with the new zip and click **Reload** on the extension card in \`chrome://extensions\`.
+
+          ## Build Info
+
+          - Extension version: \`${EXTENSION_VERSION}\` (Manifest V3)
+          - Source tag: \`${GITHUB_REF_NAME}\`
+          - Source commit: \`${GITHUB_SHA}\` ([source](https://github.com/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA}), [CI run](https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}))
+
+          ## Verify
+
+          - SHA-256 checksums are provided in \`SHA256SUMS\` and alongside each archive (\`.sha256\`).
+          EOF
+          gh release create "$GITHUB_REF_NAME" release/* \
+            --title "Calovan Extension v${EXTENSION_VERSION}" \
+            --notes-file "$notes" \
+            --verify-tag
+
+      - name: Verify published release downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          download="$RUNNER_TEMP/published-calovan-extension"
+          mkdir -p "$download"
+          gh release download "$GITHUB_REF_NAME" --dir "$download"
+          diff -r release "$download"
+          (cd "$download" && sha256sum --check SHA256SUMS)
+          unzip -t -qq "$download/calovan-extension.zip"
+          unzip -t -qq "$download/calovan-extension-${EXTENSION_VERSION}.zip"

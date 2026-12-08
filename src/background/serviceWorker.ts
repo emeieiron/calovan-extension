@@ -80,11 +80,12 @@ import {
 } from "../venues/solanaTokenTxBuilder";
 import {
   computePipWindowBounds,
+  isInjectableWebUrl,
   isInternalExtensionUrl,
   PIP_FULL_HEIGHT,
   PIP_FULL_WIDTH,
+  shouldAutoInjectFloatingOverlay,
   shouldAutoSnapOnPhoenixClose,
-  shouldAutoSnapOnTabSwitch,
 } from "./autoPipPolicy";
 import {
   checkJupiterOrderGasReadiness,
@@ -123,6 +124,7 @@ import {
   isHostedSignerSender,
   isOffscreenSender,
   isPasskeyAuthSender,
+  isTrackedFloatingOverlaySender,
   isTrustedCalovanUiSender,
   sanitizePreferencePatch,
 } from "./senderSecurity";
@@ -135,6 +137,7 @@ import {
 const VOICE_REFRESH_ALARM = "calovan_voice_refresh";
 const OFFSCREEN_URL = "offscreen.html";
 const PIP_PAGE_PATH = "pip.html";
+const FLOATING_OVERLAY_SCRIPT_PATH = "floating-overlay.js";
 const MIC_PERMISSION_PAGE_PATH = "mic-permission.html";
 const PASSKEY_AUTH_PAGE_PATH = "passkey-auth.html";
 const PASSKEY_CHALLENGE_TTL_MS = 2 * 60_000;
@@ -233,9 +236,11 @@ interface PipTrackerState {
     string,
     { tabId: number; isPhoenix: boolean; isExtensionPage?: boolean; symbol?: string }
   >;
+  floatingOverlayTabIds: number[];
   standalonePipWindowId: number | null;
   standalonePipAutoOpened: boolean;
   documentPipOpen: boolean;
+  documentPipOwnerTabId: number | null;
   dismissedForVisit: boolean;
   lastPhoenixSymbol: string;
 }
@@ -243,9 +248,11 @@ interface PipTrackerState {
 const DEFAULT_PIP_TRACKER: PipTrackerState = {
   phoenixTabs: {},
   activeTabByWindow: {},
+  floatingOverlayTabIds: [],
   standalonePipWindowId: null,
   standalonePipAutoOpened: false,
   documentPipOpen: false,
+  documentPipOwnerTabId: null,
   dismissedForVisit: false,
   lastPhoenixSymbol: "SOL",
 };
@@ -259,6 +266,9 @@ const pipTrackerStore = new SerializedStateStore<PipTrackerState>({
       ...raw,
       phoenixTabs: { ...(raw?.phoenixTabs ?? {}) },
       activeTabByWindow: { ...(raw?.activeTabByWindow ?? {}) },
+      floatingOverlayTabIds: Array.isArray(raw?.floatingOverlayTabIds)
+        ? raw.floatingOverlayTabIds.filter((id): id is number => typeof id === "number")
+        : [],
     };
   },
   async save(next) {
@@ -495,7 +505,17 @@ async function applyOffscreenVoiceState(
   );
 }
 
+let micPermissionOpening = false;
+let micPermissionGuardTimer: ReturnType<typeof setTimeout> | null = null;
+
 async function openOrFocusMicPermissionTab(): Promise<void> {
+  micPermissionOpening = true;
+  if (micPermissionGuardTimer !== null) {
+    clearTimeout(micPermissionGuardTimer);
+    micPermissionGuardTimer = null;
+  }
+  await hideAllFloatingOverlays();
+
   const url = chrome.runtime.getURL(MIC_PERMISSION_PAGE_PATH);
   try {
     const existing = await chrome.tabs.query({ url });
@@ -507,10 +527,15 @@ async function openOrFocusMicPermissionTab(): Promise<void> {
       }
       return;
     }
+    await chrome.tabs.create({ url });
   } catch {
-    // Fall through to creating a new tab
+    await chrome.tabs.create({ url }).catch(() => {});
+  } finally {
+    micPermissionGuardTimer = setTimeout(() => {
+      micPermissionOpening = false;
+      micPermissionGuardTimer = null;
+    }, 450);
   }
-  await chrome.tabs.create({ url });
 }
 
 async function resolveParticipantId(prefs: UserPreferences): Promise<string> {
@@ -627,6 +652,12 @@ async function handleStartOrJoinSuccess(
     await navigateActivePhoenixTab(initialRoom.marketSymbol);
   }
 
+  await pipTrackerStore.update((prev) => ({
+    ...prev,
+    dismissedForVisit: false,
+    lastPhoenixSymbol: initialRoom.marketSymbol,
+  }));
+
   // Auto-connect voice listen-only (matches Calovan Mobile's connectVoiceListenOnly)
   void connectRoomVoice(
     initialRoom.roomId,
@@ -671,9 +702,16 @@ async function teardownRoom(
     { pushToTabs: true },
   );
 
-  // Clear timers, alarms, close auto-followed PiP, and disconnect offscreen cleanly
+  // Clear timers, alarms, close auto-followed overlays/PiP, and disconnect offscreen cleanly
   void chrome.alarms.clear(VOICE_REFRESH_ALARM).catch(() => {});
+  void hideAllFloatingOverlays().catch(() => {});
   void closeAutoStandalonePipIfOpen().catch(() => {});
+  void pipTrackerStore
+    .update((prev) => ({
+      ...prev,
+      dismissedForVisit: false,
+    }))
+    .catch(() => {});
   for (const timer of reactionTimers.values()) clearTimeout(timer);
   reactionTimers.clear();
 
@@ -968,6 +1006,175 @@ async function seedPhoenixTabTracker(): Promise<void> {
   }
 }
 
+let overlaySyncChain: Promise<void> = Promise.resolve();
+
+function enqueueOverlaySync<T>(task: () => Promise<T>): Promise<T> {
+  const run = overlaySyncChain.then(task, task);
+  overlaySyncChain = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+async function isDocumentPipStillOpen(tracker: PipTrackerState): Promise<boolean> {
+  if (!tracker.documentPipOpen) return false;
+  if (tracker.documentPipOwnerTabId !== null) {
+    const ownerTab = await chrome.tabs.get(tracker.documentPipOwnerTabId).catch(() => null);
+    if (!ownerTab) {
+      await pipTrackerStore.update((prev) =>
+        prev.documentPipOwnerTabId === tracker.documentPipOwnerTabId
+          ? { ...prev, documentPipOpen: false, documentPipOwnerTabId: null }
+          : prev,
+      );
+      return false;
+    }
+    return true;
+  }
+  // Owned by Side Panel (no tab id): verify Side Panel context is still open
+  try {
+    const contexts = await chrome.runtime.getContexts({
+      contextTypes: [chrome.runtime.ContextType.SIDE_PANEL],
+    });
+    if (contexts.length === 0) {
+      await pipTrackerStore.update((prev) =>
+        prev.documentPipOwnerTabId === null ? { ...prev, documentPipOpen: false } : prev,
+      );
+      return false;
+    }
+  } catch {
+    // Non-fatal
+  }
+  return true;
+}
+
+async function hideAllFloatingOverlaysLocked(exceptTabId?: number): Promise<void> {
+  const tracker = await pipTrackerStore.read();
+  const toHide = tracker.floatingOverlayTabIds.filter((id) => id !== exceptTabId);
+  if (toHide.length === 0) return;
+
+  await Promise.all(
+    toHide.map((tabId) =>
+      chrome.tabs
+        .sendMessage(tabId, { type: "HIDE_FLOATING_OVERLAY" } satisfies BackgroundToUiMessage)
+        .catch(() => {}),
+    ),
+  );
+
+  await pipTrackerStore.update((prev) => ({
+    ...prev,
+    floatingOverlayTabIds:
+      exceptTabId !== undefined
+        ? prev.floatingOverlayTabIds.filter((id) => id === exceptTabId)
+        : [],
+  }));
+}
+
+async function hideAllFloatingOverlays(exceptTabId?: number): Promise<void> {
+  await enqueueOverlaySync(() => hideAllFloatingOverlaysLocked(exceptTabId));
+}
+
+async function showFloatingOverlayOnTabLocked(
+  tabId: number,
+  options?: { bypassTabSwitchPref?: boolean },
+): Promise<void> {
+  const liveTab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!liveTab || liveTab.id === undefined || !liveTab.active) return;
+
+  const extOrigin = chrome.runtime.getURL("");
+  const tabUrl = liveTab.url || liveTab.pendingUrl || "";
+  const isExtPage = isCalovanExtensionTab(liveTab);
+  const isPhoenix = Boolean(tabUrl && phoenixSiteAdapter.matchesUrl(tabUrl));
+  const injectable = isInjectableWebUrl(tabUrl, extOrigin, CALOVAN_ROOM_BASE_URL);
+
+  const [prefs, session, tracker] = await Promise.all([
+    getPreferences(),
+    getSessionState(),
+    pipTrackerStore.read(),
+  ]);
+  const [docPipOpen, standaloneAlive] = await Promise.all([
+    isDocumentPipStillOpen(tracker),
+    isStandalonePipAlive(tracker.standalonePipWindowId),
+  ]);
+
+  const allow = shouldAutoInjectFloatingOverlay({
+    autoPipOnTabSwitch: options?.bypassTabSwitchPref ? true : prefs.autoPipOnTabSwitch,
+    inRoom: Boolean(session.room),
+    isInjectableTab: injectable,
+    enteredPhoenixTab: isPhoenix,
+    enteredExtensionPage: isExtPage,
+    micPermissionActive: micPermissionOpening,
+    documentPipOpen: docPipOpen,
+    standalonePipOpen: standaloneAlive,
+    dismissedForCurrentVisit: tracker.dismissedForVisit,
+  });
+
+  if (!allow || !session.room) {
+    await hideAllFloatingOverlaysLocked();
+    return;
+  }
+
+  const symbol =
+    normalizeBaseSymbol(session.room.marketSymbol || tracker.lastPhoenixSymbol) || "SOL";
+  const showMsg: BackgroundToUiMessage = {
+    type: "SHOW_FLOATING_OVERLAY",
+    symbol,
+    roomId: session.room.roomId,
+    defaultTab: "room",
+  };
+
+  // Register tab before mounting so immediate close/PiP clicks pass sender validation
+  await pipTrackerStore.update((prev) => ({
+    ...prev,
+    floatingOverlayTabIds: prev.floatingOverlayTabIds.includes(tabId)
+      ? prev.floatingOverlayTabIds
+      : [...prev.floatingOverlayTabIds, tabId],
+  }));
+
+  try {
+    let response: { ok?: boolean; documentPipOpen?: boolean } | undefined;
+    try {
+      response = (await chrome.tabs.sendMessage(tabId, showMsg)) as
+        | { ok?: boolean; documentPipOpen?: boolean }
+        | undefined;
+    } catch {
+      await chrome.scripting.executeScript({
+        target: { tabId },
+        files: [FLOATING_OVERLAY_SCRIPT_PATH],
+      });
+      response = (await chrome.tabs.sendMessage(tabId, showMsg)) as
+        | { ok?: boolean; documentPipOpen?: boolean }
+        | undefined;
+    }
+
+    if (response?.documentPipOpen) {
+      await pipTrackerStore.update((prev) => ({
+        ...prev,
+        documentPipOpen: true,
+        documentPipOwnerTabId: tabId,
+        floatingOverlayTabIds: prev.floatingOverlayTabIds.filter((id) => id !== tabId),
+      }));
+      await hideAllFloatingOverlaysLocked();
+      return;
+    }
+
+    await hideAllFloatingOverlaysLocked(tabId);
+  } catch {
+    // Restricted or closed tab: clean up tracking cleanly without popping a behind-Chrome window
+    await pipTrackerStore.update((prev) => ({
+      ...prev,
+      floatingOverlayTabIds: prev.floatingOverlayTabIds.filter((id) => id !== tabId),
+    }));
+  }
+}
+
+async function syncFloatingOverlayForTab(
+  tabId: number,
+  options?: { bypassTabSwitchPref?: boolean },
+): Promise<void> {
+  await enqueueOverlaySync(() => showFloatingOverlayOnTabLocked(tabId, options));
+}
+
 async function isStandalonePipAlive(windowId: number | null): Promise<boolean> {
   if (windowId === null) return false;
   try {
@@ -988,6 +1195,7 @@ async function openStandalonePipWindow(
     return;
   }
   pipOpenPromise = (async () => {
+    await hideAllFloatingOverlays();
     const tracker = await pipTrackerStore.read();
     if (await isStandalonePipAlive(tracker.standalonePipWindowId)) {
       if (tracker.standalonePipWindowId !== null) {
@@ -1735,6 +1943,7 @@ chrome.windows.onRemoved.addListener(async (windowId) => {
       standalonePipWindowId: null,
       standalonePipAutoOpened: false,
       documentPipOpen: false,
+      documentPipOwnerTabId: null,
       dismissedForVisit: prev.standalonePipAutoOpened ? true : prev.dismissedForVisit,
     }));
   } else {
@@ -1747,6 +1956,34 @@ chrome.windows.onRemoved.addListener(async (windowId) => {
   }
 });
 
+chrome.windows.onFocusChanged.addListener(async (windowId) => {
+  if (
+    windowId === chrome.windows.WINDOW_ID_NONE ||
+    ephemeralSignerWindowIds.has(windowId)
+  ) {
+    return;
+  }
+  const tracker = await pipTrackerStore.read();
+  if (tracker.standalonePipWindowId === windowId) return;
+
+  const focusedWin = await chrome.windows.get(windowId, { populate: true }).catch(() => null);
+  if (!focusedWin || focusedWin.type !== "normal") return;
+  const activeTab = focusedWin.tabs?.find((t) => t.active);
+  if (!activeTab || activeTab.id === undefined) return;
+
+  const url = activeTab.url || activeTab.pendingUrl || "";
+  if (url && phoenixSiteAdapter.matchesUrl(url)) {
+    await pipTrackerStore.update((prev) => ({ ...prev, dismissedForVisit: false }));
+    await hideAllFloatingOverlays();
+    return;
+  }
+  if (isCalovanExtensionTab(activeTab)) {
+    await hideAllFloatingOverlays();
+    return;
+  }
+  await syncFloatingOverlayForTab(activeTab.id);
+});
+
 chrome.tabs.onRemoved.addListener(async (tabId, removeInfo) => {
   if (ephemeralSignerTabIds.has(tabId)) {
     ephemeralSignerTabIds.delete(tabId);
@@ -1755,19 +1992,25 @@ chrome.tabs.onRemoved.addListener(async (tabId, removeInfo) => {
   const tracker = await pipTrackerStore.read();
   const key = String(tabId);
   const closedPhoenix = tracker.phoenixTabs[key];
-  if (!closedPhoenix) return;
+  const wasOverlayTab = tracker.floatingOverlayTabIds.includes(tabId);
+  const wasDocPipOwner = tracker.documentPipOwnerTabId === tabId;
 
-  await pipTrackerStore.update((prev) => {
-    const nextPhoenixTabs = { ...prev.phoenixTabs };
-    delete nextPhoenixTabs[key];
-    return {
-      ...prev,
-      phoenixTabs: nextPhoenixTabs,
-      // Closing the Phoenix tab destroys any Document PiP anchored to it
-      documentPipOpen: false,
-      dismissedForVisit: false,
-    };
-  });
+  if (wasOverlayTab || wasDocPipOwner || closedPhoenix) {
+    await pipTrackerStore.update((prev) => {
+      const nextPhoenixTabs = { ...prev.phoenixTabs };
+      if (closedPhoenix) delete nextPhoenixTabs[key];
+      const closesDocPip = prev.documentPipOwnerTabId === tabId;
+      return {
+        ...prev,
+        phoenixTabs: nextPhoenixTabs,
+        floatingOverlayTabIds: prev.floatingOverlayTabIds.filter((id) => id !== tabId),
+        ...(closesDocPip ? { documentPipOpen: false, documentPipOwnerTabId: null } : {}),
+        ...(closedPhoenix ? { dismissedForVisit: false } : {}),
+      };
+    });
+  }
+
+  if (!closedPhoenix) return;
 
   const [prefs, session, remainingTabs, latestTracker] = await Promise.all([
     getPreferences(),
@@ -1775,7 +2018,10 @@ chrome.tabs.onRemoved.addListener(async (tabId, removeInfo) => {
     chrome.tabs.query({ url: ["https://www.phoenix.trade/*", "https://phoenix.trade/*"] }),
     pipTrackerStore.read(),
   ]);
-  const standaloneAlive = await isStandalonePipAlive(latestTracker.standalonePipWindowId);
+  const [standaloneAlive, docPipOpen] = await Promise.all([
+    isStandalonePipAlive(latestTracker.standalonePipWindowId),
+    isDocumentPipStillOpen(latestTracker),
+  ]);
 
   if (
     shouldAutoSnapOnPhoenixClose({
@@ -1784,13 +2030,15 @@ chrome.tabs.onRemoved.addListener(async (tabId, removeInfo) => {
       isWindowClosing: removeInfo.isWindowClosing,
       remainingPhoenixTabs: remainingTabs.length,
       standalonePipOpen: standaloneAlive,
+      documentPipOpen: docPipOpen,
     })
   ) {
-    await openStandalonePipWindow(
-      session.room?.marketSymbol || closedPhoenix.symbol,
-      removeInfo.windowId,
-      true,
-    );
+    const [nextActive] = await chrome.tabs
+      .query({ active: true, windowId: removeInfo.windowId })
+      .catch(() => []);
+    if (nextActive?.id !== undefined) {
+      await syncFloatingOverlayForTab(nextActive.id, { bypassTabSwitchPref: true });
+    }
   }
 });
 
@@ -1819,12 +2067,9 @@ chrome.tabs.onActivated.addListener(async (activeInfo) => {
   const isExtPip = url.startsWith(chrome.runtime.getURL(PIP_PAGE_PATH));
   const isPhoenix = Boolean(url && phoenixSiteAdapter.matchesUrl(url));
   const marketCtx = isPhoenix ? phoenixSiteAdapter.parseMarketFromUrl(url) : null;
-
-  const prevTracker = await pipTrackerStore.read();
   const winKey = String(activeInfo.windowId);
-  const prevActive = prevTracker.activeTabByWindow[winKey];
 
-  const updatedTracker = await pipTrackerStore.update((prev) => {
+  await pipTrackerStore.update((prev) => {
     const sym = marketCtx?.marketSymbol || prev.lastPhoenixSymbol || "SOL";
     const nextPhoenixTabs = { ...prev.phoenixTabs };
     if (isPhoenix) {
@@ -1850,84 +2095,48 @@ chrome.tabs.onActivated.addListener(async (activeInfo) => {
   });
 
   if (isPhoenix) {
-    // Returning to Phoenix: tuck away any auto-opened standalone PiP popup cleanly
+    // Returning to Phoenix: hide any cross-tab floating overlay cleanly
+    await hideAllFloatingOverlays();
     await closeAutoStandalonePipIfOpen();
     return;
   }
 
-  if (isExtPage) {
-    // Internal Calovan tabs (mic-permission, passkey-auth, etc.) must never spawn Auto-PiP
+  if (isExtPage || micPermissionOpening) {
+    // Internal Calovan tabs (mic-permission, passkey-auth, pip, etc.) must never receive auto-inject
+    await hideAllFloatingOverlays();
     if (!isExtPip) {
       await closeAutoStandalonePipIfOpen();
     }
     return;
   }
 
-  const [prefs, session, standaloneAlive] = await Promise.all([
-    getPreferences(),
-    getSessionState(),
-    isStandalonePipAlive(updatedTracker.standalonePipWindowId),
-  ]);
-
-  if (
-    shouldAutoSnapOnTabSwitch({
-      autoPipOnTabSwitch: prefs.autoPipOnTabSwitch,
-      inRoom: Boolean(session.room),
-      leftPhoenixTab: Boolean(prevActive?.isPhoenix),
-      enteredPhoenixTab: isPhoenix,
-      enteredExtensionPage: isExtPage,
-      documentPipOpen: updatedTracker.documentPipOpen,
-      standalonePipOpen: standaloneAlive,
-      dismissedForCurrentVisit: updatedTracker.dismissedForVisit,
-    })
-  ) {
-    // Give Chrome's native automatic Document PiP (`enterpictureinpicture`) first dibs
-    await new Promise((resolve) => setTimeout(resolve, 180));
-    const [latestTracker, latestSession] = await Promise.all([
-      pipTrackerStore.read(),
-      getSessionState(),
-    ]);
-    const latestActive = latestTracker.activeTabByWindow[winKey];
-    const latestTab =
-      latestActive?.tabId !== undefined
-        ? await chrome.tabs.get(latestActive.tabId).catch(() => null)
-        : null;
-    if (latestTab && isCalovanExtensionTab(latestTab)) {
-      return;
-    }
-    const latestStandaloneAlive = await isStandalonePipAlive(latestTracker.standalonePipWindowId);
-    if (
-      latestSession.room &&
-      !latestActive?.isPhoenix &&
-      !latestActive?.isExtensionPage &&
-      !latestTracker.documentPipOpen &&
-      !latestStandaloneAlive &&
-      !latestTracker.dismissedForVisit
-    ) {
-      await openStandalonePipWindow(
-        latestSession.room.marketSymbol || prevActive?.symbol || latestTracker.lastPhoenixSymbol,
-        activeInfo.windowId,
-        true,
-      );
-    }
-  }
+  await syncFloatingOverlayForTab(activeInfo.tabId);
 });
 
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
-  if (!changeInfo.url) return;
+  if (!changeInfo.url && changeInfo.status !== "complete") return;
   if (ephemeralSignerTabIds.has(tabId) || ephemeralSignerWindowIds.has(tab.windowId)) {
     return;
   }
+
+  if (!changeInfo.url && changeInfo.status === "complete") {
+    if (tab.active) {
+      await syncFloatingOverlayForTab(tabId);
+    }
+    return;
+  }
+
+  const nextUrl = changeInfo.url!;
   const key = String(tabId);
-  const isNowExtPage = isInternalExtensionUrl(changeInfo.url, chrome.runtime.getURL(""));
-  const isNowPhoenix = phoenixSiteAdapter.matchesUrl(changeInfo.url);
-  const marketCtx = isNowPhoenix ? phoenixSiteAdapter.parseMarketFromUrl(changeInfo.url) : null;
+  const isNowExtPage = isInternalExtensionUrl(nextUrl, chrome.runtime.getURL(""));
+  const isNowPhoenix = phoenixSiteAdapter.matchesUrl(nextUrl);
+  const marketCtx = isNowPhoenix ? phoenixSiteAdapter.parseMarketFromUrl(nextUrl) : null;
 
   const prevTracker = await pipTrackerStore.read();
   const wasPhoenix = prevTracker.phoenixTabs[key];
 
   if (!isNowPhoenix && wasPhoenix) {
-    // User navigated their phoenix.trade tab away to another website -> treat like closing Phoenix
+    // User navigated their phoenix.trade tab away to another website
     await pipTrackerStore.update((prev) => {
       const nextPhoenixTabs = { ...prev.phoenixTabs };
       delete nextPhoenixTabs[key];
@@ -1939,39 +2148,40 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
           ...(isNowExtPage ? { isExtensionPage: true } : {}),
         };
       }
+      const closesDocPip = prev.documentPipOwnerTabId === tabId;
       return {
         ...prev,
         phoenixTabs: nextPhoenixTabs,
         activeTabByWindow: nextActive,
-        documentPipOpen: false,
+        ...(closesDocPip ? { documentPipOpen: false, documentPipOwnerTabId: null } : {}),
       };
     });
 
-    if (isNowExtPage) {
+    if (isNowExtPage || micPermissionOpening) {
+      await hideAllFloatingOverlays();
       return;
     }
 
-    const [prefs, session, remainingTabs, latestTracker] = await Promise.all([
-      getPreferences(),
-      getSessionState(),
-      chrome.tabs.query({ url: ["https://www.phoenix.trade/*", "https://phoenix.trade/*"] }),
-      pipTrackerStore.read(),
-    ]);
-    const standaloneAlive = await isStandalonePipAlive(latestTracker.standalonePipWindowId);
-    if (
-      shouldAutoSnapOnPhoenixClose({
+    if (tab.active && tab.status === "complete") {
+      const [prefs, session, remainingTabs, latestTracker] = await Promise.all([
+        getPreferences(),
+        getSessionState(),
+        chrome.tabs.query({ url: ["https://www.phoenix.trade/*", "https://phoenix.trade/*"] }),
+        pipTrackerStore.read(),
+      ]);
+      const [standaloneAlive, docPipOpen] = await Promise.all([
+        isStandalonePipAlive(latestTracker.standalonePipWindowId),
+        isDocumentPipStillOpen(latestTracker),
+      ]);
+      const snapOnClose = shouldAutoSnapOnPhoenixClose({
         autoPipOnClose: prefs.autoPipOnClose,
         inRoom: Boolean(session.room),
         isWindowClosing: false,
         remainingPhoenixTabs: remainingTabs.length,
         standalonePipOpen: standaloneAlive,
-      })
-    ) {
-      await openStandalonePipWindow(
-        session.room?.marketSymbol || wasPhoenix.symbol,
-        tab.windowId,
-        true,
-      );
+        documentPipOpen: docPipOpen,
+      });
+      await syncFloatingOverlayForTab(tabId, { bypassTabSwitchPref: snapOnClose });
     }
     return;
   }
@@ -1995,6 +2205,13 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
           }
         : {}),
     }));
+    if (tab.active) {
+      await hideAllFloatingOverlays();
+    }
+  } else if (isNowExtPage) {
+    await hideAllFloatingOverlays();
+  } else if (tab.active && tab.status === "complete") {
+    await syncFloatingOverlayForTab(tabId);
   }
 
   // Only react to explicit URL navigations on an active tab so background tabs in other windows never hijack the room
@@ -2085,6 +2302,11 @@ chrome.runtime.onMessage.addListener(
         sendResponse({ ok: false, error: "Passkey vault operations require an extension page." });
         return;
       }
+    } else if (
+      msg.type === "SET_DOCUMENT_PIP_OPEN" ||
+      msg.type === "DISMISS_FLOATING_OVERLAY"
+    ) {
+      // Validated asynchronously below so dynamically injected floating-overlay tabs can report lifecycle events
     } else if (!isTrustedCalovanUiSender(sender, runtimeId)) {
       sendResponse({ ok: false, error: "Unauthorized message sender." });
       return;
@@ -2113,6 +2335,22 @@ chrome.runtime.onMessage.addListener(
 
     (async () => {
       try {
+        if (
+          msg.type === "SET_DOCUMENT_PIP_OPEN" ||
+          msg.type === "DISMISS_FLOATING_OVERLAY"
+        ) {
+          if (!isTrustedCalovanUiSender(sender, runtimeId)) {
+            const tracker = await pipTrackerStore.read();
+            const allowedTabs = new Set<number>(tracker.floatingOverlayTabIds);
+            if (tracker.documentPipOwnerTabId !== null) {
+              allowedTabs.add(tracker.documentPipOwnerTabId);
+            }
+            if (!isTrackedFloatingOverlaySender(sender, runtimeId, allowedTabs)) {
+              sendResponse({ ok: false, error: "Unauthorized message sender." });
+              return;
+            }
+          }
+        }
         switch (msg.type) {
           case "GET_STATE": {
             let state = await getFullSnapshot();
@@ -2385,6 +2623,9 @@ chrome.runtime.onMessage.addListener(
               });
             }
             const state = await updateSessionState((prev) => ({ ...prev }), { pushToTabs: true });
+            if (safePatch.autoPipOnTabSwitch === false) {
+              await hideAllFloatingOverlays();
+            }
             if (safePatch.walletAddress !== undefined) {
               void refreshPipWalletStatus(true);
             }
@@ -2534,14 +2775,34 @@ chrome.runtime.onMessage.addListener(
           }
 
           case "SET_DOCUMENT_PIP_OPEN": {
+            const senderTabId = sender.tab?.id ?? null;
+            const prevTracker = await pipTrackerStore.read();
             await pipTrackerStore.update((prev) => ({
               ...prev,
               documentPipOpen: msg.open,
+              documentPipOwnerTabId: msg.open ? senderTabId : null,
+              ...(msg.open ? {} : msg.dismissed ? { dismissedForVisit: true } : {}),
             }));
-            // Enforce strictly one PiP window at a time when Document PiP opens
+            // Strict mutual exclusion: never show auto-injected overlay (or another popup) alongside OS-level Document PiP
             if (msg.open) {
-              await closeStandalonePipWindow(false);
+              await hideAllFloatingOverlays();
+              const isSelfStandaloneHost =
+                prevTracker.standalonePipWindowId !== null &&
+                sender.tab?.windowId === prevTracker.standalonePipWindowId;
+              if (!isSelfStandaloneHost) {
+                await closeStandalonePipWindow(false);
+              }
             }
+            sendResponse({ ok: true });
+            return;
+          }
+
+          case "DISMISS_FLOATING_OVERLAY": {
+            await pipTrackerStore.update((prev) => ({
+              ...prev,
+              dismissedForVisit: true,
+            }));
+            await hideAllFloatingOverlays();
             sendResponse({ ok: true });
             return;
           }

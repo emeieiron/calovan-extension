@@ -14,8 +14,43 @@ Chrome Manifest V3 trading companion for [Calovan](https://calovan.xyz), bringin
 
 ## Prerequisites
 
-- Node.js `>= 20` and npm
-- Google Chrome `>= 120` (Side Panel, Offscreen API, WebAuthn PRF, Document Picture-in-Picture)
+- **Google Chrome `>= 120`** (Side Panel, Offscreen API, WebAuthn PRF, Document Picture-in-Picture)
+- **Node.js `>= 20` and npm** (only required when building from source)
+
+---
+
+## Testing & Installing in Chrome
+
+You can test the extension either by downloading a prebuilt release zip or by building it locally from source.
+
+### Option 1: Download a Prebuilt Release Zip (No Build Required)
+
+1. Download [`calovan-extension.zip`](https://github.com/emeieiron/calovan-extension/releases/latest/download/calovan-extension.zip) from the [Latest Release](https://github.com/emeieiron/calovan-extension/releases/latest) (or pick a specific versioned archive `calovan-extension-<version>.zip` from [Releases](https://github.com/emeieiron/calovan-extension/releases)).
+2. *(Optional)* Verify the download checksum using the published `.sha256` or `SHA256SUMS` file:
+   ```bash
+   # macOS
+   shasum -a 256 -c calovan-extension.zip.sha256
+
+   # Linux
+   sha256sum --check calovan-extension.zip.sha256
+   ```
+3. Unzip the archive into a dedicated folder (for example `calovan-extension/`) so `manifest.json` is directly inside it, and keep that folder on disk while using the extension.
+4. Open `chrome://extensions`, enable **Developer mode** (top-right), and click **Load unpacked**.
+5. Select the extracted folder (containing `manifest.json`).
+6. Click the Calovan toolbar icon (Popup) or open the Chrome Side Panel; visit `https://www.phoenix.trade/` for the floating HUD and native TradingView sync bridge.
+
+> To update an unpacked release install later, replace the contents of that folder with the new zip and click **Reload** on the extension card in `chrome://extensions`.
+
+### Option 2: Build from Source
+
+1. Install dependencies and build the extension:
+   ```bash
+   npm install
+   npm run build
+   ```
+2. Open `chrome://extensions`, enable **Developer mode**, and click **Load unpacked**.
+3. Select the generated `dist/` directory.
+4. Click the Calovan toolbar icon (Popup) or open the Chrome Side Panel; visit `https://www.phoenix.trade/` for the floating HUD and native TradingView sync bridge.
 
 ---
 
@@ -34,6 +69,9 @@ npm test
 # Production build -> dist/
 npm run build
 
+# Build and package verified release zips + SHA-256 checksums -> release/
+npm run package
+
 # Full check (typecheck + test + build)
 npm run check
 
@@ -41,12 +79,15 @@ npm run check
 npm run icons
 ```
 
-### Loading Unpacked in Chrome
+### CI & Releases
 
-1. Run `npm run build`.
-2. Open `chrome://extensions`, enable **Developer mode**, and click **Load unpacked**.
-3. Select the `dist/` directory.
-4. Click the Calovan toolbar icon (Popup) or open the Chrome Side Panel; visit `https://www.phoenix.trade/` for the floating HUD and native TradingView sync bridge.
+- **Continuous Integration ([`.github/workflows/verify.yml`](.github/workflows/verify.yml)):** Runs on pull requests and pushes to `main`, executing `npm run typecheck`, `npm test`, `npm run build`, and `node scripts/package.mjs`, then uploads the packaged zip as a workflow artifact.
+- **Automated Releases ([`.github/workflows/release.yml`](.github/workflows/release.yml)):** Triggered when pushing a `vX.Y.Z` tag from `main` matching the `version` in both `package.json` and `public/manifest.json`:
+  ```bash
+  git tag v0.1.0
+  git push origin v0.1.0
+  ```
+  The workflow validates the tag against `main` and the manifest/package version, runs `npm run check`, packages and verifies the archive, and publishes a GitHub Release with `calovan-extension-<version>.zip`, `calovan-extension.zip`, and `SHA256SUMS`.
 
 ---
 

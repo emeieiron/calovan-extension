@@ -13,11 +13,13 @@ interface PhoenixPipTerminalProps {
     msg: UiToBackgroundMessage,
   ) => Promise<BackgroundResponse | undefined> | Promise<unknown> | void;
   onFocusPhoenixTab: (symbol: string) => void;
-  onClose: () => void;
+  onPopOutPip?: () => void;
+  pipOpen?: boolean;
+  onClose?: () => void;
 }
 
 /**
- * Unified PiP window shell (`412 × 532`) shared across Document PiP and standalone popup PiP.
+ * Unified PiP window shell (`412 × 532`) shared across Document PiP, embedded floating overlay, and standalone PiP.
  */
 export const PhoenixPipTerminal: React.FC<PhoenixPipTerminalProps> = ({
   snapshot,
@@ -26,6 +28,8 @@ export const PhoenixPipTerminal: React.FC<PhoenixPipTerminalProps> = ({
   defaultPredictCategory,
   onSendMessage,
   onFocusPhoenixTab,
+  onPopOutPip,
+  pipOpen,
   onClose,
 }) => {
   return (
@@ -37,6 +41,8 @@ export const PhoenixPipTerminal: React.FC<PhoenixPipTerminalProps> = ({
       defaultPredictCategory={defaultPredictCategory}
       onSendMessage={onSendMessage}
       onFocusPhoenixTab={onFocusPhoenixTab}
+      onPopOutPip={onPopOutPip}
+      pipOpen={pipOpen}
       onClose={onClose}
     />
   );

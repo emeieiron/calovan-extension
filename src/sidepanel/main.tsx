@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { PIP_FULL_HEIGHT, PIP_FULL_WIDTH } from "../background/autoPipPolicy";
@@ -19,8 +19,15 @@ function SidePanelApp() {
     title: `${snapshot.room?.marketSymbol || activeMarket} · Calovan`,
   });
 
+  const wasPipOpenRef = useRef(false);
   useEffect(() => {
-    void sendMessage({ type: "SET_DOCUMENT_PIP_OPEN", open: pip.isOpen });
+    if (pip.isOpen && !wasPipOpenRef.current) {
+      wasPipOpenRef.current = true;
+      void sendMessage({ type: "SET_DOCUMENT_PIP_OPEN", open: true });
+    } else if (!pip.isOpen && wasPipOpenRef.current) {
+      wasPipOpenRef.current = false;
+      void sendMessage({ type: "SET_DOCUMENT_PIP_OPEN", open: false, dismissed: true });
+    }
   }, [pip.isOpen, sendMessage]);
 
   useEffect(() => {

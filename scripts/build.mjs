@@ -101,4 +101,15 @@ await esbuild.build({
   minify: true,
 });
 
+// 6. Build on-demand cross-tab floating room overlay as self-contained IIFE
+await esbuild.build({
+  entryPoints: [path.join(root, "src/content/floatingOverlay.ts")],
+  outfile: path.join(distDir, "floating-overlay.js"),
+  bundle: true,
+  format: "iife",
+  platform: "browser",
+  target: ["chrome120"],
+  minify: true,
+});
+
 console.log("Calovan Live Chrome Extension built cleanly to dist/");

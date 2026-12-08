@@ -4,6 +4,7 @@ import {
   isHostedSignerSender,
   isOffscreenSender,
   isPasskeyAuthSender,
+  isTrackedFloatingOverlaySender,
   isTrustedCalovanUiSender,
   sanitizePreferencePatch,
 } from "../src/background/senderSecurity";
@@ -55,6 +56,36 @@ describe("senderSecurity (MV3 message sender guards & preference allowlist)", ()
     expect(isTrustedCalovanUiSender(phoenixTab, EXT_ID)).toBe(true);
     expect(isTrustedCalovanUiSender(signerTab, EXT_ID)).toBe(false);
     expect(isTrustedCalovanUiSender(untrustedSite, EXT_ID)).toBe(false);
+
+    const allowedOverlayTabs = new Set<number>([101]);
+    expect(
+      isTrackedFloatingOverlaySender(
+        { id: EXT_ID, frameId: 0, url: "https://x.com/home", tab: { id: 101 } },
+        EXT_ID,
+        allowedOverlayTabs,
+      ),
+    ).toBe(true);
+    expect(
+      isTrackedFloatingOverlaySender(
+        { id: EXT_ID, frameId: 2, url: "https://x.com/home", tab: { id: 101 } },
+        EXT_ID,
+        allowedOverlayTabs,
+      ),
+    ).toBe(false);
+    expect(
+      isTrackedFloatingOverlaySender(
+        { id: EXT_ID, frameId: 0, url: "https://x.com/home", tab: { id: 999 } },
+        EXT_ID,
+        allowedOverlayTabs,
+      ),
+    ).toBe(false);
+    expect(
+      isTrackedFloatingOverlaySender(
+        { id: "other-ext", frameId: 0, url: "https://x.com/home", tab: { id: 101 } },
+        EXT_ID,
+        allowedOverlayTabs,
+      ),
+    ).toBe(false);
   });
 
   it("allowlists only user-editable preferences and drops injected backend endpoints", () => {
