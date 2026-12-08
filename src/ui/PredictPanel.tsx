@@ -617,7 +617,7 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
 
   const validationError = useMemo(() => {
     if (tradingStatus && !tradingStatus.tradingActive) {
-      return tradingStatus.reason || "Jupiter Predictions trading is temporarily paused.";
+      return tradingStatus.reason || "Jupiter trading is temporarily paused.";
     }
     if (isEventTicket) {
       if (!activeEventMarket) return "Select an outcome to trade.";
@@ -628,7 +628,7 @@ export const PredictPanel: React.FC<PredictPanelProps> = ({
     }
     if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) return "Enter a USD stake.";
     if (parsedAmount < JUPITER_MIN_DEPOSIT_USD) {
-      return `Min $${JUPITER_MIN_DEPOSIT_USD} USDC for Jupiter predictions.`;
+      return `Min $${JUPITER_MIN_DEPOSIT_USD} USDC on Jupiter.`;
     }
     return null;
   }, [

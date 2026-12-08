@@ -4,20 +4,15 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
-  Crosshair,
   Lock,
   Mic,
   MicOff,
-  Minus,
   Pin,
   Radio,
   Trash2,
-  TrendingDown,
-  TrendingUp,
   UserMinus,
   VolumeX,
 } from "lucide-react";
-import type { TvQuickToolAction } from "../content/tradingViewBridge";
 import { CALOVAN_ROOM_BASE_URL } from "../shared/endpoints";
 import type { OrderPrefillRequest, UiToBackgroundMessage } from "../shared/extensionMessages";
 import {
@@ -63,11 +58,6 @@ interface RoomPanelProps {
   onMirrorIntent?: (req: RoomMirrorRequest) => void;
   onPinRoomFollow?: () => void;
   pipOpen?: boolean;
-  onApplySetup?: (prefill: OrderPrefillRequest) => void;
-  tvConnected?: boolean;
-  laserEnabled?: boolean;
-  onToggleLaser?: () => void;
-  onQuickTool?: (action: TvQuickToolAction) => void;
 }
 
 /**
@@ -92,11 +82,6 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
   onMirrorIntent,
   onPinRoomFollow,
   pipOpen = false,
-  onApplySetup,
-  tvConnected = false,
-  laserEnabled = false,
-  onToggleLaser,
-  onQuickTool,
 }) => {
   const { room, busy, error, voice, markPrices } = snapshot;
   const [inviteInput, setInviteInput] = useState("");
@@ -127,8 +112,7 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
       return;
     }
     if (prefill) {
-      if (onApplySetup) onApplySetup(prefill);
-      else void onSendMessage({ type: "APPLY_SETUP_TO_TAB", prefill });
+      void onSendMessage({ type: "APPLY_SETUP_TO_TAB", prefill });
     }
   };
 
@@ -671,16 +655,6 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
                     >
                       {onMirrorIntent ? "Mirror via Intent" : "Use setup on Phoenix"}
                     </button>
-                    {onMirrorIntent && onApplySetup && (
-                      <button
-                        type="button"
-                        className="cal-lg-chip"
-                        title="Prefill into phoenix.trade order form"
-                        onClick={() => onApplySetup(prefill)}
-                      >
-                        Apply
-                      </button>
-                    )}
                   </div>
                 </div>
               );
@@ -792,68 +766,7 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
       </div>
     ) : null;
 
-  /* 4. Compact Chart Quick Tools (only when attached to Phoenix TradingView) */
-  const quickToolsNode =
-    onQuickTool && (!room.hostOnlyDraw || room.isHost) && !onDifferentMarket ? (
-      <div
-        className="cal-lg-card"
-        style={{
-          padding: "8px 10px",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 6,
-          flexWrap: "wrap",
-        }}
-      >
-        <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
-          <button
-            type="button"
-            className="cal-lg-chip cal-lg-chip--lime"
-            disabled={!tvConnected}
-            onClick={() => onQuickTool({ action: "drop_long" })}
-          >
-            <TrendingUp size={11} />
-            +Long
-          </button>
-          <button
-            type="button"
-            className="cal-lg-chip"
-            style={{ color: "#FF766B", borderColor: "rgba(255,118,107,0.34)" }}
-            disabled={!tvConnected}
-            onClick={() => onQuickTool({ action: "drop_short" })}
-          >
-            <TrendingDown size={11} />
-            +Short
-          </button>
-          <button
-            type="button"
-            className="cal-lg-chip cal-lg-chip--cyan"
-            disabled={!tvConnected}
-            onClick={() => onQuickTool({ action: "drop_level" })}
-          >
-            <Minus size={11} />
-            +Level
-          </button>
-          {onToggleLaser && (
-            <button
-              type="button"
-              className={`cal-lg-chip ${laserEnabled ? "cal-lg-chip--lime" : ""}`}
-              disabled={!tvConnected}
-              onClick={onToggleLaser}
-            >
-              <Crosshair size={11} />
-              Laser
-            </button>
-          )}
-        </div>
-        <span className="cal-tabular" style={{ fontSize: 10, color: "#7C8594" }}>
-          {room.drawings.length} synced
-        </span>
-      </div>
-    ) : null;
-
-  /* 5. Compact Presenter Strip (only when multi-user or someone else presents) */
+  /* 4. Compact Presenter Strip (only when multi-user or someone else presents) */
   const presenterStripNode = !isPresenter ? (
     <div
       className="cal-lg-card"
@@ -1178,7 +1091,6 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
         >
           <div style={{ display: "flex", flexDirection: "column", gap: 10, minWidth: 0 }}>
             {miniChartNode}
-            {quickToolsNode}
             {reactionsStripNode}
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: 10, minWidth: 0 }}>
@@ -1200,7 +1112,6 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
       {mismatchBannerNode}
       {miniChartNode}
       {secondaryPanelsNode}
-      {quickToolsNode}
       {presenterStripNode}
       {reactionsStripNode}
       {rosterFooterNode}

@@ -950,7 +950,7 @@ export const IntentTradePanel: React.FC<IntentTradePanelProps> = ({
         <span className="cal-tabular">
           {knownFreeMargin !== null
             ? `Free margin ${formatUsdBalance(knownFreeMargin)}`
-            : `${activeVenue.fullLabel} · Market`}
+            : `${activeVenue.shortLabel} · Market`}
         </span>
 
         {onOpenPhoenixPro && (

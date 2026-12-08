@@ -44,7 +44,7 @@ import { RoomAvatarStack } from "../../ui/RoomAvatar";
 import { useDocumentPip } from "../../ui/useDocumentPip";
 import { useExtensionState } from "../../ui/useExtensionState";
 import { phoenixSiteAdapter } from "../../venues/phoenix/phoenixAdapter";
-import type { TvQuickToolAction, TvSyncStatePayload } from "../tradingViewBridge";
+import type { TvSyncStatePayload } from "../tradingViewBridge";
 
 function clampPosition(left: number, top: number, width: number, height: number) {
   const maxLeft = Math.max(8, window.innerWidth - width - 8);
@@ -69,10 +69,6 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [leavingRoom, setLeavingRoom] = useState(false);
   const copiedInviteTimerRef = useRef<number | null>(null);
-  const [tvStatus, setTvStatus] = useState<{ connected: boolean; chartSymbol: string | null }>({
-    connected: false,
-    chartSymbol: null,
-  });
   const [prefillToast, setPrefillToast] = useState<OrderPrefillResult | null>(null);
   const [urlInviteCode, setUrlInviteCode] = useState<string | null>(
     () => parseRoomInvite(window.location.href)?.roomId ?? null,
@@ -268,21 +264,6 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
     [pip],
   );
 
-  const handlePinRoomFollow = useCallback(() => {
-    if (pip.isOpen && pipMode === "mini") {
-      autoOpenedDocPipRef.current = false;
-      pip.closePip();
-      return;
-    }
-    autoOpenedDocPipRef.current = false;
-    setPipMode("mini");
-    void pip.openPip({
-      width: PIP_MINI_WIDTH,
-      height: PIP_MINI_HEIGHT,
-      title: `${snapshot.room?.marketSymbol || marketSymbol} · Calovan Live`,
-    });
-  }, [pip, pipMode, snapshot.room?.marketSymbol, marketSymbol]);
-
   useEffect(() => {
     setLeavingRoom(false);
     setCopiedInvite(false);
@@ -445,10 +426,6 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
           break;
         }
         case "TV_BRIDGE_STATUS": {
-          setTvStatus({
-            connected: Boolean(data.connected),
-            chartSymbol: data.chartSymbol ?? null,
-          });
           break;
         }
         case "TV_DRAWING_UPSERT": {
@@ -588,13 +565,6 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
       obs?.disconnect();
     };
   }, [reclampBar]);
-
-  const sendQuickTool = useCallback((action: TvQuickToolAction) => {
-    window.postMessage(
-      { source: "calovan-content", type: "TV_QUICK_TOOL", payload: action },
-      window.location.origin,
-    );
-  }, []);
 
   // Pointer & keyboard drag handlers on dedicated drag handle button
   const handleDragPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
@@ -1244,13 +1214,7 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
               surface="overlay"
               defaultTab="perps"
               onSendMessage={sendMessage}
-              onPinRoomFollow={pip.supported ? handlePinRoomFollow : undefined}
               onOpenSidePanel={() => void sendMessage({ type: "OPEN_SIDE_PANEL" })}
-              onApplySetup={(prefill) => void runPrefill(prefill)}
-              tvConnected={tvStatus.connected}
-              laserEnabled={laserEnabled}
-              onToggleLaser={() => setLaserEnabled((v) => !v)}
-              onQuickTool={sendQuickTool}
             />
           </div>
         )}

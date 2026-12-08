@@ -14,12 +14,7 @@ import {
   resolveJupiterExecutionRoute,
   resolvePhoenixExecutionRoute,
 } from "../background/hybridExecutionPolicy";
-import type { TvQuickToolAction } from "../content/tradingViewBridge";
-import type {
-  BackgroundResponse,
-  OrderPrefillRequest,
-  UiToBackgroundMessage,
-} from "../shared/extensionMessages";
+import type { BackgroundResponse, UiToBackgroundMessage } from "../shared/extensionMessages";
 import { resolveHeaderWalletUsdBalance } from "../shared/intentTradeMath";
 import { normalizeBaseSymbol } from "../shared/roomReducer";
 import type { ChartTimeframe, ExtensionStateSnapshot } from "../shared/roomTypes";
@@ -59,11 +54,6 @@ export interface CalovanAppShellProps {
   onPinOnTop?: () => void;
   onOpenSidePanel?: () => void;
   onFocusPhoenixTab?: (symbol: string) => void;
-  onApplySetup?: (prefill: OrderPrefillRequest) => void;
-  tvConnected?: boolean;
-  laserEnabled?: boolean;
-  onToggleLaser?: () => void;
-  onQuickTool?: (action: TvQuickToolAction) => void;
   onClose?: () => void;
 }
 
@@ -86,11 +76,6 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
   onPinOnTop,
   onOpenSidePanel,
   onFocusPhoenixTab,
-  onApplySetup,
-  tvConnected = false,
-  laserEnabled = false,
-  onToggleLaser,
-  onQuickTool,
   onClose,
 }) => {
   const { room, pipWallet, preferences } = snapshot;
@@ -838,11 +823,6 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
           onMirrorIntent={handleMirrorIntent}
           onPinRoomFollow={onPinRoomFollow}
           pipOpen={pipOpen}
-          onApplySetup={onApplySetup}
-          tvConnected={tvConnected}
-          laserEnabled={laserEnabled}
-          onToggleLaser={onToggleLaser}
-          onQuickTool={onQuickTool}
         />
       )}
     </div>
