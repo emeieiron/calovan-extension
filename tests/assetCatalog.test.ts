@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_EDGE_WORKER_URL,
   getAssetFallbackColor,
+  hasUntrustedAssetIcon,
+  isCatalogStale,
   isTrustedAssetIconUrl,
   lookupAssetMetadata,
   parseAssetManifest,
@@ -108,5 +110,47 @@ describe("assetCatalog (flare-edge-worker icons)", () => {
     expect(getAssetFallbackColor("BTC")).toBe("#F7931A");
     expect(getAssetFallbackColor("CUSTOMTOKEN")).toBe(getAssetFallbackColor("CUSTOMTOKEN"));
     expect(getAssetFallbackColor("CUSTOMTOKEN")).toMatch(/^hsl\(\d+, 68%, 58%\)$/);
+  });
+
+  it("invalidates cached catalogs containing legacy untrusted icon hosts before TTL expiry", () => {
+    const now = 1_800_000_000_000;
+    const legacyCached = {
+      revision: "old-rev",
+      fetchedAtMs: now - 60_000,
+      assets: {
+        PEPE: {
+          symbol: "PEPE",
+          name: "Pepe",
+          kind: "crypto",
+          iconUrl: "https://markets.mcxross.xyz/v1/assets/icons/pepe-998877665544.png",
+          sha256: null,
+        },
+      },
+    };
+    const migratedCached = {
+      revision: "new-rev",
+      fetchedAtMs: now - 60_000,
+      assets: {
+        PEPE: {
+          symbol: "PEPE",
+          name: "Pepe",
+          kind: "crypto",
+          iconUrl: "https://markets.calovan.xyz/v1/assets/icons/pepe-998877665544.png",
+          sha256: null,
+        },
+        NVDA: {
+          symbol: "NVDA",
+          name: "NVIDIA",
+          kind: "equity",
+          iconUrl: "https://flare.mcxross.xyz/api/assets/v1/icons/nvda.svg",
+          sha256: null,
+        },
+      },
+    };
+
+    expect(hasUntrustedAssetIcon(legacyCached)).toBe(true);
+    expect(isCatalogStale(legacyCached, now)).toBe(true);
+    expect(hasUntrustedAssetIcon(migratedCached)).toBe(false);
+    expect(isCatalogStale(migratedCached, now)).toBe(false);
   });
 });

@@ -264,10 +264,24 @@ function setMemoryCatalog(next: CachedAssetCatalog | null): void {
   notifyCatalogListeners();
 }
 
-function isCatalogStale(catalog: CachedAssetCatalog | null): boolean {
+export function hasUntrustedAssetIcon(catalog: CachedAssetCatalog | null | undefined): boolean {
+  if (!catalog?.assets) return false;
+  for (const entry of Object.values(catalog.assets)) {
+    if (entry?.iconUrl && !isTrustedAssetIconUrl(entry.iconUrl)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function isCatalogStale(
+  catalog: CachedAssetCatalog | null,
+  nowMs: number = Date.now(),
+): boolean {
   if (!catalog) return true;
   if (Object.keys(catalog.assets).length === 0) return true;
-  return Date.now() - catalog.fetchedAtMs > ASSET_CATALOG_TTL_MS;
+  if (hasUntrustedAssetIcon(catalog)) return true;
+  return nowMs - catalog.fetchedAtMs > ASSET_CATALOG_TTL_MS;
 }
 
 function requestCatalogRefresh(): void {

@@ -7,6 +7,7 @@ import {
   ASSET_CATALOG_TTL_MS,
   ASSET_MANIFEST_PATH,
   DEFAULT_EDGE_WORKER_URL,
+  hasUntrustedAssetIcon,
   isTrustedAssetIconUrl,
   MAX_ASSET_ICON_BYTES,
   parseAssetManifest,
@@ -1547,8 +1548,9 @@ async function readCachedAssetCatalog(): Promise<CachedAssetCatalog | null> {
 
 async function refreshAssetCatalog(force = false): Promise<CachedAssetCatalog | null> {
   const existing = await readCachedAssetCatalog();
+  const shouldForce = force || hasUntrustedAssetIcon(existing);
   if (
-    !force &&
+    !shouldForce &&
     existing &&
     Object.keys(existing.assets).length > 0 &&
     Date.now() - existing.fetchedAtMs < ASSET_CATALOG_TTL_MS
@@ -1563,7 +1565,7 @@ async function refreshAssetCatalog(force = false): Promise<CachedAssetCatalog | 
   assetCatalogRefreshPromise = (async () => {
     try {
       const headers: Record<string, string> = { accept: "application/json" };
-      if (!force && existing?.etag) {
+      if (!shouldForce && existing?.etag) {
         headers["if-none-match"] = existing.etag;
       }
       const res = await fetch(`${DEFAULT_EDGE_WORKER_URL}${ASSET_MANIFEST_PATH}`, {
@@ -1646,7 +1648,7 @@ chrome.runtime.onInstalled.addListener(async () => {
   await updateActionBadge(state.room);
   await seedPhoenixTabTracker();
   await refreshPipWalletStatus(false);
-  void refreshAssetCatalog(false);
+  void refreshAssetCatalog(true);
 });
 
 chrome.runtime.onStartup.addListener(async () => {
