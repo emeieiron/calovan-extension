@@ -10,7 +10,6 @@ import {
   Mic,
   MicOff,
   PictureInPicture2,
-  Radio,
   Sparkles,
   X,
 } from "lucide-react";
@@ -37,6 +36,7 @@ import {
 } from "../../shared/roomTypes";
 import { AssetIcon } from "../../ui/AssetIcon";
 import { CalovanAppShell } from "../../ui/CalovanAppShell";
+import { GoLiveIcon } from "../../ui/GoLiveIcon";
 import { GlassSurface } from "../../ui/liquidGlass/components";
 import {
   animated,
@@ -825,7 +825,7 @@ export const PhoenixOverlayApp: React.FC<PhoenixOverlayAppProps> = ({ cssText })
                     flexShrink: 0,
                   }}
                 >
-                  <Radio size={13} />
+                  <GoLiveIcon size={14} />
                   <span>{snapshot.busy || startingRoom ? "Starting…" : "Go live"}</span>
                 </button>
                 <button

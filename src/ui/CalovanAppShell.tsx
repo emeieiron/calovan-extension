@@ -5,7 +5,6 @@ import {
   PanelRightOpen,
   PictureInPicture2,
   Pin,
-  Radio,
   Settings,
   Wallet,
   X,
@@ -28,6 +27,7 @@ import {
   type PhoenixStreamSnapshot,
 } from "../venues/phoenix/phoenixMarketStream";
 import { IntentTradePanel, type IntentMirrorSeed } from "./IntentTradePanel";
+import { GoLiveIcon } from "./GoLiveIcon";
 import { MarketSparklineCard } from "./MarketSparklineCard";
 import { PerpsChartCard, PerpsOrderBookCard } from "./PerpsWideModules";
 import { PipMiniStrip } from "./PipMiniStrip";
@@ -571,7 +571,7 @@ export const CalovanAppShell: React.FC<CalovanAppShellProps> = ({
         flexShrink: 0,
       }}
     >
-      <Radio size={13} />
+      <GoLiveIcon size={14} />
       <span>{snapshot.busy || startingLive ? "Starting…" : "Go live"}</span>
     </button>
   );

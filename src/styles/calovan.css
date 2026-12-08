@@ -1099,3 +1099,64 @@ button {
   background: rgba(255, 255, 255, 0.08) !important;
   color: #ffffff !important;
 }
+
+@keyframes cal-golive-core {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.22;
+    transform: scale(0.76);
+  }
+}
+
+@keyframes cal-golive-inner {
+  0%,
+  100% {
+    opacity: 0.3;
+  }
+  36% {
+    opacity: 1;
+  }
+  74% {
+    opacity: 0.36;
+  }
+}
+
+@keyframes cal-golive-outer {
+  0%,
+  20%,
+  100% {
+    opacity: 0.2;
+  }
+  58% {
+    opacity: 1;
+  }
+  88% {
+    opacity: 0.24;
+  }
+}
+
+.cal-golive-core {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: cal-golive-core 1.65s ease-in-out infinite;
+}
+
+.cal-golive-inner {
+  animation: cal-golive-inner 1.65s ease-in-out infinite;
+}
+
+.cal-golive-outer {
+  animation: cal-golive-outer 1.65s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cal-golive-core,
+  .cal-golive-inner,
+  .cal-golive-outer {
+    animation: none;
+  }
+}

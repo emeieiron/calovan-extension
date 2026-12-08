@@ -7,7 +7,6 @@ import {
   Mic,
   MicOff,
   Pin,
-  Radio,
   Trash2,
   UserMinus,
   VolumeX,
@@ -30,6 +29,7 @@ import {
   type SyncedChartDrawing,
 } from "../shared/roomTypes";
 import { AssetIcon } from "./AssetIcon";
+import { GoLiveIcon } from "./GoLiveIcon";
 import { GlassSwitch } from "./liquidGlass/components";
 import { RoomAvatar, RoomAvatarStack } from "./RoomAvatar";
 import { RoomMiniChart } from "./RoomMiniChart";
@@ -252,7 +252,7 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
                   })
                 }
               >
-                <Radio size={15} />
+                <GoLiveIcon size={15} />
                 {busy ? (
                   "Starting room…"
                 ) : (
@@ -355,7 +355,7 @@ export const RoomPanel: React.FC<RoomPanelProps> = ({
                 })
               }
             >
-              <Radio size={15} />
+              <GoLiveIcon size={15} />
               {busy ? (
                 "Starting room…"
               ) : (
